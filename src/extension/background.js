@@ -192,7 +192,16 @@ async function start(item) {
       if (header && header.length <= 16000) captured.BrowserCookies = header;
     }
   } catch (e) { SailLocale.report('browser cookies', e); }
-  r.metadata = Object.assign({}, captured, {BrowserCookies: undefined});
+  // A signed link from a redirect can expire before the download starts. Sail then asks again from the address the browser
+  // started with, so it also gets the cookies for that address (memory only, sent only to that exact host).
+  try {
+    if (chrome.cookies && captured.OriginalURL && captured.OriginalURL !== captured.URL && captured.OriginalURL.startsWith('https://')) {
+      const jar = await chrome.cookies.getAll({url: captured.OriginalURL});
+      const header = jar.map(c => c.name + '=' + c.value).join('; ');
+      if (header && header.length <= 16000) captured.OriginalCookies = header;
+    }
+  } catch (e) { SailLocale.report('browser original cookies', e); }
+  r.metadata = Object.assign({}, captured, {BrowserCookies: undefined, OriginalCookies: undefined});
   let early = false;
   if (sailConnected === true) {
     // Cancel and remove the browser's own download before anything else, so no Save As prompt or download bar stays open.
@@ -223,7 +232,7 @@ async function start(item) {
       await directLocked(async () => {
         const saved = await chrome.storage.local.get('directHandoffs');
         const ds = saved.directHandoffs || {};
-        ds[r.requestID] = {requestID: r.requestID, base: r.base, url: captured.URL, id: answer.id, phase: 'waiting'};
+        ds[r.requestID] = {requestID: r.requestID, base: r.base, url: captured.URL, original: captured.OriginalURL, id: answer.id, phase: 'waiting'};
         await chrome.storage.local.set({directHandoffs: ds});
       });
       if (!early) {
@@ -524,11 +533,12 @@ async function checkDirectHandoffsUnlocked() {
         });
         if(typeof updateDriveRule==='function')await updateDriveRule();
         await call('download', {
-          url: r.url,
+          // The address the browser started with gives a fresh redirect; a signed link from before may have expired.
+          url: r.original || r.url,
           saveAs: true
         });
         delete ds[id];
-        await message(st("Returned to browser at your request. Sail will skip this download."));
+        await message(j.AutoBrowserFallback ? st("The site did not let Sail download this file, so it was handed back to the browser. Sail will skip this download.") : st("Returned to browser at your request. Sail will skip this download."));
       } else if (j.Status === "complete" || j.Decision === 'cancel') {
         delete ds[id];
       }

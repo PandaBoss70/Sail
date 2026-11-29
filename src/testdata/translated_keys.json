@@ -399,6 +399,7 @@
  "The scan program path or arguments are too long",
  "The scan program was not found",
  "The screenshots come from Chrome on another system, and Edge or Brave look slightly different. Loading an unpacked extension is a manual step until Sail is available in a browser store. This guide has not been tested on Windows yet.",
+ "The site did not let Sail download this file, so it was handed back to the browser. Sail will skip this download.",
  "The size limit is too small for this file, or the result stayed over the limit. Nothing was kept.",
  "The stream playlist could not be reached or is not a public address. Nothing was saved.",
  "The stream tool finished without an output file. Nothing was saved.",

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -133,5 +134,123 @@ func TestBrowserFinalURLIndependentTransfer(t *testing.T) {
 	}
 	if j.Total != int64(len(payload)) {
 		t.Fatal("engine used browser hint as verified total")
+	}
+}
+
+func runBrowserHandoff(t *testing.T, a *App, final, original, requestID string) *Job {
+	t.Helper()
+	w := repairRequest(t, a, "prepare", map[string]interface{}{"URL": final, "OriginalURL": original, "Name": "pkg.zip", "RequestID": requestID, "BrowserMIME": "application/zip", "BrowserTotal": -1})
+	if w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	j := a.state.Jobs[0]
+	j.Running = true
+	j.Status = "downloading"
+	a.download(context.Background(), j)
+	return j
+}
+
+// A signed link taken after a redirect can expire before the download starts. Sail asks again from the address the browser
+// started with and follows the redirect to a fresh link.
+func TestBrowserHandoffRetriesFromOriginalAddressWhenSignedLinkRefused(t *testing.T) {
+	for _, code := range []int{401, 403, 404, 410} {
+		payload := []byte("PK\x03\x04fresh signed link payload")
+		hits := map[string]int{}
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits[r.URL.Path]++
+			switch r.URL.Path {
+			case "/expired":
+				http.Error(w, "expired", code)
+			case "/asset":
+				http.Redirect(w, r, "/fresh.zip", http.StatusFound)
+			default:
+				w.Header().Set("Content-Type", "application/zip")
+				w.Write(payload)
+			}
+		}))
+		a := testApp(t)
+		j := runBrowserHandoff(t, a, s.URL+"/expired", s.URL+"/asset", "browser-5-1")
+		content, e := os.ReadFile(filepath.Join(a.state.Folder, j.Name))
+		s.Close()
+		if e != nil || !bytes.Equal(content, payload) || j.Status != "complete" || j.AutoBrowserFallback {
+			b, _ := json.Marshal(j)
+			t.Fatal(code, e, string(b))
+		}
+		if hits["/expired"] < 1 || hits["/asset"] != 1 || hits["/fresh.zip"] != 1 {
+			t.Fatal(code, hits)
+		}
+	}
+}
+
+// When the site refuses both addresses, the file goes back to the browser on its own.
+func TestBrowserHandoffHandsBackToBrowserWhenSiteRefuses(t *testing.T) {
+	for _, code := range []int{401, 403, 404, 410} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "no", code)
+		}))
+		a := testApp(t)
+		j := runBrowserHandoff(t, a, s.URL+"/signed", s.URL+"/asset", "browser-6-1")
+		s.Close()
+		if j.Status != "canceled" || j.Decision != "browser" || !j.AutoBrowserFallback || j.Error != "" {
+			b, _ := json.Marshal(j)
+			t.Fatal(code, string(b))
+		}
+		if _, e := os.Stat(filepath.Join(a.state.Folder, j.Name)); !os.IsNotExist(e) {
+			t.Fatal("file saved from a refused response")
+		}
+	}
+}
+
+// Other failures and other kinds of jobs keep their normal error. Nothing is handed back.
+func TestBrowserHandoffFallbackIsLimited(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/server-error" {
+			http.Error(w, "no", 500)
+			return
+		}
+		http.Error(w, "no", 404)
+	}))
+	defer s.Close()
+	a := testApp(t)
+	j := runBrowserHandoff(t, a, s.URL+"/server-error", s.URL+"/asset", "browser-7-1")
+	if j.Status != "error" || j.AutoBrowserFallback || j.Decision == "browser" {
+		b, _ := json.Marshal(j)
+		t.Fatal(string(b))
+	}
+	b := testApp(t)
+	l := runBrowserHandoff(t, b, s.URL+"/gone", "", "link-abcdefgh-1")
+	if l.Status != "error" || l.AutoBrowserFallback || l.Decision == "browser" {
+		x, _ := json.Marshal(l)
+		t.Fatal(string(x))
+	}
+}
+
+// The cookies for the original address are kept in memory for that exact host only.
+func TestBrowserOriginalCookiesStayWithTheirHost(t *testing.T) {
+	a := testApp(t)
+	w := repairRequest(t, a, "prepare", map[string]interface{}{"URL": "https://objects.example.test/signed.zip", "OriginalURL": "https://orig-cookie.example.test/asset", "OriginalCookies": "session=abc", "Name": "pkg.zip", "RequestID": "browser-8-1", "BrowserTotal": -1})
+	if w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	first, _ := http.NewRequest("GET", "https://objects.example.test/signed.zip", nil)
+	req, e := newOriginalRequest(context.Background(), first, "https://orig-cookie.example.test/asset", "", "")
+	if e != nil || req.Header.Get("Cookie") != "session=abc" {
+		t.Fatal(e, req.Header)
+	}
+	signed, _ := http.NewRequest("GET", "https://objects.example.test/signed.zip", nil)
+	applyBrowserCookies(signed)
+	if signed.Header.Get("Cookie") != "" {
+		t.Fatal("original-address cookies reached another host")
+	}
+}
+
+// The extension hands over the cookies of the original address and restarts the browser download from that address.
+func TestBrowserFallbackExtensionSide(t *testing.T) {
+	node, e := exec.LookPath("node")
+	if e != nil {
+		t.Skip("needs node")
+	}
+	if out, e := exec.Command(node, "browser_fallback_extension_test.cjs").CombinedOutput(); e != nil {
+		t.Fatal(string(out))
 	}
 }

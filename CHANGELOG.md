@@ -2,6 +2,11 @@
 
 Version numbers only.
 
+## 0.8.0 Beta build 3
+- Browser downloads from sites that hand out short-lived signed links (for example a private GitHub release): when the link has expired or the site refuses Sail, Sail asks again from the address the browser started with and follows the redirect to a fresh link.
+- If the site still refuses Sail (HTTP 401, 403, 404 or 410), the download is handed back to the browser automatically, because the browser has your sign-in. Sail skips it.
+- Browser cookies are now passed to Sail only for the exact address they belong to.
+
 ## 0.8.0 Beta build 1
 - Video downloads and streams are now saved directly in the chosen folder, with no extra subfolder. A name already in use receives "(2)" and the existing file is never replaced.
 - Video quality list simplified: one row per resolution with its size, and an "Advanced formats" section for codec variants. Audio only remains MP3.

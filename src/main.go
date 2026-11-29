@@ -166,6 +166,7 @@ type Job struct {
 	Referrer              string
 	SpeedLimitOverride    *int64           `json:",omitempty"`
 	BrowserMetadata       *BrowserMetadata `json:",omitempty"`
+	AutoBrowserFallback   bool             `json:",omitempty"`
 
 	QueueID string
 
@@ -503,6 +504,7 @@ func (a *App) download(ctx context.Context, j *Job) {
 	}
 	a.mu.Unlock()
 	gateStopped := false
+	browserRefused := false
 	defer func() {
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -518,6 +520,14 @@ func (a *App) download(ctx context.Context, j *Job) {
 			}
 		}
 		if j.Status == "paused" || j.Status == "canceled" || gateStopped {
+		} else if err != nil && browserRefused && browserFallbackEligible(j) {
+			// The site refused Sail (401, 403, 404 or 410) for a file the browser handed over, even after a fresh request to
+			// the original address. Hand the file back to the browser, which has the sign-in.
+			j.Status = "canceled"
+			j.Decision = "browser"
+			j.AutoBrowserFallback = true
+			j.Error = ""
+			sailLog("handed back to the browser: %s (%s) %v", j.Name, j.Source, err)
 		} else if err != nil {
 			j.Status = "error"
 			j.Error = err.Error()
@@ -759,6 +769,16 @@ func (a *App) download(ctx context.Context, j *Job) {
 	}
 	defer client.CloseIdleConnections()
 	resp, e := client.Do(req)
+	if e == nil && syncPlan == nil && browserServerRefused(resp.StatusCode) {
+		// A browser handoff carries the address after redirects. Such an address can be a short-lived signed link that
+		// has expired, so ask again from the address the browser started with. Redirects are followed from there.
+		if orig := browserOriginalURL(j); orig != "" && orig != j.URL {
+			if req2, e2 := newOriginalRequest(ctx, req, orig, referrer, userAgent); e2 == nil {
+				resp.Body.Close()
+				resp, e = client.Do(req2)
+			}
+		}
+	}
 	if e != nil {
 		err = transferErrorFor(j, e)
 		err = proxyRefusalError(err)
@@ -779,6 +799,7 @@ func (a *App) download(ctx context.Context, j *Job) {
 		if resp.StatusCode == 429 || resp.StatusCode == 502 || resp.StatusCode == 503 || resp.StatusCode == 504 {
 			err = transientHTTPError{Code: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After")}
 		} else {
+			browserRefused = browserServerRefused(resp.StatusCode)
 			if resp.StatusCode == 407 {
 				err = errProxyLoginRefused
 			} else if resp.StatusCode == 401 || resp.StatusCode == 403 {
@@ -1793,7 +1814,7 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		BrowserMIME, OriginalURL                                      string
 		Credential                                                    string
 		BrowserTotal                                                  *int64
-		BrowserCookies                                                string
+		BrowserCookies, OriginalCookies                               string
 		Limit                                                         int64
 		SpeedLimitOverride                                            *int64
 		ConnectionRules                                               []ConnectionRule
@@ -2244,6 +2265,11 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		if q.BrowserCookies != "" && (strings.HasPrefix(q.RequestID, "browser-") || strings.HasPrefix(q.RequestID, "link-")) {
 			if cu, e := url.Parse(strings.TrimSpace(q.URL)); e == nil && cu.Scheme == "https" {
 				rememberBrowserCookies(cu.Host, q.BrowserCookies)
+			}
+		}
+		if q.OriginalCookies != "" && strings.HasPrefix(q.RequestID, "browser-") {
+			if ou, e := url.Parse(strings.TrimSpace(q.OriginalURL)); e == nil && ou.Scheme == "https" {
+				rememberBrowserCookies(ou.Host, q.OriginalCookies)
 			}
 		}
 		a.prepareBrowserDownload(w, q.URL, q.Name, q.RequestID, q.OriginalURL, q.BrowserMIME, q.BrowserTotal, q.Referrer)

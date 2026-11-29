@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"strings"
 )
@@ -75,4 +76,41 @@ func (a *App) returnToBrowser(w http.ResponseWriter, id string) {
 		return
 	}
 	http.Error(w, "Download not found", 400)
+}
+
+// A site that refuses Sail with one of these codes may still accept the browser, which has the sign-in.
+func browserServerRefused(code int) bool {
+	return code == 401 || code == 403 || code == 404 || code == 410
+}
+
+// The address the browser started the download from, before redirects. Empty when it is not a browser handoff.
+func browserOriginalURL(j *Job) string {
+	if j == nil || !strings.HasPrefix(j.RequestID, "browser-") || j.BrowserMetadata == nil || j.IsVideo || j.CredentialID != "" {
+		return ""
+	}
+	o := strings.TrimSpace(j.BrowserMetadata.OriginalURL)
+	if o == "" || validateURL(o) != nil {
+		return ""
+	}
+	return o
+}
+
+func browserFallbackEligible(j *Job) bool {
+	return browserOriginalURL(j) != "" && j.Decision != "cancel" && !j.PortablePublicOnly
+}
+
+// A new request to the original address that keeps the range headers of the first one.
+func newOriginalRequest(ctx context.Context, first *http.Request, orig, referrer, userAgent string) (*http.Request, error) {
+	req, e := http.NewRequestWithContext(ctx, "GET", orig, nil)
+	if e != nil {
+		return nil, e
+	}
+	setDownloadReferrer(req, referrer)
+	setDownloadUserAgent(req, userAgent)
+	for _, h := range []string{"Accept-Encoding", "Range", "If-Range"} {
+		if v := first.Header.Get(h); v != "" {
+			req.Header.Set(h, v)
+		}
+	}
+	return req, nil
 }

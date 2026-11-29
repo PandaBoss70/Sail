@@ -73,8 +73,17 @@ async function offerToSail(item) {
     const referer = (seen && seen.referer) || item.referrer || '';
     if (referer) captured.Referrer = referer;
     if (captured.URL.startsWith('https://')) {
-      const header = await cookieHeaderForCapture(captured.URL, seen && seen.cookie, referer, !!item.incognito);
+      // Cookies are taken per address: what the browser sent to this exact address, never another host's.
+      const finalSeen = sentFor(captured.URL);
+      const header = await cookieHeaderForCapture(captured.URL, finalSeen && finalSeen.cookie, referer, !!item.incognito);
       if (header && header.length <= 16000) captured.BrowserCookies = header;
+    }
+    // The address after redirects can be a signed link that expires. Sail asks again from the address the browser started
+    // with when the site refuses it, so it also gets the cookies for that address (memory only, sent only to that host).
+    if (captured.OriginalURL && captured.OriginalURL !== captured.URL && captured.OriginalURL.startsWith('https://')) {
+      const origSeen = sentFor(captured.OriginalURL);
+      const oheader = await cookieHeaderForCapture(captured.OriginalURL, origSeen && origSeen.cookie, referer, !!item.incognito);
+      if (oheader && oheader.length <= 16000) captured.OriginalCookies = oheader;
     }
     const r = {browserID: item.id, base: settings.connection, url: captured.URL, name: captured.Name || item.url, requestID: 'browser-' + item.id + '-' + Date.now(), phase: 'preparing', held: true, notice: ''};
     records[item.id] = r;
@@ -101,7 +110,7 @@ async function offerToSail(item) {
     await directLocked(async () => {
       const saved = await chrome.storage.local.get('directHandoffs');
       const ds = saved.directHandoffs || {};
-      ds[r.requestID] = {requestID: r.requestID, base: r.base, url: captured.URL, id: answer.id, phase: 'waiting'};
+      ds[r.requestID] = {requestID: r.requestID, base: r.base, url: captured.URL, original: captured.OriginalURL, id: answer.id, phase: 'waiting'};
       await chrome.storage.local.set({directHandoffs: ds});
     });
     r.phase = 'done';
