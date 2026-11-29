@@ -520,6 +520,13 @@ func (a *App) download(ctx context.Context, j *Job) {
 			}
 		}
 		if j.Status == "paused" || j.Status == "canceled" || gateStopped {
+		} else if err != nil && browserRefused && !browserFallbackEligible(j) {
+			sailLog("handoff: not handed back (request %q, video %t, credential %t, decision %q); error stays", j.RequestID[:min(len(j.RequestID), 8)], j.IsVideo, j.CredentialID != "", j.Decision)
+			j.Status = "error"
+			j.Error = err.Error()
+			sailLog("download failed: %s (%s) %v", j.Name, j.Source, err)
+			armDownloadRetry(j, err, time.Now())
+			a.maybePlayFailureSound(j)
 		} else if err != nil && browserRefused && browserFallbackEligible(j) {
 			// The site refused Sail (401, 403, 404 or 410) for a file the browser handed over, even after a fresh request to
 			// the original address. Hand the file back to the browser, which has the sign-in.
@@ -769,6 +776,9 @@ func (a *App) download(ctx context.Context, j *Job) {
 	}
 	defer client.CloseIdleConnections()
 	resp, e := client.Do(req)
+	if e == nil && browserHandoffRequest(j) {
+		sailLog("handoff: %s asked %s, answered %d (final %s); original %s; sign-in cookies remembered for this host: %t", j.RequestID[:min(len(j.RequestID), 8)], handoffLogAddr(j.URL), resp.StatusCode, handoffLogAddr(resp.Request.URL.String()), handoffLogAddr(browserOriginalURL(j)), browserCookiesKnown(j.URL))
+	}
 	if e == nil && syncPlan == nil && browserServerRefused(resp.StatusCode) {
 		// A browser handoff carries the address after redirects. Such an address can be a short-lived signed link that
 		// has expired, so ask again from the address the browser started with. Redirects are followed from there.
@@ -776,6 +786,11 @@ func (a *App) download(ctx context.Context, j *Job) {
 			if req2, e2 := newOriginalRequest(ctx, req, orig, referrer, userAgent); e2 == nil {
 				resp.Body.Close()
 				resp, e = client.Do(req2)
+				if e == nil {
+					sailLog("handoff: asked again from the original address %s, answered %d", handoffLogAddr(orig), resp.StatusCode)
+				} else {
+					sailLog("handoff: asked again from the original address %s, failed", handoffLogAddr(orig))
+				}
 			}
 		}
 	}

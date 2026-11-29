@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -51,4 +52,16 @@ func applyBrowserCookies(req *http.Request) {
 	if ok && time.Now().Before(e.until) && req.Header.Get("Cookie") == "" {
 		req.Header.Set("Cookie", e.header)
 	}
+}
+
+// Whether cookies are remembered for this address's host. Only a yes or no, never the values.
+func browserCookiesKnown(raw string) bool {
+	u, e := url.Parse(strings.TrimSpace(raw))
+	if e != nil {
+		return false
+	}
+	browserCookies.Lock()
+	defer browserCookies.Unlock()
+	v, ok := browserCookies.m[strings.ToLower(u.Host)]
+	return ok && time.Now().Before(v.until)
 }

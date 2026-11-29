@@ -218,9 +218,17 @@ func TestBrowserHandoffFallbackIsLimited(t *testing.T) {
 		t.Fatal(string(b))
 	}
 	b := testApp(t)
+	// A link sent for review is a browser handoff too: when the site refuses Sail it goes back to the browser.
 	l := runBrowserHandoff(t, b, s.URL+"/gone", "", "link-abcdefgh-1")
-	if l.Status != "error" || l.AutoBrowserFallback || l.Decision == "browser" {
+	if l.Status != "canceled" || !l.AutoBrowserFallback || l.Decision != "browser" {
 		x, _ := json.Marshal(l)
+		t.Fatal(string(x))
+	}
+	// A job with no browser request id keeps its normal error.
+	c := testApp(t)
+	m := runBrowserHandoff(t, c, s.URL+"/gone", "", "")
+	if m.Status != "error" || m.AutoBrowserFallback || m.Decision == "browser" {
+		x, _ := json.Marshal(m)
 		t.Fatal(string(x))
 	}
 }

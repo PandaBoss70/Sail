@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -95,8 +96,23 @@ func browserOriginalURL(j *Job) string {
 	return o
 }
 
+// A handoff that came from the browser: a captured download (browser-) or a link sent for review (link-).
+func browserHandoffRequest(j *Job) bool {
+	return j != nil && (strings.HasPrefix(j.RequestID, "browser-") || strings.HasPrefix(j.RequestID, "link-")) && !j.IsVideo && j.CredentialID == ""
+}
+
+// A link sent for review carries only the address on the page, which is already the original. Both kinds can be handed back.
 func browserFallbackEligible(j *Job) bool {
-	return browserOriginalURL(j) != "" && j.Decision != "cancel" && !j.PortablePublicOnly
+	return browserHandoffRequest(j) && j.Decision != "cancel" && !j.PortablePublicOnly
+}
+
+// What the log says about a refused handoff: hosts and paths only, never a query string or a cookie value.
+func handoffLogAddr(raw string) string {
+	u, e := url.Parse(strings.TrimSpace(raw))
+	if e != nil || u.Host == "" {
+		return "(none)"
+	}
+	return u.Scheme + "://" + u.Host + u.Path
 }
 
 // A new request to the original address that keeps the range headers of the first one.
