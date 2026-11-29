@@ -487,9 +487,23 @@ async function directPreflightUnlocked(msg, sender) {
   }
   const requestID = msg.requestID;
   if (typeof requestID !== 'string' || !/^link-[a-z0-9-]{8,100}$/i.test(requestID)) throw Error(st("Invalid request."));
-  return submitDirectIntent(cfg,u,String(msg.name||'').slice(0,160),requestID,sender.tab.url||sender.url||'');
+  return submitDirectIntent(cfg,u,String(msg.name||'').slice(0,160),requestID,sender.tab.url||sender.url||'',!!(sender.tab&&sender.tab.incognito));
 }
-async function submitDirectIntent(cfg,u,name,requestID,referrer){
+// The site's sign-in cookies for this exact address, so Sail can fetch a protected link. Kept in memory by Sail and sent only to
+// that site. Cookies marked SameSite=Strict are left out unless the page that held the link is on the same site.
+async function linkCookieHeader(u,referrer,incognito){
+  if(u.protocol!=='https:')return '';
+  try{
+    if(typeof cookieHeaderForCapture==='function')return await cookieHeaderForCapture(u.href,undefined,referrer,!!incognito);
+    if(!chrome.cookies)return '';
+    const details={url:u.href};
+    if(incognito){const stores=await chrome.cookies.getAllCookieStores();const s=stores.find(x=>x.incognito);if(!s)return '';details.storeId=s.id}
+    let sameSite=false;try{const a=new URL(referrer);sameSite=a.protocol===u.protocol&&a.hostname===u.hostname}catch{}
+    const jar=(await chrome.cookies.getAll(details)).filter(c=>sameSite||c.sameSite!=='strict');
+    return jar.map(c=>c.name?c.name+'='+c.value:c.value).join('; ');
+  }catch{return ''}
+}
+async function submitDirectIntent(cfg,u,name,requestID,referrer,incognito){
   // Persist intent before the request. A lost response must not offer a
   // browser fallback while an accepted Sail job may still own the download.
   const saved = await chrome.storage.local.get('directHandoffs');
@@ -500,7 +514,10 @@ async function submitDirectIntent(cfg,u,name,requestID,referrer){
   ds[requestID]=record;
   await chrome.storage.local.set({directHandoffs:ds});
   try {
-    const answer=await api(cfg.connection,'prepare',{URL:u.href,Name:name,RequestID:requestID,Referrer:referrer});
+    const body={URL:u.href,Name:name,RequestID:requestID,Referrer:referrer};
+    const cookies=await linkCookieHeader(u,referrer,incognito);
+    if(cookies&&cookies.length<=16000)body.BrowserCookies=cookies;
+    const answer=await api(cfg.connection,'prepare',body);
     if(!answer.id)throw Error('Missing transfer identity');
     record.id=answer.id;record.phase='waiting';
   }catch(e){

@@ -50,5 +50,21 @@ function build(jobs, cookies) {
   assert.equal(Object.keys(f.data.directHandoffs).length, 0, 'handed back once');
   await vm.runInContext('checkDirectHandoffs()', f.ctx);
   assert.equal(f.calls.filter(c => c[0] === 'download').length, 1, 'no second restart');
+  // A link sent for review carries the site's sign-in cookies for that exact address, never another host's.
+  const lc = {'private.test': [{name: 'sess', value: 's1', sameSite: 'lax'}, {name: 'strictone', value: 'x', sameSite: 'strict'}], 'objects.test': [{name: 'other', value: 'o'}]};
+  const g = build({list: []}, lc);
+  vm.runInContext(fs.readFileSync('extension/background.js', 'utf8'), g.ctx);
+  await vm.runInContext('chain', g.ctx);
+  const cfg = {connection: 'http://127.0.0.1/app/'};
+  await vm.runInContext("submitDirectIntent({connection:'http://127.0.0.1/app/'}, new URL('https://private.test/a/file.zip'), '', 'link-abcdefgh-1', 'https://other.test/page', false)", g.ctx);
+  let lp = g.requests.find(r => r.url.endsWith('prepare')).body;
+  assert.equal(lp.BrowserCookies, 'sess=s1', 'strict cookie left out for a page on another site, and no other host cookies');
+  assert.ok(!lp.OriginalCookies);
+  await vm.runInContext("submitDirectIntent({connection:'http://127.0.0.1/app/'}, new URL('https://private.test/b/file.zip'), '', 'link-abcdefgh-2', 'https://private.test/page', false)", g.ctx);
+  lp = g.requests.filter(r => r.url.endsWith('prepare'))[1].body;
+  assert.equal(lp.BrowserCookies, 'sess=s1; strictone=x', 'strict cookie kept for a link on its own site');
+  await vm.runInContext("submitDirectIntent({connection:'http://127.0.0.1/app/'}, new URL('http://plain.test/c.zip'), '', 'link-abcdefgh-3', '', false)", g.ctx);
+  lp = g.requests.filter(r => r.url.endsWith('prepare'))[2].body;
+  assert.ok(!lp.BrowserCookies, 'no cookies over plain http');
   console.log('ok');
 })().catch(e => { console.error(e); process.exit(1); });

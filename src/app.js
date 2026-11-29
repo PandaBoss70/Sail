@@ -87,6 +87,29 @@ async function api(path, data) {
   if (!r.ok) throw Error(await r.text());
   return r.json();
 }
+// Removing downloads: the user chooses between removing only the list entries and also deleting the files Sail made for them.
+function chooseRemoval() {
+  return new Promise(resolve => {
+    const d = el('removeDialog');
+    let answer = null;
+    const done = v => { answer = v; d.close(); };
+    el('removeListOnly').onclick = () => done('list');
+    el('removeWithFiles').onclick = () => done('files');
+    el('removeCancel').onclick = () => done(null);
+    d.onclose = () => resolve(answer);
+    d.showModal();
+  });
+}
+async function removeDownloads(ids, listAction) {
+  if (!ids.length) return false;
+  const choice = await chooseRemoval();
+  if (!choice) return false;
+  if (choice === 'list') { await listAction(); return true; }
+  if (!confirm(st('Delete the files of {v0} download(s) from your disk? Sail deletes only the finished file it saved for each one and its own partial and temporary files, only in their download folders. Files Sail did not create, files that changed since the download and files kept for review stay. Deleted files cannot be restored by Sail.', { v0: ids.length }))) return false;
+  const r = await action('remove-with-files', { IDs: ids });
+  if (r) toast(r.Kept ? st('Removed {v0} entries. Deleted {v1} files. Kept {v2} items that Sail did not create, that changed, or that were kept for review.', { v0: r.Entries, v1: r.Deleted, v2: r.Kept }) : st('Removed {v0} entries. Deleted {v1} files.', { v0: r.Entries, v1: r.Deleted }));
+  return !!r;
+}
 async function action(path, data) {
   try {
     const r = await api(path, data);
@@ -381,9 +404,9 @@ function renderJob(j, box, aux = false) {
     });
   });
   if (auxKind !== 'complete' && !j.Running && !['pending', 'queued', 'scheduled'].includes(j.Status)) button(row, st("Remove entry"), () => {
-    if (confirm(st("Remove this entry from the list? Files on disk will be kept."))) action('remove-entry', {
+    removeDownloads([j.ID], () => action('remove-entry', {
       ID: j.ID
-    });
+    }));
   }, 'danger');
   const categoryRow=text('div','actions','');categoryRow.append(text('label','',st('Category')));const categorySelect=document.createElement('select');populateCategories(categorySelect,j.CategoryID);categorySelect.dataset.downloadFocus='category-'+j.ID;categorySelect.onchange=()=>action('job-category',{ID:j.ID,CategoryID:categorySelect.value,ExpectedSettingsToken:state.settingsTokens?.['job-category:'+j.ID]});categoryRow.append(categorySelect);div.append(categoryRow);
   div.append(row);
@@ -554,7 +577,7 @@ document.addEventListener('keydown',e=>{if(auxKind)return;const active=document.
 async function bulkDownloadAction(actionName){const result=await action('bulk-jobs',{IDs:[...selectedDownloads],Action:actionName});if(result&&actionName==='remove'){selectedDownloads.clear();downloadSelectionState()}}
 el('pauseSelected').onclick=()=>bulkDownloadAction('pause');
 el('resumeSelected').onclick=()=>bulkDownloadAction('resume');
-el('removeSelected').onclick=()=>{if(confirm(st('Remove selected inactive entries? Files on disk will be kept.')))bulkDownloadAction('remove')};
+el('removeSelected').onclick=async()=>{const ids=[...selectedDownloads];if(await removeDownloads(ids,()=>bulkDownloadAction('remove'))){selectedDownloads.clear();downloadSelectionState()}};
 el('pauseAll').onclick=()=>{if(confirm(st('Pause all transfers and hold every queue? Partial files stay in place. Queue start timers are cleared.')))bulkDownloadAction('pause-all')};
 async function refresh() {
   try {
@@ -750,7 +773,7 @@ el('clearCompleted').onclick = () => action('queue', {
   Action: 'clear-completed'
 });
 el('clearAll').onclick = () => {
-  if (confirm(st("Remove every inactive list entry? Files will be kept. If work is active or pending, nothing will be removed."))) action('clear-entries', {});
+  removeDownloads(((state && state.Jobs) || []).map(j => j.ID), () => action('clear-entries', {}));
 };
 el('compact').onclick = () => {
   document.body.classList.toggle('compact');

@@ -2255,6 +2255,14 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		}
 		fail(errors.New("Download not found"))
 		return
+	case "remove-with-files":
+		res, e := a.removeEntriesAndFiles(q.IDs)
+		if e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, res)
+		return
 	case "bulk-jobs":
 		if e := a.bulkJobs(q.IDs, q.Action); e != nil {
 			fail(e)

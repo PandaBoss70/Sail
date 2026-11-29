@@ -48,6 +48,9 @@ func downloadRedirect(req *http.Request, via []*http.Request) error {
 	}
 	// Go may replace Referer with the previous download URL. That URL can hold a
 	// one-use token. Re-apply the original page policy, never the download URL.
+	// Go copies a Cookie header to another port or a sub-domain of the same name. Remembered sign-in cookies belong to one
+	// exact host, so the header is dropped here and re-added below only when this exact host has its own.
+	req.Header.Del("Cookie")
 	if len(via) > 0 {
 		raw, _ := via[0].Context().Value(referrerContextKey{}).(string)
 		setDownloadReferrer(req, raw)

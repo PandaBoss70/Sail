@@ -2,6 +2,13 @@
 
 Version numbers only.
 
+## 0.8.0 Beta build 6
+- Private and sign-in links now download inside Sail. Links sent to Sail for review carry your browser's cookies for that site, like captured downloads do. Sail asks the site with them, follows redirects, and saves the file. The cookies stay in memory, go only to the exact site of the link (not to sites it redirects to), and are never saved or logged.
+- If the site still refuses Sail, the download goes back to the browser automatically, as before.
+- Fixed: when a link redirected to another port or a sub-domain of the same site, the cookies could be carried along. They are now dropped at every redirect.
+- The Browser connection tab no longer says Sail does not copy browser cookies. It now explains what is passed and where it goes (all 10 languages).
+- Removing downloads now offers two choices: remove only the list entries (every file is kept), or remove the entries and delete the files. It asks you to confirm before deleting. Sail deletes only the finished file it saved for that download and its own partial and temporary files, in the download's own folders. Files it did not create, files that changed, files kept for review, folders and links stay. This applies to finished, failed, paused and video downloads.
+
 ## 0.8.0 Beta build 5
 - Links sent to Sail for review (the "Send link to Sail" option and link clicks): when the site refuses Sail (HTTP 401, 403, 404 or 410), for example a private download that needs your sign-in, the download is now handed back to the browser automatically. Before, it only showed a failed download.
 - The Sail log now records each browser handoff step (host and path only, no cookies or query text): what Sail asked, what the site answered, whether it asked again from the original address, and why a download was or was not handed back.

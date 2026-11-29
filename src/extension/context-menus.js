@@ -17,7 +17,7 @@ function handleSailMenu(info,tab){
   if(info.menuItemId==='sail-page-video'){await openSailVideo(cfg.connection,tab.url,tab.title||'');return}
   if(info.menuItemId==='sail-link-review'){
    const u=new URL(info.linkUrl);if(!['http:','https:'].includes(u.protocol)||u.username||u.password)throw Error(st('Not a supported direct link.'));
-   const answer=await directLocked(()=>submitDirectIntent(cfg,u,'','link-'+crypto.randomUUID(),tab.url));
+   const answer=await directLocked(()=>submitDirectIntent(cfg,u,'','link-'+crypto.randomUUID(),tab.url,!!tab.incognito));
    if(!answer.ok&&!answer.pending)throw Error(st('Could not open Sail'));
   }
  };

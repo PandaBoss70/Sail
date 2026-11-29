@@ -480,5 +480,13 @@
  "{v0} does NOT match. Expected {v1}, got {v2}. The file may be damaged or changed.",
  "{v0} does not match. Expected {v1}, got {v2}. The file may be damaged or changed.",
  "{v0} matches. The file is intact.",
- "{v0} of the file: {v1}"
+ "{v0} of the file: {v1}",
+ "Remove downloads",
+ "Choose what to remove. Removing only the list entries keeps every file on disk.",
+ "Remove entries only",
+ "Remove entries and delete files",
+ "Delete the files of {v0} download(s) from your disk? Sail deletes only the finished file it saved for each one and its own partial and temporary files, only in their download folders. Files Sail did not create, files that changed since the download and files kept for review stay. Deleted files cannot be restored by Sail.",
+ "Removed {v0} entries. Deleted {v1} files.",
+ "Removed {v0} entries. Deleted {v1} files. Kept {v2} items that Sail did not create, that changed, or that were kept for review.",
+ "Remove entry, Remove selected entries and Clear list ask whether to keep or delete the files. Clear completed removes records only and keeps every file. Clear list refuses if active, pending, queued or scheduled work exists. Pause or cancel first, then remove deliberately."
 ]

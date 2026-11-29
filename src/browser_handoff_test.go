@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -260,5 +262,58 @@ func TestBrowserFallbackExtensionSide(t *testing.T) {
 	}
 	if out, e := exec.Command(node, "browser_fallback_extension_test.cjs").CombinedOutput(); e != nil {
 		t.Fatal(string(out))
+	}
+}
+
+// A link sent for review that needs the sign-in: the cookies reach the first site only, the redirect to the signed address
+// on another host carries none, and the file is saved by Sail. Without the cookies the site refuses and the link is handed back.
+func TestLinkHandoffUsesSignInCookiesOnlyForItsHost(t *testing.T) {
+	payload := []byte("PK\x03\x04private release asset")
+	var objectsCookie string
+	objects := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		objectsCookie += r.Header.Get("Cookie")
+		w.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+		w.Write(payload)
+	}))
+	defer objects.Close()
+	private := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.Contains(r.Header.Get("Cookie"), "user_session=s3cret") {
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, objects.URL+"/signed?sig=1", 302)
+	}))
+	defer private.Close()
+	transferTestTLS = private.Client().Transport.(*http.Transport).TLSClientConfig
+	defer func() { transferTestTLS = nil }()
+	link := private.URL + "/o/r/releases/download/v1/pkg.zip"
+
+	a := testApp(t)
+	w := repairRequest(t, a, "prepare", map[string]interface{}{"URL": link, "Name": "pkg.zip", "RequestID": "link-abcdefgh-1", "BrowserCookies": "user_session=s3cret"})
+	if w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	j := a.state.Jobs[0]
+	j.Running = true
+	j.Status = "downloading"
+	a.download(context.Background(), j)
+	got, e := os.ReadFile(filepath.Join(a.state.Folder, j.Name))
+	if e != nil || !bytes.Equal(got, payload) || j.Status != "complete" {
+		b, _ := json.Marshal(j)
+		t.Fatal(e, string(b))
+	}
+	if objectsCookie != "" {
+		t.Fatal("sign-in cookies reached the redirect host")
+	}
+
+	// No cookies (for example none were available): the site says 404 and the link goes back to the browser.
+	browserCookies.Lock()
+	browserCookies.m = map[string]browserCookieEntry{}
+	browserCookies.Unlock()
+	b := testApp(t)
+	l := runBrowserHandoff(t, b, link, "", "link-abcdefgh-2")
+	if l.Status != "canceled" || l.Decision != "browser" || !l.AutoBrowserFallback {
+		x, _ := json.Marshal(l)
+		t.Fatal(string(x))
 	}
 }
