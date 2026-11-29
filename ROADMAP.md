@@ -2,24 +2,36 @@
 
 A short look at the direction. These are goals, not promised dates, and they can change.
 
+![Sail roadmap progress](assets/roadmap-progress.svg)
+
+**How to read the bars.** The percentage shows real status, not a time estimate. 0% means not started. 50% means the feature is built but switched off, or not yet checked on real Windows. 100% means done and checked. Nothing is at 100% yet, because Sail is in Beta and has not been verified on real Windows.
+
 ## Now (Beta)
-- Windows 10 and 11, 64-bit, portable build.
-- Your tests on real Windows machines, and fixes from your reports.
+
+| Item | Progress | Status |
+|---|---|---|
+| Windows 10/11 64-bit portable build | ![50%](assets/progress/windows-x64.svg) | Built and tested on Linux. Not yet checked on real Windows. |
 
 ## Next
-- Torrent and magnet links (off by default until it is ready).
-- FTP downloads.
-- Faster video downloads.
-- Setup installer.
-- Browser extension in the browser stores.
-- Signed builds, so SmartScreen warns less.
+
+| Item | Progress | Status |
+|---|---|---|
+| Torrent and magnet links | ![50%](assets/progress/torrent.svg) | Code exists, switched off until tested. |
+| FTP downloads | ![50%](assets/progress/ftp.svg) | Code exists, switched off until tested. |
+| Faster video downloads | ![0%](assets/progress/fast-video.svg) | Not started. |
+| Setup installer | ![0%](assets/progress/installer.svg) | Not started. |
+| Browser extension in the browser stores | ![0%](assets/progress/extension-store.svg) | The extension works with Sail, but is not published. |
+| Signed builds | ![0%](assets/progress/signed.svg) | Not started. |
 
 ## Later
-- macOS and Linux versions (help wanted).
-- Windows 32-bit and ARM64 builds.
-- In-app updates.
-- Optional sign-in features for proxies and sites.
-- Community pages and more languages.
+
+| Item | Progress | Status |
+|---|---|---|
+| macOS and Linux versions | ![0%](assets/progress/mac-linux.svg) | Not started. Help wanted. |
+| Windows 32-bit and ARM64 builds | ![0%](assets/progress/x86-arm.svg) | Not started. |
+| In-app updates | ![0%](assets/progress/updates.svg) | Not started. |
+| Optional sign-in features for proxies and sites | ![50%](assets/progress/proxy-login.svg) | Code exists, switched off until tested. |
+| Community pages | ![0%](assets/progress/community.svg) | Not started. |
 
 ## How to influence it
 Open an issue with your idea, or join in: see [CONTRIBUTING.md](CONTRIBUTING.md).

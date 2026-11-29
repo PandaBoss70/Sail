@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="690" viewBox="0 0 760 690" font-family="Segoe UI,Arial,sans-serif"><defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#1b7e63"/><stop offset="1" stop-color="#8ce6bf"/></linearGradient></defs><rect width="760" height="690" rx="16" fill="#0f1820"/>
+<text x="28" y="44" font-size="24" font-weight="700" fill="#e8f3f0">Sail roadmap progress</text>
+<text x="28" y="66" font-size="13" fill="#8aa3ad">Honest status, not time estimates.</text>
+<text x="28" y="84" font-size="13" fill="#8aa3ad">0% = not started. 50% = built but switched off, or not checked on real Windows. 100% = done.</text>
+<text x="28" y="122" font-size="15" fill="#e8f3f0">Windows 10/11 64-bit portable build</text>
+<text x="28" y="141" font-size="12" fill="#8aa3ad">Now (Beta). Built and tested on Linux. Not yet checked on real Windows.</text>
+<g transform="translate(470,112)"><rect x="0" y="0" width="220" height="20" rx="10" fill="#13232b" stroke="#2a4350"/><rect x="1" y="1" width="109" height="18" rx="9" fill="url(#g)"/></g>
+<text x="732" y="127" text-anchor="end" font-size="14" font-weight="700" fill="#80ddba">50%</text>
+<text x="28" y="168" font-size="15" fill="#e8f3f0">Torrent and magnet links</text>
+<text x="28" y="187" font-size="12" fill="#8aa3ad">Next. Code exists, switched off until tested.</text>
+<g transform="translate(470,158)"><rect x="0" y="0" width="220" height="20" rx="10" fill="#13232b" stroke="#2a4350"/><rect x="1" y="1" width="109" height="18" rx="9" fill="url(#g)"/></g>
+<text x="732" y="173" text-anchor="end" font-size="14" font-weight="700" fill="#80ddba">50%</text>
+<text x="28" y="214" font-size="15" fill="#e8f3f0">FTP downloads</text>
+<text x="28" y="233" font-size="12" fill="#8aa3ad">Next. Code exists, switched off until tested.</text>
+<g transform="translate(470,204)"><rect x="0" y="0" width="220" height="20" rx="10" fill="#13232b" stroke="#2a4350"/><rect x="1" y="1" width="109" height="18" rx="9" fill="url(#g)"/></g>
+<text x="732" y="219" text-anchor="end" font-size="14" font-weight="700" fill="#80ddba">50%</text>
+<text x="28" y="260" font-size="15" fill="#e8f3f0">Faster video downloads</text>
+<text x="28" y="279" font-size="12" fill="#8aa3ad">Next. Not started.</text>
+<g transform="translate(470,250)"><rect x="0" y="0" width="220" height="20" rx="10" fill="#13232b" stroke="#2a4350"/></g>
+<text x="732" y="265" text-anchor="end" font-size="14" font-weight="700" fill="#80ddba">0%</text>
+<text x="28" y="306" font-size="15" fill="#e8f3f0">Setup installer</text>
+<text x="28" y="325" font-size="12" fill="#8aa3ad">Next. Not started.</text>
+<g transform="translate(470,296)"><rect x="0" y="0" width="220" height="20" rx="10" fill="#13232b" stroke="#2a4350"/></g>
+<text x="732" y="311" text-anchor="end" font-size="14" font-weight="700" fill="#80ddba">0%</text>
+<text x="28" y="352" font-size="15" fill="#e8f3f0">Browser extension in the browser stores</text>
+<text x="28" y="371" font-size="12" fill="#8aa3ad">Next. The extension works with Sail, but is not published.</text>
+<g transform="translate(470,342)"><rect x="0" y="0" width="220" height="20" rx="10" fill="#13232b" stroke="#2a4350"/></g>
+<text x="732" y="357" text-anchor="end" font-size="14" font-weight="700" fill="#80ddba">0%</text>
+<text x="28" y="398" font-size="15" fill="#e8f3f0">Signed builds</text>
+<text x="28" y="417" font-size="12" fill="#8aa3ad">Next. Not started.</text>
+<g transform="translate(470,388)"><rect x="0" y="0" width="220" height="20" rx="10" fill="#13232b" stroke="#2a4350"/></g>
+<text x="732" y="403" text-anchor="end" font-size="14" font-weight="700" fill="#80ddba">0%</text>
+<text x="28" y="444" font-size="15" fill="#e8f3f0">macOS and Linux versions</text>
+<text x="28" y="463" font-size="12" fill="#8aa3ad">Later. Not started. Help wanted.</text>
+<g transform="translate(470,434)"><rect x="0" y="0" width="220" height="20" rx="10" fill="#13232b" stroke="#2a4350"/></g>
+<text x="732" y="449" text-anchor="end" font-size="14" font-weight="700" fill="#80ddba">0%</text>
+<text x="28" y="490" font-size="15" fill="#e8f3f0">Windows 32-bit and ARM64 builds</text>
+<text x="28" y="509" font-size="12" fill="#8aa3ad">Later. Not started.</text>
+<g transform="translate(470,480)"><rect x="0" y="0" width="220" height="20" rx="10" fill="#13232b" stroke="#2a4350"/></g>
+<text x="732" y="495" text-anchor="end" font-size="14" font-weight="700" fill="#80ddba">0%</text>
+<text x="28" y="536" font-size="15" fill="#e8f3f0">In-app updates</text>
+<text x="28" y="555" font-size="12" fill="#8aa3ad">Later. Not started.</text>
+<g transform="translate(470,526)"><rect x="0" y="0" width="220" height="20" rx="10" fill="#13232b" stroke="#2a4350"/></g>
+<text x="732" y="541" text-anchor="end" font-size="14" font-weight="700" fill="#80ddba">0%</text>
+<text x="28" y="582" font-size="15" fill="#e8f3f0">Optional sign-in features for proxies and sites</text>
+<text x="28" y="601" font-size="12" fill="#8aa3ad">Later. Code exists, switched off until tested.</text>
+<g transform="translate(470,572)"><rect x="0" y="0" width="220" height="20" rx="10" fill="#13232b" stroke="#2a4350"/><rect x="1" y="1" width="109" height="18" rx="9" fill="url(#g)"/></g>
+<text x="732" y="587" text-anchor="end" font-size="14" font-weight="700" fill="#80ddba">50%</text>
+<text x="28" y="628" font-size="15" fill="#e8f3f0">Community pages</text>
+<text x="28" y="647" font-size="12" fill="#8aa3ad">Later. Not started.</text>
+<g transform="translate(470,618)"><rect x="0" y="0" width="220" height="20" rx="10" fill="#13232b" stroke="#2a4350"/></g>
+<text x="732" y="633" text-anchor="end" font-size="14" font-weight="700" fill="#80ddba">0%</text>
+</svg>

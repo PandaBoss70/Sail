@@ -120,6 +120,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) to start. A Discord community is being s
 
 A short look at where we are going: [ROADMAP.md](ROADMAP.md). It is a direction, not a promise of dates.
 
+[![Sail roadmap progress](assets/roadmap-progress.svg)](ROADMAP.md)
+
 ## FAQ
 
 **Is Sail really free?**
@@ -170,7 +172,7 @@ Sail is made by **PandaBoss70**, with help from everyone who tests and contribut
 
 Sail also needs Microsoft Edge WebView2 Runtime on the user's computer. It is not part of Sail.
 
-**Design reference.** We looked at [Prism](https://github.com/FortoGraphy/prism-download-manager) to learn from its page layout and general ideas. We found Prism after we had already started, and we thank its author. Prism is MIT licensed. It was a design-level reference only: Sail contains no Prism code, and Sail has its own code and its own design. Thank you to the Prism author.
+**Thanks.** We found [Prism](https://github.com/FortoGraphy/prism-download-manager) after we had already started, and we thank its author. Prism is MIT licensed. Credit where it is due.
 
 The full list is in [THIRD_PARTY.md](THIRD_PARTY.md).
 
