@@ -34,6 +34,8 @@ Good download managers are often paid, closed, or both. We think a tool that mil
 
 We have been working on Sail since the start of November. We are looking for developers to help.
 
+Sail is inspired by well-known download managers. It is built with the help of AI, and every change is reviewed and tested. The app is available in ten languages: Arabic, English, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese.
+
 ## What it does
 
 | | |
@@ -168,7 +170,7 @@ Sail is made by **PandaBoss70**, with help from everyone who tests and contribut
 
 Sail also needs Microsoft Edge WebView2 Runtime on the user's computer. It is not part of Sail.
 
-**Design reference.** We looked at [Prism](https://github.com/FortoGraphy/prism-download-manager) to learn from its page layout and general ideas. Prism is MIT licensed. It was a design-level reference only: Sail contains no Prism code, and Sail has its own code and its own design. Thank you to the Prism author.
+**Design reference.** We looked at [Prism](https://github.com/FortoGraphy/prism-download-manager) to learn from its page layout and general ideas. We found Prism after we had already started, and we thank its author. Prism is MIT licensed. It was a design-level reference only: Sail contains no Prism code, and Sail has its own code and its own design. Thank you to the Prism author.
 
 The full list is in [THIRD_PARTY.md](THIRD_PARTY.md).
 
