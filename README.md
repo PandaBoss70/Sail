@@ -103,7 +103,7 @@ Open an issue and include: a screenshot, your Windows version (10 or 11), what y
 
 ## We need developers
 
-Sail is built for free, for people. We want it to be a community and, if you like, a group of friends, not only a place to work. Everyone is welcome: developers, testers, translators, designers, and users with an idea. We read every suggestion and we use the good ones.
+Sail is built for free, for people. We want it to be a community and, if you like, a group of friends, not only a place to work. Everyone is welcome: developers, testers, translators, designers, and users with an idea. The community also has a wider goal: to build more free programs that help people. We read every suggestion and we use the good ones.
 
 We have been working on Sail since the start of November. Sail is an independent passion project, and we're looking for developers to help it grow. Sail still has a lot of work ahead, and we say so openly. Here is where help matters most:
 
