@@ -32,7 +32,7 @@ Sail splits a download into several connections, keeps going after a pause or a 
 
 Good download managers are often paid, closed, or both. We think a tool that millions of people use every day should be open, and that nobody should have to pay to move their own files faster. Sail is made for people, not for a monopoly. If it saves you time, tell a friend. If you want to help, come build it with us.
 
-We have been working on Sail since the start of November. We are looking for developers to help.
+We have been working on Sail since the start of November. Sail is an independent passion project, and we're looking for developers to help it grow.
 
 Sail is inspired by well-known download managers. It is built with the help of AI. The app is available in ten languages: Arabic, English, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese.
 
@@ -105,7 +105,7 @@ Open an issue and include: a screenshot, your Windows version (10 or 11), what y
 
 Sail is built for free, for people. We want it to be a community and, if you like, a group of friends, not only a place to work. Everyone is welcome: developers, testers, translators, designers, and users with an idea. We read every suggestion and we use the good ones.
 
-We have been working on Sail since the start of November, and we are looking for developers to help. Sail still has a lot of work ahead, and we say so openly. Here is where help matters most:
+We have been working on Sail since the start of November. Sail is an independent passion project, and we're looking for developers to help it grow. Sail still has a lot of work ahead, and we say so openly. Here is where help matters most:
 
 - **macOS version.** We need developers who know macOS to bring Sail there.
 - **Linux version.**
