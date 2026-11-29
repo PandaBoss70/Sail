@@ -2,6 +2,10 @@
 
 Version numbers only.
 
+## 0.8.0 Beta build 5
+- Links sent to Sail for review (the "Send link to Sail" option and link clicks): when the site refuses Sail (HTTP 401, 403, 404 or 410), for example a private download that needs your sign-in, the download is now handed back to the browser automatically. Before, it only showed a failed download.
+- The Sail log now records each browser handoff step (host and path only, no cookies or query text): what Sail asked, what the site answered, whether it asked again from the original address, and why a download was or was not handed back.
+
 ## 0.8.0 Beta build 4
 - Browser extension: the popup no longer says "this guest copy needs an invitation first" after saving the connection. It now confirms the connection.
 - Removed the last unused guest and activation texts from all 10 languages.

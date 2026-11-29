@@ -68,7 +68,7 @@ Sail keeps the link between restarts. You only need to copy and paste it again i
 
 - Click a download link in the browser. If Sail is running and connected, the extension hands it to Sail and cancels the browser's own copy. Sail opens a review window where you choose where to save it and press **Start now** or **Schedule**. Nothing is downloaded by Sail before you confirm.
 - If Sail is closed or not connected, the browser downloads the file normally.
-- If the website refuses Sail's request (HTTP 401, 403, 404 or 410), for example a download that needs your sign-in, Sail hands the file back to the browser automatically. This is in build 3 and later. It was tested with a local test server on Linux, not with a real signed-in site on Windows.
+- If the website refuses Sail's request (HTTP 401, 403, 404 or 410), for example a download that needs your sign-in, Sail hands the file back to the browser automatically. This is in build 3 and later for downloads the extension captured, and in build 5 and later for links sent to Sail for review. It was tested with a local test server on Linux, not with a real signed-in site on Windows.
 - **Return to browser** in Sail sends a waiting download back to the browser by hand.
 - If your browser shows a Save As window for every download, turn off "Ask where to save each file" in the browser's download settings. A Save As window can still appear for a moment.
 - The extension asks to read cookies. It uses them only to pass your browser's sign-in for a download to Sail, keeps them in memory, sends them only to the site of that download and never saves or logs them.
