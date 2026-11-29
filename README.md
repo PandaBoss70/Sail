@@ -34,7 +34,7 @@ Good download managers are often paid, closed, or both. We think a tool that mil
 
 We have been working on Sail since the start of November. We are looking for developers to help.
 
-Sail is inspired by well-known download managers. It is built with the help of AI, and every change is reviewed and tested. The app is available in ten languages: Arabic, English, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese.
+Sail is inspired by well-known download managers. It is built with the help of AI. The app is available in ten languages: Arabic, English, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese.
 
 ## What it does
 
