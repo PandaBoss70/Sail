@@ -1,0 +1,106 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+// Strings added with the retry and video checks must be translated in every locale, in both locale sets, not fall back to
+// the English key.
+func TestNewStringsAreTranslatedInEveryLocale(t *testing.T) {
+	keys := []string{
+		"Choose a saved login",
+		"This download cannot take a saved login",
+		"The downloaded video could not be played back to check it. The file was kept where it is and was not changed.",
+		"The downloaded stream could not be played back, so it was not saved.",
+		"The stream tool is not installed. Install N_m3u8DL-RE in External tools first.",
+		"Destination already exists. The finished download was kept at %s",
+		"Could not publish without overwriting. The finished download was kept at %s and existing files were not changed: %w",
+		"A file at the destination does not match the finished download. Both were kept: %w",
+		"The finished file changed after it was checked. Nothing was published.",
+		"The proxy refused the login. Check the login saved for this proxy",
+		"SOCKS5 proxy refused the login",
+		"SOCKS5 proxy did not accept a username and password",
+		"The proxy login is not valid",
+		"The saved proxy login belongs to a different proxy",
+		"The saved proxy login was not found",
+		"The saved proxy login is damaged",
+		"Proxy logins are not available yet",
+		"Too many saved proxy logins",
+		"A saved login for this proxy and user already exists. Delete it first",
+		"A login for the separate HTTPS proxy needs that proxy address",
+		"A proxy login is sent without encryption to an http or SOCKS5 proxy. It is allowed only for a proxy on this computer or on a private network",
+		"Enter the proxy as http://, socks5:// or socks5h:// with a host name and port, without login details",
+	}
+	for _, dir := range []string{"locales", "extension/locales"} {
+		for _, loc := range []string{"ar", "es", "es-419", "fr", "hi", "la", "pt", "ru", "zh-CN"} {
+			raw, e := os.ReadFile(filepath.Join(dir, loc+".json"))
+			if e != nil {
+				t.Fatal(e)
+			}
+			m := map[string]string{}
+			if json.Unmarshal(raw, &m) != nil {
+				t.Fatal("bad json", dir, loc)
+			}
+			for _, k := range keys {
+				if v, ok := m[k]; !ok || v == "" || v == k {
+					t.Errorf("%s/%s: %q not translated", dir, loc, k)
+				}
+			}
+		}
+	}
+}
+
+// An inner error wrapped with %w is translated when the wrapper matches, and unknown inner text stays as it is.
+func TestNestedErrorTextIsTranslated(t *testing.T) {
+	node, e := exec.LookPath("node")
+	if e != nil {
+		t.Skip("needs node")
+	}
+	cwd, _ := os.Getwd()
+	if out, e := exec.Command(node, "testdata/nested_error_test.js", cwd).CombinedOutput(); e != nil {
+		t.Fatal(string(out))
+	}
+}
+
+// Every key in the list has been translated in every non-English locale, in both locale sets.
+func TestTranslatedKeyListStaysTranslated(t *testing.T) {
+	raw, e := os.ReadFile("testdata/translated_keys.json")
+	if e != nil {
+		t.Fatal(e)
+	}
+	var keys []string
+	if json.Unmarshal(raw, &keys) != nil || len(keys) < 70 {
+		t.Fatal("key list missing or too short")
+	}
+	for _, dir := range []string{"locales", "extension/locales"} {
+		for _, loc := range []string{"ar", "es", "es-419", "fr", "hi", "la", "pt", "ru", "zh-CN"} {
+			b, _ := os.ReadFile(filepath.Join(dir, loc+".json"))
+			m := map[string]string{}
+			if json.Unmarshal(b, &m) != nil {
+				t.Fatal("bad json", dir, loc)
+			}
+			for _, k := range keys {
+				if v := m[k]; v == "" || v == k {
+					t.Errorf("%s/%s: %q not translated", dir, loc, k)
+				}
+			}
+		}
+	}
+}
+
+// Address exceptions with a folder ("name/path") parse strictly and match by folder boundary on every address the extension
+// checks; a path entry never excludes a bare host and a plain list behaves as before.
+func TestAddressExceptionFolderEntries(t *testing.T) {
+	node, e := exec.LookPath("node")
+	if e != nil {
+		t.Skip("needs node")
+	}
+	cwd, _ := os.Getwd()
+	if out, e := exec.Command(node, "testdata/host_path_test.js", cwd).CombinedOutput(); e != nil {
+		t.Fatal(string(out))
+	}
+}

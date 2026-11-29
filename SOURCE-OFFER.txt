@@ -1,0 +1,28 @@
+Sail: source code offer for the bundled programs (DRAFT, not legal advice)
+
+Sail's own code is under GPL-3.0 (see LICENSE). The Sail release package also ships separate programs in its tools
+folder. They are not part of Sail's own code and each keeps its own license (license texts are in the tools folder and
+in notices/LICENSES).
+
+Bundled programs
+  yt-dlp 2026.10.26   Unlicense   https://github.com/yt-dlp/yt-dlp
+  Deno 2.9.8          MIT         https://github.com/denoland/deno
+  FFmpeg + ffprobe + shared libraries (avcodec, avdevice, avfilter, avformat, avutil, swresample, swscale)
+                      unmodified win64 GPL build from https://github.com/yt-dlp/FFmpeg-Builds
+                      release tag autobuild-2026-11-16-23-35, FFmpeg version N-128970-g11337618b2
+                      built with --enable-gpl --enable-version3 (GPL v3 build)
+
+Where to get the corresponding source of the FFmpeg build
+  The build is the unmodified public release asset named above. Its build scripts and the source pins of the libraries
+  it contains are published by the FFmpeg-Builds project at the tag above. A table of the source pins we recorded
+  for this tag is included in notices/FFMPEG-SOURCE-PINS.tsv. FFmpeg's own source: https://ffmpeg.org/download.html
+  (commit 11337618b2 of https://git.ffmpeg.org/ffmpeg.git, as named in the version string).
+
+Written offer
+  For at least three years after the release that contains these programs, and for as long as we offer that release,
+  you may ask the Sail maintainers (open an issue in the Sail repository) for the complete corresponding source of the
+  bundled GPL programs. We will provide it, or direct you to the upstream location above that holds exactly that
+  version, at no more than the cost of the medium.
+
+Known gaps (to be closed before a public release): the individual notices of every library inside the FFmpeg build are
+not all in the tools folder; see notices/TOOLS-AND-REDISTRIBUTION.txt.

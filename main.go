@@ -1,0 +1,2754 @@
+package main
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"hash"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// edition is the name of the data folder (SailData/guest). It is kept so existing data stays where it is.
+const edition = "guest"
+
+//go:embed creator-avatar.jpg
+var creatorAvatarJPG []byte
+
+//go:embed guide/step-devmode.png guide/step-loaded.png guide/step-popup.png guide/step-apply.png
+var guideImages embed.FS
+
+//go:embed sail-icon.svg
+var appIconSVG []byte
+
+//go:embed ui.html
+var page []byte
+
+//go:embed help-guest.html
+var guestHelp []byte
+
+//go:embed batch_ui.js
+var batchUIJS []byte
+
+//go:embed batch.js
+var batchJS []byte
+
+//go:embed tools_ui.js
+var toolsUIJS []byte
+
+//go:embed zip_preview_ui.js
+var zipPreviewUIJS []byte
+
+//go:embed download_proxy_ui.js
+var downloadProxyUIJS []byte
+
+//go:embed portable_plans_ui.js
+var portablePlansUIJS []byte
+
+//go:embed portable_settings_ui.js
+var portableSettingsUIJS []byte
+
+//go:embed grabber_ui.js
+var grabberUIJS []byte
+
+//go:embed sync_ui.js
+var syncUIJS []byte
+
+//go:embed startup_ui.js
+var startupUIJS []byte
+
+//go:embed when_done_ui.js
+var whenDoneUIJS []byte
+
+//go:embed clipboard_ui.js
+var clipboardUIJS []byte
+
+//go:embed virus_check_ui.js
+var virusCheckUIJS []byte
+
+//go:embed completion_sound_ui.js
+var completionSoundUIJS []byte
+
+//go:embed server_date_ui.js
+var serverDateUIJS []byte
+
+//go:embed scan_ui.js
+var scanUIJS []byte
+
+//go:embed user_agent_ui.js
+var userAgentUIJS []byte
+
+//go:embed link_drop.js
+var linkDropJS []byte
+
+//go:embed toolbar_ui.js
+var toolbarUIJS []byte
+
+//go:embed theme.js
+var themeJS []byte
+
+//go:embed theme.css
+var themeCSS []byte
+
+//go:embed list_appearance_ui.js
+var listAppearanceUIJS []byte
+
+//go:embed url_history_ui.js
+var urlHistoryUIJS []byte
+
+//go:embed download_quota_ui.js
+var downloadQuotaUIJS []byte
+
+//go:embed categories_ui.js
+var categoriesUIJS []byte
+
+//go:embed dynamic_ui.js
+var dynamicUIJS []byte
+
+//go:embed app.js
+var appJS []byte
+
+//go:embed locale.js
+var localeJS []byte
+
+type Job struct {
+	PortableRetained   bool `json:",omitempty"`
+	PortablePublicOnly bool `json:",omitempty"`
+
+	SyncCaptureRequested  bool   `json:",omitempty"`
+	SyncCaptureStatus     string `json:",omitempty"`
+	SyncCheckStatus       string `json:",omitempty"`
+	PreserveServerDate    bool
+	ScanResult            string             `json:",omitempty"`
+	Mirrors               []string           `json:",omitempty"`
+	ConvertResult         string             `json:",omitempty"`
+	ExpectedHash          string             `json:",omitempty"`
+	HashVerdict           string             `json:",omitempty"`
+	ConvertName           string             `json:",omitempty"`
+	ScanCode              int                `json:",omitempty"`
+	ServerDate            string             `json:",omitempty"`
+	ServerDateWarning     string             `json:",omitempty"`
+	VTChoice              string             `json:",omitempty"`
+	VTBoundURL            string             `json:",omitempty"`
+	VTState               string             `json:",omitempty"`
+	VTDetail              string             `json:",omitempty"`
+	QuotaWaiting          int                `json:",omitempty"`
+	CleanupWarning        string             `json:",omitempty"`
+	Dynamic               *dynamicJobBinding `json:",omitempty"`
+	TempFolder            string
+	PublishReceipt        *FilePublishReceipt
+	CategoryID            string
+	RetryPolicy           *DownloadRetryPolicy
+	RetryCount            int
+	RetryAt               int64
+	BatchHeld             bool
+	BatchReleaseScheduled bool
+	BatchRequestHash      string
+	BatchRequestID        string
+	Description           string
+	Referrer              string
+	SpeedLimitOverride    *int64           `json:",omitempty"`
+	BrowserMetadata       *BrowserMetadata `json:",omitempty"`
+
+	QueueID string
+
+	Segments []ConnectionInfo
+
+	Folder      string
+	ScheduledAt int64
+	Decision    string
+
+	TotalEstimated bool
+	DynamicNetwork *dynamicNetworkStats `json:",omitempty"`
+	SpeedKnown     bool
+	ETA            int64
+	VideoStage     string
+
+	IsVideo bool
+	// Extractor names the tool of a video job; empty means yt-dlp.
+	Extractor string `json:",omitempty"`
+
+	VideoOutputExt   string
+	VideoFormatIDs   []string
+	VideoFormat      string
+	VideoChoiceLabel string
+	VideoEstimate    int64 `json:",omitempty"`
+	startRequested   time.Time
+	VideoAudioKnown  bool
+	VideoHeight      int
+	AudioOnly        bool
+	VideoName        string
+	VideoStart       string `json:",omitempty"`
+	VideoEnd         string `json:",omitempty"`
+	PackResult       string `json:",omitempty"`
+	PackName         string `json:",omitempty"`
+
+	SegmentCount int
+
+	RequestID string
+	Source    string
+	// CredentialID names a saved login (an id, never a secret) used only for requests to its exact https origin.
+	CredentialID string `json:",omitempty"`
+	// LoginRetryGuard is set when a saved login was attached after a 401/403. Such a job always downloads from zero in one stream, on a fresh exclusively created stage.
+	LoginRetryGuard bool `json:",omitempty"`
+	// StageSalt makes the partial file name of a login retry a fresh, unguessable name, so bytes fetched earlier are never adopted. Empty for every other job.
+	StageSalt string `json:",omitempty"`
+	// Leftovers lists full local paths of files Sail kept on purpose (only the owner-local leftovers route returns them; the UI state carries LeftoverCount) after a handle-bound finish (for example parallel segments), because removing a file by name could remove a different file that replaced it. The user cleans them up explicitly.
+	Leftovers []string `json:",omitempty"`
+	// LeftoverCount is only filled in the copy the UI reads (see syncSafeState): how many kept files exist, without any path.
+	LeftoverCount int `json:",omitempty"`
+	// SegmentState records, per kept parallel segment, its size and SHA-256 at the moment the attempt stopped. A later attempt
+	// continues a segment only if the file it opens matches this exactly.
+	SegmentState []SegmentCheckpoint `json:",omitempty"`
+	// PartState is the single-stream part's checkpoint (see PartCheckpoint): the proof a later attempt needs to continue it.
+	PartState *PartCheckpoint `json:",omitempty"`
+	// ResumeWarning is set when a progress checkpoint could not be written to disk: the transfer goes on, but a restart or
+	// a crash may not be able to continue it. Cleared by the next successful save. (No UI reader or locale text yet.)
+	ResumeWarning string `json:",omitempty"`
+
+	Proxy                                        DownloadProxy
+	UserAgent                                    string
+	ID, URL, Name, Status, Error, ETag, Modified string
+	ResumeEvidence                               string
+	Connections                                  int
+	Done, Total, Speed                           int64
+	cancel                                       context.CancelFunc
+	Running                                      bool
+}
+type State struct {
+	SyncEvidence map[string]sailSyncVerifiedBaseline `json:",omitempty"`
+	// EarlierPartials: proofs for partial files of entries removed from the list. Written only when resumeExistingEnabled is on.
+	EarlierPartials         []EarlierPartial `json:",omitempty"`
+	PreserveServerDate      bool
+	DigestAuth              bool   `json:",omitempty"`
+	SponsorBlock            bool   `json:",omitempty"`
+	ScanEnabled             bool   `json:",omitempty"`
+	ConvertEnabled          bool   `json:",omitempty"`
+	HFEnabled               bool   `json:",omitempty"`
+	KeepAwake               bool   `json:",omitempty"`
+	WakeForSchedule         bool   `json:",omitempty"`
+	ScanProgram             string `json:",omitempty"`
+	ScanArguments           string `json:",omitempty"`
+	CompletionSound         bool
+	SoundOnFailure          bool
+	SoundQueueStart         bool
+	SoundQueueEnd           bool
+	SoundFile               string
+	SoundCopy               string
+	EventSounds             map[string]SoundChoice `json:",omitempty"`
+	VirusCheckMode          string                 `json:",omitempty"`
+	VirusKeySet             bool                   `json:",omitempty"`
+	ClipboardCapture        bool                   `json:",omitempty"`
+	WhenDone                string                 `json:",omitempty"`
+	DownloadQuota           *downloadQuotaPolicy   `json:",omitempty"`
+	ManualURLHistoryEnabled bool
+	ManualURLHistory        []string
+	DynamicArchives         []dynamicDetachedJob `json:",omitempty"`
+	DownloadProxy           DownloadProxy
+	ManualUserAgent         string
+	DownloadToolbar         *DownloadToolbar
+	Theme                   string
+	CompactReview           bool
+	// SkipStartDialog: when true, a download captured from the browser is queued and started without opening the review dialog.
+	// A name or destination conflict, or any refusal, still opens the dialog. Default false (the dialog is shown).
+	SkipStartDialog bool
+	// DuplicateLinks: how a batch handles a link already in the list. "" or "ask" refuses and asks you to edit; "skip" leaves those links out; "rename" adds them under a new unused file name.
+	DuplicateLinks      string
+	ListAppearance      *DownloadListAppearance
+	TemporaryFolder     string
+	Categories          []DownloadCategory
+	CategoriesEnabled   bool
+	BatchReceipts       []BatchAdmissionReceipt
+	ConnectionRules     []ConnectionRule
+	Language            string
+	LastDownloadFolder  string
+	HideProgressOnStart bool
+	HideCompletion      bool
+
+	Queues []*DownloadQueue
+
+	MaxConnections int
+
+	QueuePaused bool
+	Folder      string
+	Limit       int64
+	Jobs        []*Job
+
+	GrabberProjects []GrabberProject `json:",omitempty"`
+}
+
+// SoundChoice: the original path (display only) and the private copy name of one event's sound.
+type SoundChoice struct{ File, Copy string }
+
+type App struct {
+	lastFailureSound         time.Time
+	soundMu                  sync.Mutex
+	exportMu                 sync.Mutex
+	queueWasActive           map[string]bool // sound edge detection only, never saved
+	credentials              *credentialStore
+	proxyLogins              *proxyLoginStore
+	clip                     clipStore
+	clipStop                 context.CancelFunc
+	clipFailed               bool
+	doneSawWork              bool
+	doneCommitted            atomic.Bool
+	uiHoldUntil              time.Time
+	startupBackend           startupBackend
+	startupExePath           string
+	doneDeadline             time.Time
+	exitFn                   func()
+	clipFactory              clipSourceFactory
+	vtTestBase               string
+	vtPoll                   time.Duration
+	vtTestAllowPrivate       bool
+	vtResolve                func(context.Context, string) ([]net.IP, error)
+	portablePlanExportReview portablePlanExportReview
+	portableRestartReview    portableRestartReview
+	portablePlanReview       portablePlanReview
+	portableAdmitPermit      *portableAdmitPermit
+	portableDiscardReview    portableDiscardReview
+
+	syncDiscardReviews       syncDiscardReviews
+	syncCandidateReviews     syncCandidateReviews
+	grabber                  sailGrabberPreview
+	syncChecks               map[string]context.CancelFunc
+	quotaExternalOperations  int
+	downloadQuotaRelease     func() error
+	downloadQuotaError       error
+	downloadQuotaCommitError error
+	downloadQuota            *downloadQuotaCore
+	toolApplyMu              sync.Mutex
+	toolRegistryMu           sync.Mutex
+	toolRegistry             *ToolRegistry
+	mu                       sync.Mutex
+	state                    State
+	dir, token, host, device string
+	private                  ed25519.PrivateKey
+	closing                  bool
+	armedWakeAt              int64
+	desktop                  bool
+	zipPreviewBusy           bool
+	pendingVideoURL          string
+	pendingVideoTitle        string
+	pendingVideoView         string
+}
+
+func randomID(n int) string {
+	b := make([]byte, n)
+	if _, e := rand.Read(b); e != nil {
+		panic(e)
+	}
+	return hex.EncodeToString(b)
+}
+func deviceID() string {
+	h, _ := os.Hostname()
+	u := os.Getenv("USERNAME")
+	if u == "" {
+		u = os.Getenv("USER")
+	}
+	s := sha256.Sum256([]byte(h + "|" + u + "|Sail-v1"))
+	return strings.ToUpper(hex.EncodeToString(s[:16]))
+}
+func (a *App) save() error {
+	oldEvidence := a.state.SyncEvidence
+	a.pruneSyncEvidence()
+	committed := false
+	defer func() {
+		if !committed {
+			a.state.SyncEvidence = oldEvidence
+		}
+	}()
+	data, e := json.MarshalIndent(a.state, "", "  ")
+	if e != nil {
+		return e
+	}
+	tmp := filepath.Join(a.dir, "state.tmp")
+	if e = os.WriteFile(tmp, data, 0600); e != nil {
+		return e
+	}
+	if e = replaceLicenseFile(tmp, filepath.Join(a.dir, "state.json")); e != nil {
+		return e
+	}
+	committed = true
+	return nil
+}
+func newApp(dir string) (*App, error) {
+	if e := os.MkdirAll(dir, 0700); e != nil {
+		return nil, e
+	}
+	home, _ := os.UserHomeDir()
+	a := &App{dir: dir, device: deviceID()}
+	a.state.Folder = filepath.Join(home, "Downloads", "Sail")
+	a.state.MaxConnections = 4
+	a.state.Language = "en"
+	data, e := os.ReadFile(filepath.Join(dir, "state.json"))
+	if e == nil {
+		if e = json.Unmarshal(data, &a.state); e != nil {
+			return nil, fmt.Errorf("cannot read saved downloads: %w", e)
+		}
+	} else if !os.IsNotExist(e) {
+		return nil, e
+	}
+	a.screenSyncEvidence()
+	if a.state.ManualURLHistoryEnabled {
+		a.state.ManualURLHistory = normalizedManualURLHistory(a.state.ManualURLHistory)
+	} else {
+		a.state.ManualURLHistory = []string{}
+	}
+	if !validLanguage(a.state.Language) {
+		a.state.Language = "en"
+	}
+	for _, j := range a.state.Jobs {
+		if j.Folder == "" {
+			j.Folder = a.state.Folder
+		}
+		if j.Status == "downloading" || j.Status == "finalizing" || j.Status == "queued" {
+			j.Status = "paused"
+		}
+		j.QuotaWaiting = 0
+		j.DynamicNetwork = nil
+		j.Speed = 0
+		j.Connections = 0
+		for i := range j.Segments {
+			j.Segments[i].Speed = 0
+			if j.Segments[i].Status != "complete" {
+				j.Segments[i].Status = "stopped"
+			}
+		}
+		j.Running = false
+	}
+	a.loadDownloadQuota()
+	digestAuthEnabled.Store(a.state.DigestAuth)
+	sponsorBlockEnabled.Store(a.state.SponsorBlock)
+	a.initQueues()
+	return a, nil
+}
+func safeName(s string) string {
+	s = repairMojibake(s)
+	s = filepath.Base(strings.ReplaceAll(s, "\\", "/"))
+	s = strings.Map(func(r rune) rune {
+		if r < 32 || strings.ContainsRune("<>:\"/\\|?*", r) {
+			return '_'
+		}
+		return r
+	}, s)
+	s = strings.Trim(s, " .")
+	if s == "" || s == "." {
+		s = "download.bin"
+	}
+	if isReservedDeviceName(strings.Split(s, ".")[0]) {
+		s = "_" + s
+	}
+	return truncateKeepExtension(s, 120)
+}
+func validateURL(raw string) error {
+	u, e := url.Parse(raw)
+	if e != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+		return errors.New("use a direct http:// or https:// link without embedded passwords")
+	}
+	return nil
+}
+func (a *App) paths(j *Job) (string, string) {
+	temp := a.jobFolder(j)
+	if j.TempFolder != "" {
+		temp = j.TempFolder
+	}
+	return filepath.Join(a.jobFolder(j), j.Name), filepath.Join(temp, ".sail-"+j.ID+j.StageSalt+".part")
+}
+func (a *App) schedule() {
+	for {
+		a.scheduleStep()
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+func (a *App) scheduleStep() {
+	a.mu.Lock()
+	a.processRecurringQueues(time.Now())
+	a.startReadyJobs()
+	a.powerStep(time.Now())
+	a.queueSoundStep()
+	a.doneStep(time.Now())
+	a.mu.Unlock()
+}
+
+func (a *App) download(ctx context.Context, j *Job) {
+	var err error
+	a.mu.Lock()
+	if !j.startRequested.IsZero() {
+		sailLog("download: the transfer began %d ms after Start was pressed", time.Since(j.startRequested).Milliseconds())
+		j.startRequested = time.Time{}
+	}
+	j.ResumeEvidence = "unknown"
+	if j.SyncCaptureRequested {
+		j.SyncCaptureStatus = "not-captured"
+		a.syncCandidateReviews.clearMember(j.ID)
+		delete(a.state.SyncEvidence, j.ID)
+	}
+	a.mu.Unlock()
+	gateStopped := false
+	defer func() {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		j.Running = false
+		j.cancel = nil
+		j.DynamicNetwork = nil
+		j.Speed = 0
+		j.Connections = 0
+		for i := range j.Segments {
+			j.Segments[i].Speed = 0
+			if j.Segments[i].Status != "complete" {
+				j.Segments[i].Status = "stopped"
+			}
+		}
+		if j.Status == "paused" || j.Status == "canceled" || gateStopped {
+		} else if err != nil {
+			j.Status = "error"
+			j.Error = err.Error()
+			sailLog("download failed: %s (%s) %v", j.Name, j.Source, err)
+			if j.PortablePublicOnly {
+				j.Error = portablePlanSafeError(err)
+			}
+			armDownloadRetry(j, err, time.Now())
+			if len(j.Mirrors) > 0 && j.RetryAt == 0 {
+				go a.tryMirrors(j.ID)
+			}
+			a.maybePlayFailureSound(j)
+		} else {
+			j.Status = "complete"
+			sailLog("download complete: %s (%s)", j.Name, j.Source)
+			j.ResumeWarning, j.PartState, j.SegmentState = "", nil, nil
+			for i := range j.Segments {
+				j.Segments[i].Status = "complete"
+			}
+			j.Error = ""
+			a.maybePlayCompletionSound()
+			if j.ExpectedHash != "" {
+				if p, e := a.completedPath(j); e == nil {
+					j.HashVerdict = "running"
+					go a.verifyExpectedHash(j.ID, p, j.ExpectedHash)
+				}
+			}
+			if a.state.ScanEnabled && !j.IsVideo {
+				if p, e := a.completedPath(j); e == nil {
+					j.ScanResult = "running"
+					go a.runScan(j.ID, p, a.state.ScanProgram, a.state.ScanArguments)
+				}
+			}
+			if a.desktop && !a.state.HideCompletion {
+				if _, e := a.completedPath(j); e == nil {
+					if e := a.openAuxWindow("complete", j.ID); e != nil {
+						log.Println("Completion window:", e)
+					}
+				}
+			}
+		}
+		if e := a.save(); e != nil {
+			log.Println("Could not save state:", e)
+		}
+	}()
+	if a.virusGate(ctx, j) {
+		gateStopped = true
+		return
+	}
+	a.mu.Lock()
+	quotaBlocked := a.downloadQuotaCommitError
+	quotaEnabled := a.state.DownloadQuota != nil && a.state.DownloadQuota.Enabled
+	a.mu.Unlock()
+	if quotaBlocked != nil {
+		err = quotaBlocked
+		return
+	}
+	if j.IsVideo && quotaEnabled && j.Extractor != streamExtractor { // stream bytes all pass the quota-counted gateway client
+		err = errors.New("Video tool traffic cannot be bounded by the direct-file download quota; disable the quota before using video tools")
+		return
+	}
+	if j.LoginRetryGuard {
+		// Every attempt of a login-retry job starts on a new, never-seen stage name and never continues earlier bytes
+		// (single stream, no Range). The name is saved before the file is created exclusively, so a stage left by an earlier
+		// attempt keeps its name and is never reopened.
+		a.mu.Lock()
+		j.StageSalt = "-" + randomID(16)
+		j.ETag, j.Modified, j.Done, j.Segments = "", "", 0, nil
+		e := a.save()
+		a.mu.Unlock()
+		if e != nil {
+			err = e
+			return
+		}
+	}
+	if j.Dynamic != nil {
+		err = a.dynamicJobDownload(ctx, j)
+		return
+	}
+	if ordinaryHandlePublish && !j.IsVideo {
+		a.mu.Lock() // paths reads job fields that other goroutines update under this lock
+		finalPath, partPath := a.paths(j)
+		a.mu.Unlock()
+		if done, e := a.resumeInterruptedPublish(ctx, j, partPath, finalPath); done || e != nil {
+			err = e
+			return
+		}
+	}
+	if ordinaryHandlePublish && j.IsVideo {
+		// A stream or video publish that was interrupted left an intent receipt naming its destination. That destination
+		// must be inside this job's own output folder; it is then settled by hash before any tool runs again.
+		a.mu.Lock()
+		r := j.PublishReceipt
+		dir := a.jobFolder(j)
+		a.mu.Unlock()
+		if r != nil && r.Intent {
+			if filepath.Dir(r.Final) != dir {
+				err = errors.New("The saved finish record does not name this download's destination. Nothing was changed")
+				return
+			}
+			if done, e := a.settleIntentReceipt(ctx, j, r.Final); done || e != nil {
+				err = e
+				return
+			}
+			// Nothing reached the destination: the record is dropped so the tool can run again. Output kept by the
+			// interrupted attempt stays where it is and is never reused or removed by name.
+			a.mu.Lock()
+			if j.PublishReceipt == r {
+				j.PublishReceipt = nil
+			}
+			e := a.save()
+			a.mu.Unlock()
+			if e != nil {
+				err = e
+				return
+			}
+		}
+	}
+	if ok, e := a.recoverPublished(ctx, j); ok || e != nil {
+		err = e
+		return
+	}
+	if j.IsVideo {
+		if j.Extractor == streamExtractor {
+			err = a.streamDownload(ctx, j)
+			return
+		}
+		err = a.videoDownload(ctx, j)
+		return
+	}
+	if !j.SyncCaptureRequested && !j.PortablePublicOnly && !j.LoginRetryGuard {
+		handled, pe := a.parallel(ctx, j)
+		if handled {
+			err = pe
+			return
+		}
+	}
+	a.mu.Lock()
+	final, part := a.paths(j)
+	etag, modified := j.ETag, j.Modified
+	folder := a.jobFolder(j)
+	referrer := j.Referrer
+	userAgent := j.UserAgent
+	proxy := j.Proxy
+	a.mu.Unlock()
+	if j.PortablePublicOnly {
+		if validateDynamicPlainPath(folder) != nil || validateDynamicPlainPath(filepath.Dir(part)) != nil {
+			err = errors.New("Imported plan destination needs review")
+			return
+		}
+		if _, e := os.Lstat(part); !os.IsNotExist(e) {
+			err = errors.New("Imported plan partial path already exists; review destination")
+			return
+		}
+		matches, e := segmentFiles(part)
+		if e != nil || len(matches) > 0 {
+			err = errors.New("Imported plan partial path already exists; review destination")
+			return
+		}
+	}
+	if err = os.MkdirAll(filepath.Dir(part), 0700); err != nil {
+		return
+	}
+	if err = os.MkdirAll(folder, 0700); err != nil {
+		return
+	}
+	if _, e := os.Stat(final); e == nil {
+		err = errors.New("destination already exists; rename or move it before retrying")
+		return
+	}
+	var adopted *os.File
+	var adoptedSum hash.Hash
+	var adoptedSize int64
+	if ordinaryHandlePublish && !j.LoginRetryGuard && !j.PortablePublicOnly {
+		var switched bool
+		adopted, adoptedSum, adoptedSize, switched, err = a.adoptOrdinaryPart(ctx, j, part, etag, modified)
+		if err != nil {
+			return
+		}
+		if switched {
+			a.mu.Lock()
+			final, part = a.paths(j)
+			etag, modified = j.ETag, j.Modified
+			a.mu.Unlock()
+		}
+		if adopted != nil {
+			defer adopted.Close()
+		}
+	}
+	retryStage := j.LoginRetryGuard
+	var offset int64
+	if adopted != nil {
+		offset = adoptedSize
+	} else if !retryStage {
+		if st, e := os.Stat(part); e == nil {
+			offset = st.Size()
+		}
+	}
+	if (etag == "" && modified == "") || retryStage {
+		offset = 0
+		etag, modified = "", ""
+	}
+	req, e := http.NewRequestWithContext(ctx, "GET", j.URL, nil)
+	if e != nil {
+		err = e
+		return
+	}
+	setDownloadReferrer(req, referrer)
+	setDownloadUserAgent(req, userAgent)
+	req.Header.Set("Accept-Encoding", "identity")
+	if offset > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
+		if etag != "" {
+			req.Header.Set("If-Range", etag)
+		} else {
+			req.Header.Set("If-Range", modified)
+		}
+	}
+	client := a.downloadClientForProxy(proxy, j)
+	var syncPlan *sailSyncTransferPlan
+	if j.SyncCaptureRequested && !j.PortablePublicOnly && j.CredentialID == "" && offset == 0 {
+		plan, planErr := planSailSyncTransfer(j.URL, userAgent, referrer, proxy)
+		if planErr == nil {
+			planned, clientErr := plan.client(nil, nil)
+			if clientErr == nil {
+				client.CloseIdleConnections()
+				// Preserve ordinary redirect download behavior; redirected responses
+				// remain ineligible for capture and never gain source evidence.
+				planned.CheckRedirect = downloadRedirect
+				client = a.attachDownloadQuota(planned, j)
+				req, e = plan.request(ctx)
+				if e != nil {
+					err = e
+					return
+				}
+				syncPlan = &plan
+			}
+		}
+	}
+	defer client.CloseIdleConnections()
+	resp, e := client.Do(req)
+	if e != nil {
+		err = transferErrorFor(j, e)
+		err = proxyRefusalError(err)
+		return
+	}
+	defer resp.Body.Close()
+	var syncObserver *sailSyncGETEvidence
+	if syncPlan != nil {
+		syncObserver, _ = syncPlan.accept(resp)
+	}
+	guardedBody := newStallBody(resp.Body)
+	var responseBody io.Reader = guardedBody
+	if syncObserver != nil {
+		responseBody = syncObserver.observeBody(guardedBody)
+	}
+	defer client.CloseIdleConnections()
+	if resp.StatusCode != 200 && resp.StatusCode != 206 {
+		if resp.StatusCode == 429 || resp.StatusCode == 502 || resp.StatusCode == 503 || resp.StatusCode == 504 {
+			err = transientHTTPError{Code: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After")}
+		} else {
+			if resp.StatusCode == 407 {
+				err = errProxyLoginRefused
+			} else if resp.StatusCode == 401 || resp.StatusCode == 403 {
+				err = errors.New(authRefusedMessage)
+			} else {
+				err = fmt.Errorf("server returned HTTP %d; retry with a fresh direct link", resp.StatusCode)
+			}
+		}
+		return
+	}
+	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") && !strings.HasSuffix(strings.ToLower(j.Name), ".html") && !strings.HasSuffix(strings.ToLower(j.Name), ".htm") {
+		err = errors.New("The server returned a web page, not the requested file. This link may need sign-in or a fresh direct download URL. Browser fallback remains available.")
+		return
+	}
+	responseTotal := int64(-1)
+	if resp.StatusCode == 206 {
+		var start, end, total int64
+		_, e := fmt.Sscanf(resp.Header.Get("Content-Range"), "bytes %d-%d/%d", &start, &end, &total)
+		if e != nil || start != offset || end < start || end != total-1 || (resp.ContentLength >= 0 && resp.ContentLength != end-start+1) {
+			err = errors.New("server sent an invalid resume range")
+			return
+		}
+		responseTotal = total
+		if offset > 0 && ((etag != "" && resp.Header.Get("ETag") != etag) || (etag == "" && modified != "" && resp.Header.Get("Last-Modified") != modified)) {
+			err = errors.New("remote file changed; restart with a new download")
+			return
+		}
+	}
+	if resp.StatusCode == 200 {
+		offset = 0
+	}
+	partBind := ""
+	if ordinaryHandlePublish && resp.Request != nil && resp.Request.URL != nil {
+		partBind = a.requestBind(j, resp.Request.URL)
+		if adopted != nil && offset > 0 {
+			a.mu.Lock()
+			cp := j.PartState
+			a.mu.Unlock()
+			if cp == nil || cp.Bind != partBind { // the answer came from a different resource or context than the proof
+				err = errors.New("remote file changed; restart with a new download")
+				return
+			}
+		}
+	}
+	flags := os.O_CREATE | os.O_WRONLY
+	if ordinaryHandlePublish && !j.LoginRetryGuard && !j.PortablePublicOnly {
+		flags = os.O_CREATE | os.O_RDWR // the publish reads and hashes through this same handle
+	}
+	if offset == 0 {
+		flags |= os.O_TRUNC
+	}
+	var f *os.File
+	if retryStage {
+		// Exclusive creation of a fresh stage; the handle is the only way this attempt touches the file.
+		f, e = openExclusiveStage(filepath.Dir(part), filepath.Base(part))
+	} else if j.PortablePublicOnly {
+		root, openErr := os.OpenRoot(filepath.Dir(part))
+		if openErr != nil {
+			err = openErr
+			return
+		}
+		f, e = root.OpenFile(filepath.Base(part), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		root.Close()
+	} else if ordinaryHandlePublish && adopted != nil {
+		f = adopted
+		if offset == 0 { // the server restarted the body: the adopted file is rewritten from zero through its own handle
+			if e = f.Truncate(0); e == nil {
+				_, e = f.Seek(0, io.SeekStart)
+			}
+			adoptedSum = nil
+		}
+	} else if ordinaryHandlePublish {
+		f, e = openExclusiveStage(filepath.Dir(part), filepath.Base(part)) // created here, never adopted by name
+	} else {
+		f, e = os.OpenFile(part, flags, 0600)
+	}
+	if e != nil {
+		err = e
+		return
+	}
+	defer f.Close()
+	staged := false
+	var partSum hash.Hash
+	var partLen int64
+	gatedPart := ordinaryHandlePublish && !retryStage && !j.PortablePublicOnly
+	if gatedPart {
+		if offset > 0 && adoptedSum != nil {
+			partSum, partLen = adoptedSum, offset
+		} else {
+			partSum = sha256.New()
+		}
+		defer func() {
+			if staged {
+				a.mu.Lock()
+				j.PartState = nil
+				a.mu.Unlock()
+				return
+			}
+			f.Sync()
+			a.recordPart(j, part, partSum, partLen, partBind)
+			a.mu.Lock()
+			a.saveCheckpoint(j)
+			a.mu.Unlock()
+		}()
+	}
+	if retryStage {
+		// An attempt that stops before publishing empties its own stage through the handle (never by path); it cannot be resumed anyway. Best effort: a failed truncate is not reported as an empty stage.
+		defer func() {
+			if !staged {
+				f.Truncate(0)
+			}
+		}()
+	}
+	if _, err = f.Seek(offset, io.SeekStart); err != nil {
+		return
+	}
+	total := int64(-1)
+	if responseTotal >= 0 {
+		total = responseTotal
+	} else if resp.ContentLength >= 0 {
+		total = offset + resp.ContentLength
+	}
+	if e := checkDownloadSpace(filepath.Dir(f.Name()), total-offset); e != nil {
+		err = e
+		return
+	}
+	a.mu.Lock()
+	j.Done = offset
+	j.SegmentCount = 1
+	j.ResumeEvidence = "restart"
+	if resp.StatusCode == 206 {
+		j.ResumeEvidence = "validated"
+	} else if strings.EqualFold(resp.Header.Get("Accept-Ranges"), "bytes") {
+		j.ResumeEvidence = "unknown"
+	}
+	j.Connections = 1
+	j.Segments = []ConnectionInfo{{Index: 1, Start: offset, End: total - 1, Done: offset, Total: total, Status: "downloading"}}
+	j.Total = total
+	j.ETag = resp.Header.Get("ETag")
+	if strings.HasPrefix(j.ETag, "W/") {
+		j.ETag = ""
+	}
+	j.Modified = resp.Header.Get("Last-Modified")
+	captureJobServerDate(j, resp.Header.Get("Last-Modified"))
+	a.save()
+	a.mu.Unlock()
+	buf := make([]byte, 32768)
+	last := time.Now()
+	lastBytes := offset
+	saveAt := time.Now()
+	for {
+		started := time.Now()
+		n, re := responseBody.Read(buf)
+		if n > 0 {
+			wn, we := f.Write(buf[:n])
+			if gatedPart && wn > 0 {
+				partSum.Write(buf[:wn])
+				partLen += int64(wn)
+			}
+			if we != nil {
+				err = we
+				return
+			}
+			if wn != n {
+				err = io.ErrShortWrite
+				return
+			}
+			a.mu.Lock()
+			j.Done += int64(n)
+			if len(j.Segments) == 1 {
+				j.Segments[0].Done = j.Done
+			}
+			limit := a.jobSpeedLimit(j)
+			if time.Since(last) >= 500*time.Millisecond {
+				j.Speed = int64(float64(j.Done-lastBytes) / time.Since(last).Seconds())
+				if len(j.Segments) == 1 {
+					j.Segments[0].Speed = j.Speed
+				}
+				last = time.Now()
+				lastBytes = j.Done
+			}
+			checkpointDue := gatedPart && time.Since(saveAt) > 2*time.Second
+			if !checkpointDue && time.Since(saveAt) > 2*time.Second {
+				a.save()
+				saveAt = time.Now()
+			}
+			a.mu.Unlock()
+			if checkpointDue { // fsync and record outside the global lock, then save
+				if f.Sync() == nil {
+					a.recordPart(j, part, partSum, partLen, partBind)
+				}
+				a.mu.Lock()
+				a.saveCheckpoint(j)
+				a.mu.Unlock()
+				saveAt = time.Now()
+			}
+			if limit > 0 {
+				wait := time.Duration(float64(n)/float64(limit)*float64(time.Second)) - time.Since(started)
+				if wait > 0 {
+					select {
+					case <-ctx.Done():
+						err = ctx.Err()
+						return
+					case <-time.After(wait):
+					}
+				}
+			}
+		}
+		if re == io.EOF {
+			break
+		}
+		if re != nil {
+			err = re
+			return
+		}
+		select {
+		case <-ctx.Done():
+			err = ctx.Err()
+			return
+		default:
+		}
+	}
+	a.mu.Lock()
+	done := j.Done
+	a.mu.Unlock()
+	if total >= 0 && done != total {
+		err = io.ErrUnexpectedEOF
+		return
+	}
+	if err = a.beginFinalizing(ctx, j); err != nil {
+		return
+	}
+	if err = f.Sync(); err != nil {
+		return
+	}
+	if retryStage {
+		// The body is complete and verified: never empty it, whether or not publishing works.
+		staged = true
+		_, err = a.publishRetryStage(ctx, j, f, final)
+		return
+	}
+	if ordinaryHandlePublish && !j.PortablePublicOnly {
+		staged = true
+		err = a.publishOrdinaryHandle(ctx, j, f, final, func(p *FilePublishReceipt) {
+			a.admitSyncCapture(ctx, j, syncObserver, p)
+		})
+		return
+	}
+	staged = true
+	if err = f.Close(); err != nil {
+		return
+	} // Link refuses overwrite atomically, including races with another program.
+	err = a.publishFile(ctx, j, part, final, func(p *FilePublishReceipt) {
+		a.admitSyncCapture(ctx, j, syncObserver, p)
+	})
+}
+func jsonOut(w http.ResponseWriter, v interface{}) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(v)
+}
+func (a *App) handler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+	if r.Host != a.host {
+		http.Error(w, "Invalid host", 403)
+		return
+	}
+	origin := r.Header.Get("Origin")
+	extensionOrigin := strings.HasPrefix(origin, "chrome-extension://") || strings.HasPrefix(origin, "moz-extension://")
+	if extensionOrigin {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Access-Control-Allow-Headers", "X-Sail, Content-Type")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Vary", "Origin")
+	}
+	if r.Method == "OPTIONS" && extensionOrigin {
+		w.WriteHeader(204)
+		return
+	}
+	prefix := "/" + a.token + "/"
+	if !strings.HasPrefix(r.URL.Path, prefix) {
+		if extensionOrigin {
+			extActivity.stale()
+		}
+		http.NotFound(w, r)
+		return
+	}
+	route := strings.TrimPrefix(r.URL.Path, prefix)
+	if extensionOrigin && r.Method != "OPTIONS" {
+		extActivity.seen(route)
+	}
+	if strings.HasPrefix(route, "guide/step-") && strings.HasSuffix(route, ".png") && r.Method == "GET" {
+		if b, e := guideImages.ReadFile(route); e == nil {
+			w.Header().Set("Content-Type", "image/png")
+			w.Header().Set("Cache-Control", "max-age=86400")
+			w.Write(b)
+			return
+		}
+		http.NotFound(w, r)
+		return
+	}
+	if route == "creator-avatar.jpg" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Header().Set("Cache-Control", "max-age=86400")
+		w.Write(creatorAvatarJPG)
+		return
+	}
+	if route == "sail-icon.svg" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "image/svg+xml")
+		w.Write(appIconSVG)
+		return
+	}
+	if serveLocale(w, r, route) {
+		return
+	}
+	if route == "settings-defaults" && r.Method == "GET" {
+		home, _ := os.UserHomeDir()
+		jsonOut(w, map[string]interface{}{"Language": "en", "Folder": filepath.Join(home, "Downloads", "Sail"), "Limit": 0, "MaxConnections": 4, "HideProgressOnStart": false, "HideCompletion": false, "ConnectionRules": []ConnectionRule{}})
+		return
+	}
+	if route == "language" && r.Method == "POST" {
+		var q struct{ Language string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&q) != nil || !validLanguage(q.Language) {
+			http.Error(w, "Invalid language", 400)
+			return
+		}
+		if r.Header.Get("X-Sail") != "1" {
+			http.Error(w, "Forbidden", 403)
+			return
+		}
+		if o := r.Header.Get("Origin"); o != "" && o != "http://"+a.host && !extensionOrigin {
+			http.Error(w, "Invalid origin", 403)
+			return
+		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		previous := a.state.Language
+		a.state.Language = q.Language
+		if e := a.save(); e != nil {
+			a.state.Language = previous
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	}
+	if route == "help" && r.Method == "GET" {
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		a.mu.Lock()
+		language := a.state.Language
+		a.mu.Unlock()
+		w.Write(localizedHelp(guestHelp, language))
+		return
+	}
+	if route == "batch_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(batchUIJS)
+		return
+	}
+	if route == "batch.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(batchJS)
+		return
+	}
+	if route == "tools_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(toolsUIJS)
+		return
+	}
+	if route == "zip_preview_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(zipPreviewUIJS)
+		return
+	}
+	if route == "download_proxy_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(downloadProxyUIJS)
+		return
+	}
+	if route == "portable_plans_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(portablePlansUIJS)
+		return
+	}
+	if route == "portable_settings_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(portableSettingsUIJS)
+		return
+	}
+	if route == "grabber_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write(grabberUIJS)
+		return
+	}
+	if route == "sync_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write(syncUIJS)
+		return
+	}
+	if route == "startup_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(startupUIJS)
+		return
+	}
+	if route == "when_done_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(whenDoneUIJS)
+		return
+	}
+	if route == "clipboard_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(clipboardUIJS)
+		return
+	}
+	if route == "virus_check_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(virusCheckUIJS)
+		return
+	}
+	if route == "completion_sound_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(completionSoundUIJS)
+		return
+	}
+	if route == "scan_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(scanUIJS)
+		return
+	}
+	if route == "server_date_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(serverDateUIJS)
+		return
+	}
+	if route == "user_agent_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(userAgentUIJS)
+		return
+	}
+	if route == "link_drop.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(linkDropJS)
+		return
+	}
+	if route == "toolbar_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(toolbarUIJS)
+		return
+	}
+	if route == "theme.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(themeJS)
+		return
+	}
+	if route == "theme.css" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.Write(themeCSS)
+		return
+	}
+	if route == "list_appearance_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(listAppearanceUIJS)
+		return
+	}
+	if route == "download_quota_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(downloadQuotaUIJS)
+		return
+	}
+	if route == "url_history_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(urlHistoryUIJS)
+		return
+	}
+	if route == "categories_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(categoriesUIJS)
+		return
+	}
+	if route == "dynamic_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(dynamicUIJS)
+		return
+	}
+	if route == "app.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(appJS)
+		return
+	}
+	if route == "locale.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(localeJS)
+		return
+	}
+	if route == "" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'self'; form-action 'none'")
+		pageServes.Add(1)
+		theme := "dark"
+		// The page must never wait for a long operation that holds the main lock, or its window stays blank.
+		if a.mu.TryLock() {
+			theme = a.state.Theme
+			a.mu.Unlock()
+		}
+		if theme != "light" && theme != "system" {
+			theme = "dark"
+		}
+		w.Write([]byte(strings.Replace(string(page), `<html dir="ltr"`, `<html data-theme="`+theme+`" dir="ltr"`, 1)))
+		return
+	}
+	if r.Header.Get("X-Sail") != "1" {
+		http.Error(w, "Forbidden", 403)
+		return
+	}
+	if o := r.Header.Get("Origin"); o != "" && o != "http://"+a.host && !extensionOrigin {
+		http.Error(w, "Invalid origin", 403)
+		return
+	}
+	if route == "extension-log" && r.Method == "POST" {
+		var q struct{ Message string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&q) == nil {
+			sailLog("extension %s", q.Message)
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	}
+	if route == "app-log" && r.Method == "GET" {
+		jsonOut(w, map[string]string{"Text": readAppLog(a.dir), "Path": filepath.Join(a.dir, appLogName)})
+		return
+	}
+	if route == "open-log-folder" && r.Method == "POST" {
+		if e := openFolder(a.dir); e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	}
+	if route == "view-loaded" || route == "view-error" {
+		a.viewReport(w, r, route)
+		return
+	}
+	if route == "credentials" && r.Method == "POST" {
+		a.credentialAPI(w, r)
+		return
+	}
+	if route == "proxy-logins" && r.Method == "POST" {
+		a.proxyLoginAPI(w, r)
+		return
+	}
+	if route == "grabber" && r.Method == "POST" {
+		a.grabberAPI(w, r)
+		return
+	}
+	if route == "sync" && r.Method == "POST" {
+		a.syncAPI(w, r)
+		return
+	}
+	if route == "portable-plans" && r.Method == "POST" {
+		a.portablePlansAPI(w, r)
+		return
+	}
+	if route == "portable-settings" && r.Method == "POST" {
+		a.portableSettingsAPI(w, r)
+		return
+	}
+	if a.doneCommitted.Load() && r.Method != "GET" && route != "when-done-cancel" && route != "job" && route != "bulk-jobs" {
+		http.Error(w, "Sail is closing because all downloads finished. Try again after it restarts.", 503)
+		return
+	}
+	if route == "cli-control" && r.Method == "POST" {
+		a.sailCLIAPI(w, r)
+		return
+	}
+	if route == "dynamic-job" && r.Method == "POST" {
+		a.dynamicJobAPI(w, r)
+		return
+	}
+	if route == "tools" && r.Method == "POST" {
+		a.toolsAPI(w, r)
+		return
+	}
+	if (route == "video-info" || route == "video-add" || route == "stream-add") && r.Method == "POST" {
+		a.videoAPI(w, r)
+		return
+	}
+	if r.Method == "POST" && (route == "batch-preview" || route == "text-preview" || route == "batch-admit" || route == "text-export") {
+		var q struct {
+			Spec                              BatchRangeSpec
+			Text                              string
+			Entries                           []BatchAdmissionEntry
+			QueueID, Folder, RequestID, Scope string
+			Credential                        string
+			IDs                               []string
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+		if json.NewDecoder(r.Body).Decode(&q) != nil {
+			http.Error(w, "Invalid or oversized batch request", 400)
+			return
+		}
+		fail := func(e error) { http.Error(w, e.Error(), 400) }
+		switch route {
+		case "batch-preview":
+			preview, e := PreviewBatchRange(q.Spec)
+			if e != nil {
+				fail(e)
+				return
+			}
+			urls, e := GenerateBatchRange(r.Context(), q.Spec)
+			if e != nil {
+				fail(e)
+				return
+			}
+			jsonOut(w, map[string]interface{}{"preview": preview, "urls": urls})
+			return
+		case "text-preview":
+			review, e := ParseURLText(r.Context(), q.Text, URLTextLimits{})
+			if e != nil {
+				fail(e)
+				return
+			}
+			jsonOut(w, review)
+			return
+		case "batch-admit":
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			ids, e := a.admitBatchWithLogin(q.Entries, q.QueueID, q.Folder, q.RequestID, q.Credential, extensionOrigin)
+			if e != nil {
+				fail(e)
+				return
+			}
+			missing := 0
+			for _, id := range ids {
+				if !a.hasJob(id) {
+					missing++
+				}
+			}
+			skipped := len(q.Entries) - len(ids)
+			if skipped < 0 {
+				skipped = 0
+			}
+			jsonOut(w, map[string]interface{}{"ids": ids, "removed": missing, "skipped": skipped})
+			return
+		case "text-export":
+			a.mu.Lock()
+			var urls []string
+			ids := map[string]bool{}
+			for _, id := range q.IDs {
+				ids[id] = true
+			}
+			if q.Scope != "all" && q.Scope != "selected" && q.Scope != "queue" {
+				a.mu.Unlock()
+				fail(errors.New("Choose an export scope"))
+				return
+			}
+			for _, j := range a.state.Jobs {
+				if q.Scope == "all" || (q.Scope == "selected" && ids[j.ID]) || (q.Scope == "queue" && j.QueueID == q.QueueID) {
+					urls = append(urls, j.URL)
+				}
+			}
+			a.mu.Unlock()
+			if len(urls) > 1000 {
+				fail(errors.New("This export contains more than 1000 links. Select a smaller set or queue"))
+				return
+			}
+			for i, raw := range urls {
+				if ValidateSailListURL(raw) != nil {
+					fail(fmt.Errorf("Download list entry %d cannot be exported as a safe HTTP(S) link. Select other entries", i+1))
+					return
+				}
+			}
+			text, e := ExportURLText(r.Context(), urls, URLTextLimits{})
+			if e != nil {
+				fail(e)
+				return
+			}
+			jsonOut(w, map[string]string{"text": text})
+			return
+		}
+	}
+	if route == "replace-address" && r.Method == "POST" {
+		var q struct{ ID, URL string }
+		r.Body = http.MaxBytesReader(w, r.Body, 16384)
+		if json.NewDecoder(r.Body).Decode(&q) != nil {
+			http.Error(w, "Invalid request", 400)
+			return
+		}
+		if e := a.replaceDownloadAddress(r.Context(), q.ID, q.URL); e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	}
+	if route == "suggest-filename" && r.Method == "POST" {
+		r.Body = http.MaxBytesReader(w, r.Body, 16384)
+		var q struct{ ID, Folder, Name string }
+		if e := json.NewDecoder(r.Body).Decode(&q); e != nil {
+			http.Error(w, "Invalid request", 400)
+			return
+		}
+		name, e := a.suggestUnusedFilename(q.ID, q.Folder, q.Name)
+		if e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]string{"name": name})
+		return
+	}
+	if (route == "resume-candidates" || route == "resume-adopt") && r.Method == "POST" {
+		if extensionOrigin {
+			http.Error(w, "Not available from the browser extension", 403)
+			return
+		}
+		if !resumeExistingEnabled {
+			http.Error(w, "Resuming from an earlier file is not available in this build", 400)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 8192)
+		var q struct{ ID, Source string }
+		if json.NewDecoder(r.Body).Decode(&q) != nil {
+			http.Error(w, "Invalid request", 400)
+			return
+		}
+		if route == "resume-adopt" {
+			if e := a.adoptEarlierPartial(r.Context(), q.ID, q.Source); e != nil {
+				http.Error(w, e.Error(), 400)
+				return
+			}
+			jsonOut(w, map[string]string{"id": q.ID})
+			return
+		}
+		a.mu.Lock()
+		var list []map[string]interface{}
+		for _, j := range a.state.Jobs {
+			if j.ID == q.ID {
+				for _, c := range a.earlierPartialsFor(j.URL, j.ID) {
+					list = append(list, map[string]interface{}{"source": c.Name, "bytes": c.Size})
+				}
+			}
+		}
+		a.mu.Unlock()
+		jsonOut(w, map[string]interface{}{"candidates": list})
+		return
+	}
+	if route == "manifest-review-consent" && r.Method == "POST" {
+		if extensionOrigin {
+			http.Error(w, "Not available from the browser extension", 403)
+			return
+		}
+		a.mu.Lock()
+		proxy := a.state.DownloadProxy
+		a.mu.Unlock()
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		var q struct {
+			URL             string
+			Socks5hOverride bool
+		}
+		if json.NewDecoder(r.Body).Decode(&q) != nil {
+			http.Error(w, "Invalid request", 400)
+			return
+		}
+		info, e := issueReviewConsent(q.URL, proxy, q.Socks5hOverride)
+		if e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, info)
+		return
+	}
+	if route == "manifest-review" && r.Method == "POST" {
+		if extensionOrigin {
+			http.Error(w, "Not available from the browser extension", 403)
+			return
+		}
+		a.mu.Lock()
+		proxy := a.state.DownloadProxy
+		a.mu.Unlock()
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		var q struct {
+			URL             string
+			Consent         string
+			Socks5hOverride bool
+		}
+		if json.NewDecoder(r.Body).Decode(&q) != nil {
+			http.Error(w, "Invalid request", 400)
+			return
+		}
+		client := (*http.Client)(nil)
+		if !manifestReviewDirectAllowed(proxy) {
+			if !consumeReviewConsent(q.Consent, q.URL, proxy, q.Socks5hOverride) {
+				http.Error(w, errManifestReviewProxy.Error(), 400)
+				return
+			}
+			var ok bool
+			if client, ok = proxiedReviewClient(proxy, q.Socks5hOverride); !ok {
+				http.Error(w, errManifestReviewProxy.Error(), 400)
+				return
+			}
+		} else {
+			client = httpsOnlyReviewClient()
+		}
+		select {
+		case manifestReviewSlots <- struct{}{}:
+			defer func() { <-manifestReviewSlots }()
+		default:
+			http.Error(w, "Another manifest review is running. Try again in a moment", 429)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+		defer cancel()
+		rev, e := reviewStreamManifest(ctx, client, q.URL)
+		if e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, rev)
+		return
+	}
+	if route == "move-existing-aside" && r.Method == "POST" {
+		if extensionOrigin {
+			http.Error(w, "Not available from the browser extension", 403)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 16384)
+		var q struct {
+			ID, Folder, Name, To, Identity string
+			Execute                        bool
+		}
+		if e := json.NewDecoder(r.Body).Decode(&q); e != nil {
+			http.Error(w, "Invalid request", 400)
+			return
+		}
+		from, to, ident, e := a.moveExistingAside(q.ID, q.Folder, q.Name, q.To, q.Identity, q.Execute)
+		if e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]string{"from": from, "to": to, "identity": ident})
+		return
+	}
+	if route == "zip-preview" && r.Method == "POST" {
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		var q struct{ ID string }
+		if e := json.NewDecoder(r.Body).Decode(&q); e != nil {
+			http.Error(w, "Invalid request", 400)
+			return
+		}
+		if a.vtHoldsOrigin(q.ID) {
+			http.Error(w, vtHoldMessage, 409)
+			return
+		}
+		a.zipPreview(w, r, q.ID)
+		return
+	}
+	if route == "metadata" && r.Method == "POST" {
+		var q struct {
+			ID       string
+			UseLogin bool
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
+		if json.NewDecoder(r.Body).Decode(&q) != nil {
+			http.Error(w, "Invalid request", 400)
+			return
+		}
+		if a.vtHoldsOrigin(q.ID) {
+			http.Error(w, vtHoldMessage, 409)
+			return
+		}
+		a.metadata(w, r, q.ID, q.UseLogin)
+		return
+	}
+	if route == "choose-folder" && r.Method == "POST" {
+		var q struct{ Folder string }
+		json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q)
+		a.mu.Lock()
+		initial := a.nextDownloadFolder()
+		if filepath.IsAbs(q.Folder) {
+			initial = q.Folder
+		}
+		a.mu.Unlock()
+		folder, e := chooseFolder(initial)
+		if e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]string{"folder": folder})
+		return
+	}
+
+	if (route == "sound-file" || route == "sound-preview") && r.Method == "POST" {
+		var q struct{ SoundFile, Event string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&q) != nil {
+			http.Error(w, "Invalid request", 400)
+			return
+		}
+		// Same gates the locked path applies to every settings route: closing after all downloads finished, and the licence lock.
+		if q.Event == "" {
+			q.Event = "done"
+		}
+		if _, known := soundEventPrefix[q.Event]; !known {
+			http.Error(w, "Unknown sound event", 400)
+			return
+		}
+		a.mu.Lock()
+		dir := a.dir
+		_, copyName := a.eventSound(q.Event)
+		a.mu.Unlock()
+		if a.doneCommitted.Load() {
+			http.Error(w, "Sail is closing because all downloads finished. Try again after it restarts.", 503)
+			return
+		}
+		if route == "sound-preview" {
+			kind := map[string]int{"done": soundDone, "failure": soundFailed, "queuestart": soundQueueStart, "queueend": soundQueueEnd}[q.Event]
+			if copyName != "" {
+				go playPrivateSoundOrDefaultKind(soundCopyPath(dir, copyName), kind)
+			} else {
+				go playSystemSound(kind)
+			}
+			jsonOut(w, map[string]bool{"ok": true})
+			return
+		}
+		if e := a.saveEventSound(q.Event, q.SoundFile); e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if route == "leftovers" && r.Method == "GET" {
+		// Local review of kept files: full paths go only to the app's own page, never to a browser extension.
+		if extensionOrigin {
+			http.Error(w, "not available here", 403)
+			return
+		}
+		for _, j := range a.state.Jobs {
+			if j.ID == r.URL.Query().Get("id") {
+				jsonOut(w, map[string]interface{}{"paths": append([]string{}, j.Leftovers...)})
+				return
+			}
+		}
+		http.Error(w, "unknown download", 404)
+		return
+	}
+	if route == "state" && r.Method == "GET" {
+		jsonOut(w, map[string]interface{}{"virusAvailable": a.vtServiceEnabled(), "powerAvailable": powerSupported, "resumeExistingAvailable": resumeExistingEnabled, "proxyLoginAvailable": proxyLoginEnabled && a.proxyLoginStoreHeld().available(), "proxyLoginSel": proxyLoginSelection(a.state.DownloadProxy, extensionOrigin), "clipboardAvailable": a.clipAvailable(), "clipboardFailed": a.clipFailed, "whenDoneSecs": a.doneSecsLeft(), "whenDoneAvailable": a.whenDoneAvailable(), "startup": a.startupView(), "manifestReviewMode": manifestReviewMode(a.state.DownloadProxy), "settingsTokens": a.settingsTokens(), "state": a.syncSafeState(), "version": fullVersion(), "platform": runtime.GOOS + "/" + runtime.GOARCH, "desktop": a.desktop, "streamAvailable": streamBoundaryEnforced, "pendingVideoURL": a.pendingVideoURL, "pendingVideoTitle": a.pendingVideoTitle, "extension": extActivity.view()})
+		return
+	}
+	if r.Method != "POST" {
+		http.Error(w, "POST required", 405)
+		return
+	}
+	var q struct {
+		URL, Name, ID, Action, Folder, Code, Device, RequestID, Title string
+		Description, Referrer                                         string
+		ReviewDescription                                             *string
+		ExpectedSettingsToken                                         string
+		TemporaryFolder                                               string
+		Theme                                                         string
+		CompactReview                                                 *bool
+		SkipStartDialog                                               *bool
+		DuplicateLinks                                                *string
+		LoginRetryID                                                  string
+		MirrorList                                                    []string
+		ManualUserAgent                                               string
+		PreserveServerDate                                            bool
+		DigestAuth                                                    bool
+		KeepAwake, WakeForSchedule                                    bool
+		ConvertEnabled                                                bool
+		ConvertTarget                                                 string
+		ShrinkMB                                                      int
+		HFEnabled                                                     bool
+		HFRepo                                                        string
+		ExpectedHash                                                  string
+		QueueSpeedLimit                                               int64
+		SponsorBlock                                                  bool
+		ScanEnabled                                                   bool
+		ScanProgram, ScanArguments                                    string
+		CompletionSound                                               bool
+		SoundOnFailure                                                bool
+		SoundQueueStart                                               bool
+		SoundQueueEnd                                                 bool
+		SoundFile                                                     string
+		VirusMode                                                     string
+		HashExpected                                                  string
+		VirusKey                                                      string
+		VirusChoice                                                   string
+		VirusShownURL                                                 string
+		ClipboardCapture                                              bool
+		WhenDone                                                      string
+		StartupOn                                                     bool
+		StartupHidden                                                 bool
+		ClipboardID                                                   string
+		ClipboardURL                                                  string
+		DownloadProxy                                                 DownloadProxy
+		ListAppearance                                                DownloadListAppearance
+		DownloadToolbar                                               DownloadToolbar
+		Language                                                      string
+		CategoryID                                                    *string
+		Categories                                                    []DownloadCategory
+		CategoriesEnabled                                             bool
+		ManualURLHistoryEnabled                                       bool
+		ClearURLHistory                                               bool
+		QuotaEnabled                                                  bool
+		QuotaBytes, QuotaPeriodSeconds                                int64
+		BrowserMIME, OriginalURL                                      string
+		Credential                                                    string
+		BrowserTotal                                                  *int64
+		BrowserCookies                                                string
+		Limit                                                         int64
+		SpeedLimitOverride                                            *int64
+		ConnectionRules                                               []ConnectionRule
+		ScheduledAt                                                   int64
+		QueueID                                                       string
+		Concurrent                                                    int
+		MaxConnections                                                int
+		IDs                                                           []string
+		HideProgressOnStart                                           *bool
+		HideCompletion                                                *bool
+		RetryPolicy                                                   *DownloadRetryPolicy
+		Recurring                                                     *QueueRecurringPolicy
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 65536)
+	if e := json.NewDecoder(r.Body).Decode(&q); e != nil {
+		http.Error(w, "Invalid request", 400)
+		return
+	}
+	fail := func(e error) { http.Error(w, e.Error(), 400) }
+	if a.doneCommitted.Load() && r.Method != "GET" && !(route == "when-done-cancel" || route == "job" && (q.Action == "pause" || q.Action == "cancel") || route == "bulk-jobs" && (q.Action == "pause" || q.Action == "pause-all")) {
+		http.Error(w, "Sail is closing because all downloads finished. Try again after it restarts.", 503)
+		return
+	}
+	key := route
+	if route == "managed-queue" && q.Action == "save" || route == "job-properties" || route == "job-speed-limit" || route == "job-retry-policy" || route == "job-category" {
+		key += ":" + q.ID
+	}
+	if route == "recurring-queue" {
+		key += ":" + q.QueueID
+	}
+	if q.ExpectedSettingsToken != "" && a.settingsTokens()[key] != q.ExpectedSettingsToken {
+		http.Error(w, "Settings changed in another window. Cancel to reload saved values before applying.", 409)
+		return
+	}
+	switch route {
+	case "download-quota-status":
+		jsonOut(w, a.downloadQuotaStatus(time.Now()))
+		return
+	case "download-quota":
+		if q.ExpectedSettingsToken == "" || q.ExpectedSettingsToken != a.downloadQuotaToken() {
+			http.Error(w, "Settings changed in another window. Cancel to reload saved values before applying.", 409)
+			return
+		}
+		if q.Action != "apply" && q.Action != "reset" {
+			fail(errors.New("Choose quota apply or explicit reset"))
+			return
+		}
+		if e := a.configureDownloadQuota(q.QuotaEnabled, q.QuotaBytes, q.QuotaPeriodSeconds, q.Action == "reset"); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, a.downloadQuotaStatus(time.Now()))
+		return
+	case "manual-url-history":
+		if q.ExpectedSettingsToken == "" {
+			fail(errors.New("Settings changed in another window. Cancel to reload saved values before applying."))
+			return
+		}
+		if e := a.saveManualURLHistory(q.ManualURLHistoryEnabled, q.ClearURLHistory); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "download-proxy":
+		if e := a.saveDownloadProxy(q.DownloadProxy); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "server-date":
+		if q.ExpectedSettingsToken == "" {
+			fail(errors.New("Settings changed in another window. Cancel to reload saved values before applying."))
+			return
+		}
+		if e := a.savePreserveServerDate(q.PreserveServerDate); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "startup-set":
+		if extensionOrigin {
+			http.Error(w, "Not available from the browser extension", 403)
+			return
+		}
+		if q.ExpectedSettingsToken == "" || q.ExpectedSettingsToken != a.settingsTokens()[route] {
+			http.Error(w, "Settings changed in another window. Cancel to reload saved values before applying.", 409)
+			return
+		}
+		if e := a.saveStartup(q.StartupOn, q.StartupHidden); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "when-done", "when-done-cancel":
+		if extensionOrigin {
+			http.Error(w, "Not available from the browser extension", 403)
+			return
+		}
+		if route == "when-done" && (q.ExpectedSettingsToken == "" || q.ExpectedSettingsToken != a.settingsTokens()[route]) {
+			http.Error(w, "Settings changed in another window. Cancel to reload saved values before applying.", 409)
+			return
+		}
+		if route == "when-done" {
+			if e := a.saveWhenDone(q.WhenDone); e != nil {
+				fail(e)
+				return
+			}
+		} else {
+			a.doneCancel()
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "clipboard-capture", "clipboard-list", "clipboard-use", "clipboard-dismiss":
+		// Local page only. Candidate text never goes to extensions or general state.
+		if extensionOrigin {
+			http.Error(w, "Not available from the browser extension", 403)
+			return
+		}
+		if route == "clipboard-capture" && (q.ExpectedSettingsToken == "" || q.ExpectedSettingsToken != a.settingsTokens()[route]) {
+			http.Error(w, "Settings changed in another window. Cancel to reload saved values before applying.", 409)
+			return
+		}
+		out, e := a.clipboardRoute(route, q.ClipboardCapture, q.ClipboardID, q.ClipboardURL)
+		if e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, out)
+		return
+	case "virus-mode", "virus-key", "virus-choice":
+		// Local page only (never an extension origin) and stale-write guarded.
+		if extensionOrigin {
+			http.Error(w, "Not available from the browser extension", 403)
+			return
+		}
+		if route != "virus-choice" && (q.ExpectedSettingsToken == "" || q.ExpectedSettingsToken != a.settingsTokens()[route]) {
+			http.Error(w, "Settings changed in another window. Cancel to reload saved values before applying.", 409)
+			return
+		}
+		var e error
+		switch route {
+		case "virus-mode":
+			e = a.saveVirusMode(q.VirusMode)
+		case "virus-key":
+			if q.VirusKey == "" {
+				e = a.clearVTKey()
+			} else {
+				e = a.saveVTKey(q.VirusKey)
+			}
+		default:
+			e = a.setVirusChoice(q.ID, q.VirusChoice, q.VirusShownURL)
+		}
+		if e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "queue-speed":
+		if e := a.setQueueSpeedLimit(q.ID, q.QueueSpeedLimit); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "sponsorblock":
+		old := a.state.SponsorBlock
+		a.state.SponsorBlock = q.SponsorBlock
+		if e := a.save(); e != nil {
+			a.state.SponsorBlock = old
+			fail(e)
+			return
+		}
+		sponsorBlockEnabled.Store(q.SponsorBlock)
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "digest-auth":
+		old := a.state.DigestAuth
+		a.state.DigestAuth = q.DigestAuth
+		if e := a.save(); e != nil {
+			a.state.DigestAuth = old
+			fail(e)
+			return
+		}
+		digestAuthEnabled.Store(q.DigestAuth)
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "job-mirrors":
+		if e := a.saveMirrors(q.ID, q.MirrorList); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "convert-settings":
+		if e := a.saveConvertSettings(q.ConvertEnabled); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "convert-file":
+		if e := a.startConvert(q.ID, q.ConvertTarget); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "pack-file":
+		if e := a.startPack(q.ID); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "shrink-file":
+		if e := a.startShrink(q.ID, q.ShrinkMB); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "hf-settings":
+		if e := a.saveHFSettings(q.HFEnabled); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "hf-list":
+		if !a.state.HFEnabled {
+			fail(errors.New("The Hugging Face window is turned off in Settings"))
+			return
+		}
+		a.mu.Unlock()
+		repo, files, e := a.hfList(r.Context(), q.HFRepo)
+		a.mu.Lock()
+		if e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]interface{}{"repo": repo, "files": files})
+		return
+	case "power-settings":
+		if e := a.savePowerSettings(q.KeepAwake, q.WakeForSchedule); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "scan-settings":
+		if e := a.saveScanSettings(q.ScanEnabled, q.ScanProgram, q.ScanArguments); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "completion-sound":
+		if e := a.saveCompletionSound(q.CompletionSound); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "event-sounds":
+		if e := a.saveEventSounds(q.SoundOnFailure, q.SoundQueueStart, q.SoundQueueEnd); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "manual-user-agent":
+		if e := a.saveManualUserAgent(q.ManualUserAgent); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "download-toolbar":
+		if e := a.saveDownloadToolbar(q.DownloadToolbar); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "compact-review":
+		if q.CompactReview == nil {
+			fail(errors.New("Choose whether the review dialog is compact"))
+			return
+		}
+		old := a.state.CompactReview
+		a.state.CompactReview = *q.CompactReview
+		if e := a.save(); e != nil {
+			a.state.CompactReview = old
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "start-dialog":
+		if q.SkipStartDialog == nil {
+			fail(errors.New("Choose whether browser downloads show the start dialog"))
+			return
+		}
+		old := a.state.SkipStartDialog
+		a.state.SkipStartDialog = *q.SkipStartDialog
+		if e := a.save(); e != nil {
+			a.state.SkipStartDialog = old
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "job-login":
+		// Explicit recovery for a Sail-started download the server refused with 401 or 403: attach a saved login chosen by
+		// the user for this exact https origin and queue the same job again. Browser-origin downloads never get a Sail login.
+		if !loginRetryEnabled {
+			fail(errors.New("Retrying a refused download with a saved login is not available yet. Add the link again as a new download"))
+			return
+		}
+		var j *Job
+		for _, c := range a.state.Jobs {
+			if c.ID == q.LoginRetryID {
+				j = c
+			}
+		}
+		if j == nil || j.Running || j.Status != "error" || j.Error != authRefusedMessage || j.RequestID != "" || j.PortablePublicOnly || j.IsVideo {
+			fail(errors.New("This download cannot take a saved login"))
+			return
+		}
+		if q.Credential == "" {
+			fail(errors.New("Choose a saved login"))
+			return
+		}
+		if e := a.checkDownloadCredential(j.URL, q.Credential, j.RequestID); e != nil {
+			fail(e)
+			return
+		}
+		// The retry gets a fresh random partial name. Bytes fetched earlier stay on disk, are never continued and are never
+		// deleted by path. Validators and progress are cleared so the new login starts from zero.
+		saved := *j
+		j.CredentialID, j.Status, j.Error, j.LoginRetryGuard = q.Credential, "queued", "", true
+		j.StageSalt = "-" + randomID(16)
+		j.ETag, j.Modified, j.Done, j.Segments, j.Total = "", "", 0, nil, -1
+		if e := a.save(); e != nil {
+			c := saved
+			*j = c
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]string{"id": j.ID})
+		return
+	case "duplicate-links":
+		if q.DuplicateLinks == nil || (*q.DuplicateLinks != "ask" && *q.DuplicateLinks != "skip" && *q.DuplicateLinks != "rename") {
+			fail(errors.New("Choose ask, skip or add with a new name for duplicate links"))
+			return
+		}
+		old := a.state.DuplicateLinks
+		a.state.DuplicateLinks = *q.DuplicateLinks
+		if e := a.save(); e != nil {
+			a.state.DuplicateLinks = old
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "theme":
+		if q.Theme != "dark" && q.Theme != "light" && q.Theme != "system" {
+			fail(errors.New("Choose dark, light, or system theme"))
+			return
+		}
+		old := a.state.Theme
+		a.state.Theme = q.Theme
+		if e := a.save(); e != nil {
+			a.state.Theme = old
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "list-appearance":
+		if e := a.saveListAppearance(q.ListAppearance); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "temporary-storage":
+		if e := a.saveTemporaryFolder(q.TemporaryFolder); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "categories":
+		if e := a.saveCategories(q.Categories, q.CategoriesEnabled); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "job-category":
+		if q.CategoryID == nil || (*q.CategoryID != "" && a.categoryByID(*q.CategoryID) == nil) {
+			fail(errors.New("Category not found"))
+			return
+		}
+		for _, j := range a.state.Jobs {
+			if j.ID == q.ID {
+				old := j.CategoryID
+				j.CategoryID = *q.CategoryID
+				if e := a.save(); e != nil {
+					j.CategoryID = old
+					fail(e)
+					return
+				}
+				jsonOut(w, map[string]bool{"ok": true})
+				return
+			}
+		}
+		fail(errors.New("Download not found"))
+		return
+	case "bulk-jobs":
+		if e := a.bulkJobs(q.IDs, q.Action); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "completed-file":
+		a.completedAction(w, q.ID, q.Action, q.HashExpected)
+		return
+	case "browser-fallback":
+		a.returnToBrowser(w, q.ID)
+		return
+	case "prepare":
+		if q.Credential != "" {
+			if e := a.checkDownloadCredential(strings.TrimSpace(q.URL), q.Credential, q.RequestID); e != nil {
+				fail(e)
+				return
+			}
+			a.prepareDownloadCredential(w, q.URL, q.Name, "", nil, true, "", "", "", q.Credential)
+			return
+		}
+		if q.BrowserCookies != "" && (strings.HasPrefix(q.RequestID, "browser-") || strings.HasPrefix(q.RequestID, "link-")) {
+			if cu, e := url.Parse(strings.TrimSpace(q.URL)); e == nil && cu.Scheme == "https" {
+				rememberBrowserCookies(cu.Host, q.BrowserCookies)
+			}
+		}
+		a.prepareBrowserDownload(w, q.URL, q.Name, q.RequestID, q.OriginalURL, q.BrowserMIME, q.BrowserTotal, q.Referrer)
+		return
+	case "managed-queue":
+		if e := a.managedQueue(q.Action, q.ID, q.Name, q.Folder, q.Concurrent, q.ScheduledAt); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "assign-queue":
+		queue := a.queueByID(q.QueueID)
+		if queue == nil {
+			fail(errors.New("Queue not found"))
+			return
+		}
+		found := false
+		for _, j := range a.state.Jobs {
+			if j.ID == q.ID {
+				if j.Running {
+					fail(errors.New("Pause the active transfer before moving queues"))
+					return
+				}
+				j.QueueID = queue.ID
+				found = true
+			}
+		}
+		if !found {
+			fail(errors.New("Download not found"))
+			return
+		}
+	case "decision":
+		a.decideDownload(w, q.ID, q.Action, q.Folder, q.Name, q.ScheduledAt, q.QueueID, q.CategoryID, q.ReviewDescription)
+		return
+	case "review-window":
+		if !a.hasJob(q.ID) {
+			fail(errors.New("Download not found"))
+			return
+		}
+		if e := a.openAuxWindow("preflight", q.ID); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "progress-window":
+		if !a.hasJob(q.ID) {
+			fail(errors.New("download not found"))
+			return
+		}
+		kind := "progress"
+		for _, j := range a.state.Jobs {
+			if j.ID == q.ID && j.Status == "complete" {
+				kind = "complete"
+			}
+		}
+		if e := a.openAuxWindow(kind, q.ID); e != nil {
+			fail(e)
+			return
+		}
+	case "preflight-window":
+		if !a.hasJob(q.ID) {
+			fail(errors.New("download not found"))
+			return
+		}
+		if e := a.openAuxWindow("preflight", q.ID); e != nil {
+			fail(e)
+			return
+		}
+	case "remove-entry":
+		if e := a.removeEntries(q.ID, false); e != nil {
+			fail(e)
+			return
+		}
+	case "clear-entries":
+		if e := a.removeEntries("", true); e != nil {
+			fail(e)
+			return
+		}
+	case "add":
+		if q.RequestID != "" {
+			for _, j := range a.state.Jobs {
+				if j.RequestID == q.RequestID {
+					jsonOut(w, map[string]string{"id": j.ID})
+					return
+				}
+			}
+		}
+		if fixed, ok := huggingFaceFileLink(q.URL); ok {
+			q.URL = fixed
+		}
+		if e := validateURL(strings.TrimSpace(q.URL)); e != nil {
+			fail(e)
+			return
+		}
+		u, _ := url.Parse(strings.TrimSpace(q.URL))
+		name := q.Name
+		if strings.TrimSpace(name) == "" {
+			name, _ = url.PathUnescape(filepath.Base(u.Path))
+		}
+		name = safeName(name)
+		for _, j := range a.state.Jobs {
+			if strings.EqualFold(j.Name, name) || a.jobReservesDestination(j, filepath.Join(a.state.Folder, name)) {
+				fail(errors.New("that filename is already in the list; choose another name"))
+				return
+			}
+		}
+		if _, e := os.Stat(filepath.Join(a.state.Folder, name)); e == nil {
+			fail(errors.New("that file already exists; choose another name"))
+			return
+		}
+		if q.Credential != "" {
+			if e := a.checkDownloadCredential(strings.TrimSpace(q.URL), q.Credential, q.RequestID); e != nil {
+				fail(e)
+				return
+			}
+		}
+		j := &Job{ID: randomID(8), URL: strings.TrimSpace(q.URL), Name: name, Status: "queued", QueueID: "main", Folder: a.state.Folder, Total: -1, RequestID: q.RequestID, Source: "Sail direct"}
+		if q.RequestID != "" {
+			j.Source = "Browser handoff"
+		}
+		if q.RequestID == "" {
+			j.UserAgent = manualUserAgent(a.state.ManualUserAgent)
+		}
+		j.CredentialID = q.Credential
+		if q.ExpectedHash != "" {
+			if h, e := normalizeExpectedHash(q.ExpectedHash); e == nil && len(h) == 64 {
+				j.ExpectedHash = h
+				j.Source = "Hugging Face"
+			}
+		}
+		j.PreserveServerDate = a.state.PreserveServerDate
+		j.Proxy = a.state.DownloadProxy
+		j.TempFolder = a.state.TemporaryFolder
+		a.suggestJobCategory(j, false)
+		a.state.Jobs = append(a.state.Jobs, j)
+		if e := a.save(); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]string{"id": j.ID})
+		return
+	case "desktop-video":
+		if !a.desktop {
+			fail(errors.New("desktop window is not active"))
+			return
+		}
+		if q.Action == "clear-view" {
+			if q.ID != "" && q.ID == a.pendingVideoView {
+				a.pendingVideoURL = ""
+				a.pendingVideoTitle = ""
+				a.pendingVideoView = ""
+			}
+		} else if q.Action == "clear" {
+			if a.pendingVideoURL == q.URL {
+				a.pendingVideoURL = ""
+				a.pendingVideoTitle = ""
+			}
+		} else {
+			if a.pendingVideoURL == q.URL && q.URL != "" {
+				if e := a.openAuxWindow("quality", a.pendingVideoView); e != nil {
+					fail(e)
+					return
+				}
+				jsonOut(w, map[string]bool{"ok": true})
+				return
+			}
+			if a.pendingVideoURL != "" {
+				fail(errors.New("A video candidate is already waiting in Sail. Review it before sending another."))
+				return
+			}
+			if e := validateURL(q.URL); e != nil {
+				fail(e)
+				return
+			}
+			a.pendingVideoView = randomID(12)
+			a.pendingVideoURL = q.URL
+			titleRunes := []rune(q.Title)
+			if len(titleRunes) > 200 {
+				titleRunes = titleRunes[:200]
+			}
+			a.pendingVideoTitle = string(titleRunes)
+			if e := a.openAuxWindow("quality", a.pendingVideoView); e != nil {
+				a.pendingVideoURL = ""
+				a.pendingVideoTitle = ""
+				fail(e)
+				return
+			}
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "queue":
+		if e := a.queueAction(q.Action, q.ID); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "job":
+		rollback := a.stateRollback()
+		var cancelJob *Job
+		var cancelSync context.CancelFunc
+		found := false
+		for _, j := range a.state.Jobs {
+			if j.ID != q.ID {
+				continue
+			}
+			found = true
+			switch q.Action {
+			case "pause":
+				if cancel := a.syncChecks[j.ID]; cancel != nil {
+					cancelSync = cancel
+					j.SyncCheckStatus = "canceled"
+				}
+				if j.Status == "complete" && j.SyncCaptureStatus == "checking" {
+					j.SyncCaptureRequested = false
+					j.SyncCaptureStatus = "review"
+					cancelJob = j
+				}
+				j.BatchReleaseScheduled = false
+				if j.Status == "downloading" || j.Status == "finalizing" || j.Status == "queued" || j.Status == "scheduled" || j.RetryAt > 0 {
+					j.RetryAt = 0
+					j.RetryCount = 0
+					j.Status = "paused"
+					cancelJob = j
+				}
+			case "resume":
+				j.BatchReleaseScheduled = false
+				j.RetryAt = 0
+				j.RetryCount = 0
+				j.BatchHeld = false
+				if !j.Running && j.Status != "complete" && j.Status != "canceled" {
+					j.Status = "queued"
+					j.Error = ""
+				}
+			case "cancel":
+				if cancel := a.syncChecks[j.ID]; cancel != nil {
+					cancelSync = cancel
+					j.SyncCheckStatus = "canceled"
+				}
+				if j.Status == "complete" && j.SyncCaptureStatus == "checking" {
+					j.SyncCaptureRequested = false
+					j.SyncCaptureStatus = "review"
+					cancelJob = j
+				}
+				j.RetryAt = 0
+				j.RetryCount = 0
+				j.BatchReleaseScheduled = false
+				j.Decision = "cancel"
+				if j.Status != "complete" {
+					j.Status = "canceled"
+					cancelJob = j
+				}
+			default:
+				fail(errors.New("unknown action"))
+				return
+			}
+		}
+		if !found {
+			fail(errors.New("download not found"))
+			return
+		}
+
+		if e := a.save(); e != nil {
+			rollback()
+			fail(e)
+			return
+		}
+		if cancelSync != nil {
+			cancelSync()
+		}
+		if cancelJob != nil && cancelJob.cancel != nil {
+			cancelJob.cancel()
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "recurring-queue":
+		if e := a.setQueueRecurring(q.QueueID, q.Recurring, time.Now()); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "job-properties":
+		if e := a.setJobProperties(q.ID, q.Description, q.Referrer); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "job-retry-policy":
+		if e := a.setJobRetry(q.ID, q.RetryPolicy); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "job-speed-limit":
+		if e := a.setJobSpeedLimit(q.ID, q.SpeedLimitOverride); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "connection-rules":
+		if e := a.setConnectionRules(q.ConnectionRules); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "settings":
+		if e := a.applySettingsWithLanguage(q.Language, q.Folder, q.Limit, q.MaxConnections, q.HideProgressOnStart, q.HideCompletion, q.ConnectionRules); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "browser-help":
+		if e := openFolder(filepath.Join(executableDir(), "Browser-Extension")); e != nil {
+			fail(e)
+			return
+		}
+	case "folder":
+		if e := openFolder(a.state.Folder); e != nil {
+			fail(e)
+			return
+		}
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	if e := a.save(); e != nil {
+		fail(e)
+		return
+	}
+	jsonOut(w, map[string]bool{"ok": true})
+}
+func openBrowser(s string) error {
+	if runtime.GOOS == "windows" {
+		cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", s)
+		quietProcess(cmd)
+		return cmd.Start()
+	}
+	return nil
+}
+func openFolder(s string) error {
+	if runtime.GOOS == "windows" {
+		// The window must stay visible: quietProcess hides the first window the process creates, and Explorer would open the folder hidden.
+		if st, e := os.Stat(s); e != nil || !st.IsDir() {
+			return errors.New("The folder was not found next to Sail.exe.")
+		}
+		cmd := exec.Command("explorer.exe", filepath.Clean(s))
+		if e := cmd.Start(); e != nil {
+			return e
+		}
+		go cmd.Wait()
+		return nil
+	}
+	return nil
+}
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--sail-control" {
+		os.Exit(runSailCLI(os.Args[2:], os.Stdout, os.Stderr))
+	}
+
+	hiddenStart := startHiddenRequested(os.Args)
+	if len(os.Args) == 4 && os.Args[1] == "--sail-window" {
+		u, err := url.Parse(os.Args[2])
+		if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || len(strings.Split(strings.Trim(u.Path, "/"), "/")) != 1 {
+			return
+		}
+		base, _ := sailDataDir(executableDir())
+		procTag = "window"
+		setAppLogDir(base)
+		sailLog("window process started: %s", os.Args[3])
+		if e := runDesktop(os.Args[2], base, false); e != nil {
+			sailLog("window process failed: %v", e)
+			desktopMessage(e.Error())
+		}
+		return
+	}
+	release, e := singleInstance()
+	if e != nil {
+		desktopMessage(e.Error())
+		fmt.Println(e)
+		time.Sleep(5 * time.Second)
+		return
+	}
+	defer release()
+	base, e := sailDataDir(executableDir())
+	if e != nil {
+		log.Fatal(e)
+	}
+	setAppLogDir(base)
+	sailLog("Sail %s starting. %s/%s, data folder %s, program folder %s", fullVersion(), runtime.GOOS, runtime.GOARCH, base, executableDir())
+	a, e := newApp(base)
+	if e != nil {
+		sailLog("startup failed: %v", e)
+		desktopMessage(e.Error())
+		log.Fatal(e)
+	}
+	ln, token, e := listenWithSavedConnection(a.dir, func() string { return randomID(24) })
+	if e != nil {
+		log.Fatal(e)
+	}
+	a.token = token
+	sailLog("local server listening on %s (private link saved: yes)", ln.Addr().String())
+	go os.RemoveAll(filepath.Join(a.dir, "desktop-webview-aux")) // leftovers of window processes from an earlier run
+	a.host = ln.Addr().String()
+	address := "http://" + a.host + "/" + a.token + "/"
+	fmt.Println("Sail " + fullVersion() + " (development build)")
+	fmt.Println("Keep this window open while downloading. Close it to stop.")
+	fmt.Println(address)
+	a.desktop = (runtime.GOOS == "windows" && os.Getenv("SAIL_NO_BROWSER") == "")
+	a.mu.Lock()
+	a.clipSync()
+	a.mu.Unlock()
+	go a.schedule()
+	srv := &http.Server{Handler: http.HandlerFunc(a.loggedHandler), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	if a.desktop {
+		go func() {
+			if e := srv.Serve(ln); e != nil && e != http.ErrServerClosed {
+				log.Println(e)
+			}
+		}()
+		if e := runDesktop(address, base, hiddenStart); e != nil {
+			desktopMessage(e.Error())
+			log.Println(e)
+		}
+		a.prepareDesktopClose()
+		srv.Close()
+		return
+	}
+	log.Fatal(srv.Serve(ln))
+}
+
+func executableDir() string { e, _ := os.Executable(); return filepath.Dir(e) }
+
+// authRefusedMessage is the stored error of a transfer the server refused with 401 or 403. It is also a locale key.
+const authRefusedMessage = "The site refused access and may need you to sign in. For a browser download, use Return to browser. For a link you added in Sail, add the link again as a new download in New download and choose a saved login there."
+
+// jobHasPartialBytes reports whether the job has any non-empty partial or segment file. Any inspection error counts as unsafe.
+func (a *App) jobHasPartialBytes(j *Job) (bool, error) {
+	_, part := a.paths(j)
+	cands := []string{part}
+	if a.state.TemporaryFolder != "" {
+		cands = append(cands, filepath.Join(a.state.TemporaryFolder, ".sail-"+j.ID+j.StageSalt+".part"))
+	}
+	for _, c := range cands {
+		if st, e := os.Lstat(c); e == nil {
+			if !st.Mode().IsRegular() || st.Size() > 0 {
+				return true, nil
+			}
+		} else if !os.IsNotExist(e) {
+			return false, e
+		}
+		segs, e := segmentFiles(c)
+		if e != nil {
+			return false, e
+		}
+		if len(segs) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// segmentFiles lists the segment files of a partial by literal directory read and name prefix. A folder name with
+// pattern characters such as [ ] * ? must not hide segments, so no glob is used. A missing folder has none; any other
+// read error is returned so callers fail closed.
+func segmentFiles(part string) ([]string, error) {
+	entries, e := os.ReadDir(filepath.Dir(part))
+	if e != nil {
+		if os.IsNotExist(e) {
+			return nil, nil
+		}
+		return nil, e
+	}
+	prefix := strings.ToLower(filepath.Base(part) + ".segment-") // case-folded on every platform: Windows opens names case-insensitively
+	var out []string
+	for _, en := range entries {
+		if strings.HasPrefix(strings.ToLower(en.Name()), prefix) {
+			out = append(out, filepath.Join(filepath.Dir(part), en.Name()))
+		}
+	}
+	return out, nil
+}
+
+const loginPrefixMessage = "This download has partial data that was not fetched with the chosen login. Sail kept it and will not continue it. Add the link again as a new download"
+
+// loginRetryEnabled gates the same-job retry with a saved login. The retry uses a fresh random partial name (StageSalt);
+// earlier bytes are kept, never adopted and never deleted by path.
+var loginRetryEnabled = false
+
+type SegmentCheckpoint struct {
+	Index  int
+	Name   string
+	Size   int64
+	SHA256 string
+	// The representation the bytes belong to: a checkpoint is adopted only into the same ETag, total and segment count.
+	ETag  string
+	Total int64
+	Count int
+	URL   string // the exact resource: an equal ETag on another address proves nothing
+	Bind  string // effective resource and request context digest (see requestBind)
+}

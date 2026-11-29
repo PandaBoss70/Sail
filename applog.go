@@ -1,0 +1,155 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"time"
+)
+
+// One application log for the whole program, including the separate window processes and the video tools.
+// File: sail.log in the data folder, rotated to sail.log.1 at about 1 MB. Secrets are masked before anything is written.
+const appLogName = "sail.log"
+const appLogLimit = 1 << 20
+
+var (
+	appLogMu  sync.Mutex
+	appLogDir string
+	maskHex   = regexp.MustCompile(`[A-Fa-f0-9]{24,}`)
+	maskQuery = regexp.MustCompile(`(https?://[^\s?"'<>]+)\?[^\s"'<>]*`)
+	maskUser  = regexp.MustCompile(`(://)[^/\s@:]+(:[^/\s@]*)?@`)
+	maskKV    = regexp.MustCompile(`(?i)\b(password|passwd|token|secret|cookie|authorization|apikey|api_key|key)(=|:\s*)[^\s,;&"']+`)
+)
+
+func setAppLogDir(dir string) {
+	appLogMu.Lock()
+	appLogDir = dir
+	appLogMu.Unlock()
+}
+
+// maskSecrets removes private links, tokens and credentials from a log line.
+func maskSecrets(s string) string {
+	s = maskUser.ReplaceAllString(s, "${1}***@")
+	s = maskQuery.ReplaceAllString(s, "${1}?(query hidden)")
+	s = maskKV.ReplaceAllString(s, "${1}${2}***")
+	s = maskHex.ReplaceAllString(s, "(hidden)")
+	return s
+}
+
+func writeAppLog(dir, line string) {
+	if dir == "" {
+		return
+	}
+	line = maskSecrets(strings.ReplaceAll(strings.ReplaceAll(line, "\r", " "), "\n", " | "))
+	if len(line) > 1500 {
+		line = line[:1500] + "..."
+	}
+	appLogMu.Lock()
+	defer appLogMu.Unlock()
+	path := filepath.Join(dir, appLogName)
+	if st, e := os.Stat(path); e == nil && st.Size() > appLogLimit {
+		os.Remove(path + ".1")
+		os.Rename(path, path+".1")
+	}
+	f, e := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if e != nil {
+		return
+	}
+	defer f.Close()
+	f.WriteString(time.Now().Format("2006-01-02 15:04:05.000") + " [" + procTag + "] " + line + "\n")
+}
+
+// procTag tells the main program apart from separate window processes in the shared file.
+var procTag = "main"
+
+// sailLog writes one line to the application log.
+func sailLog(format string, args ...interface{}) {
+	appLogMu.Lock()
+	dir := appLogDir
+	appLogMu.Unlock()
+	writeAppLog(dir, sprintf(format, args...))
+}
+
+// readAppLog returns the previous and current log, newest last.
+func readAppLog(dir string) string {
+	var out strings.Builder
+	for _, n := range []string{appLogName + ".1", appLogName} {
+		if b, e := os.ReadFile(filepath.Join(dir, n)); e == nil {
+			out.Write(b)
+		}
+	}
+	return out.String()
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	code int
+	body strings.Builder
+}
+
+func (s *statusWriter) WriteHeader(c int) {
+	s.code = c
+	s.ResponseWriter.WriteHeader(c)
+}
+func (s *statusWriter) Write(b []byte) (int, error) {
+	if s.code == 0 {
+		s.code = 200
+	}
+	if s.code >= 400 && s.body.Len() < 300 {
+		s.body.Write(b)
+	}
+	return s.ResponseWriter.Write(b)
+}
+
+var quietRoutes = map[string]bool{"extension-log": true, "state": true, "view-loaded": true, "language": false, "download-quota-status": true, "grabber": true, "credentials": true, "app-log": true}
+
+// loggedHandler records each request to the program's own interface and from the browser extension.
+func (a *App) loggedHandler(w http.ResponseWriter, r *http.Request) {
+	start := time.Now()
+	sw := &statusWriter{ResponseWriter: w}
+	func() {
+		defer func() {
+			if v := recover(); v != nil {
+				sailLog("PANIC in handler: %v\n%s", v, debug.Stack())
+				if sw.code == 0 {
+					http.Error(sw, "internal error", 500)
+				}
+			}
+		}()
+		a.handler(sw, r)
+	}()
+	route := strings.TrimPrefix(r.URL.Path, "/"+a.token+"/")
+	if route == r.URL.Path {
+		route = "(wrong token)"
+	}
+	ext := strings.HasPrefix(r.Header.Get("Origin"), "chrome-extension://") || strings.HasPrefix(r.Header.Get("Origin"), "moz-extension://")
+	if sw.code == 0 {
+		sw.code = 200
+	}
+	static := strings.Contains(route, ".") && r.Method == "GET"
+	if static && sw.code < 400 {
+		return
+	}
+	if r.Method == "OPTIONS" && route == "state" {
+		return
+	}
+	if quietRoutes[route] && sw.code < 400 {
+		return
+	}
+	who := "app"
+	if ext {
+		who = "extension"
+	}
+	line := sprintf("%s %s %s -> %d (%d ms)", who, r.Method, route, sw.code, time.Since(start).Milliseconds())
+	if sw.code >= 400 {
+		line += " " + strings.TrimSpace(sw.body.String())
+	}
+	sailLog("%s", line)
+}
+
+func sprintf(format string, args ...interface{}) string { return fmt.Sprintf(format, args...) }

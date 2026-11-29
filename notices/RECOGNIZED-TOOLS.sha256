@@ -1,0 +1,17 @@
+# Tool builds recognized by the guest export: sha256 and file name, from the delivered 0.7 Complete package (SHA256SUMS.txt recomputed OK).
+# yt-dlp 2026.10.26 (per package doc), Deno 2.9.8, FFmpeg N-128970-g11337618b2-20261116 GPL shared build. Anything else is refused until added here.
+8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903  FFmpeg-LICENSE.txt
+a5f270561dab7048c3e034cb9ab5ac5fed4336542b122d131dc03d63f156733a  avcodec-63.dll
+a23cb9b2d52399794b42dd99deae673980bf4b92d525d1773c1cc9c2e815cc71  avdevice-63.dll
+f23e698b0056fdc93d8f6af87c8418d1e390d0a9d5c2e8e8592244bb6746bf97  avfilter-12.dll
+ab00a7b2cd8b6dc3c29ba1d5237ecc4ff1a6313f71156f109cc333aa234ca819  avformat-63.dll
+1cb59862d8a0fd806a05f528eaa0f5ae7d0022fde644383264c453576368ad0c  avutil-61.dll
+f62497fffecc0852960c8d3e6934b9db86d16396e9b604072e923892cae3a588  deno-LICENSE.md
+924397800533d3eb0ed0c889b20ad70e18b970d93acd8135bc043f425e528266  deno.exe
+bfa25a157bbc4cc767f382f3eb6855b2429df157c57dc87504fabd401393897f  ffmpeg.exe
+f2a7151968e767c96f3d1b5bed7fd895689f21cca316767611e98ac8010c5cb1  ffprobe.exe
+d27eac7609f9fbee32f87fe7968bcb96c68ce2da6b9e29f36e713a5b621be809  swresample-7.dll
+a727ded38c62798d2e3391fa50172e9480170e57a6e6ed3e16a6d71f180b1e34  swscale-10.dll
+7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c  yt-dlp-LICENSE
+472aefe951c7db35e1657c1d13fd337140511ed6f2b329205105ad441c5a02b7  yt-dlp-THIRD-PARTY-LICENSES.txt
+f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d  yt-dlp.exe

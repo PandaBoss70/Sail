@@ -1,0 +1,10 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert');
+function fixture(file,isExtension){
+ const els={};const get=id=>els[id]||(els[id]={value:'',disabled:false,textContent:'',append(){},appendChild(){}});const calls=[];let fail=true;
+ const ctx={console,URL,crypto:require('crypto').webcrypto,location:{pathname:'/token/',hash:'#4'},st:(k,a={})=>k.replace(/\{(v\d+)\}/g,(_,x)=>a[x]??''),document:{getElementById:get,addEventListener(){},createElement:()=>({append(){},appendChild(){}}),createTextNode:x=>x},chrome:{storage:{local:{get:async()=>({connection:'http://127.0.0.1:8/token/'})}}},AbortSignal,fetch:async(url,o)=>{const data=JSON.parse(o.body);calls.push({url,data});if(fail){fail=false;throw Error('accepted response lost')}return{ok:true,json:async()=>({ids:data.Entries.map((_,i)=>'job'+i)})}}};vm.createContext(ctx);vm.runInContext(fs.readFileSync(file,'utf8'),ctx);return{ctx,get,calls};
+}
+(async()=>{
+ let f=fixture('extension/grabber.js',true);vm.runInContext("items=[{url:'https://example.test/a.zip',ext:'zip'}];selected.add(items[0].url)",f.ctx);await f.get('queue').onclick();assert.equal(f.calls.length,1);assert(f.calls[0].url.endsWith('batch-admit'));assert.equal(f.calls[0].data.QueueID,'main');const id=f.calls[0].data.RequestID;await f.get('queue').onclick();assert.equal(f.calls[1].data.RequestID,id);assert.equal(vm.runInContext('selected.size',f.ctx),0);assert(!f.calls.some(c=>c.url.endsWith('/queue')||c.url.endsWith('/add')));
+ f=fixture('batch.js',false);f.get('batchInput').value='https://example.test/[01:02].zip';f.get('batchPreview').onclick();await f.get('batchAdd').onclick();assert.equal(f.get('batchAdd').disabled,false);const bid=f.calls[0].data.RequestID;await f.get('batchAdd').onclick();assert.equal(f.calls[1].data.RequestID,bid);assert.equal(f.get('batchAdd').disabled,true);assert.equal(f.calls[1].data.Entries.length,2);assert(!f.calls.some(c=>c.url.endsWith('/queue')||c.url.endsWith('/add')));
+ console.log('PASS collector and legacy batch use atomic held admission, preserve retry identity after response loss and never pause queue');
+})().catch(e=>{console.error(e);process.exit(1)});

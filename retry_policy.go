@@ -1,0 +1,125 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type DownloadRetryPolicy struct {
+	MaxRetries   int
+	DelaySeconds int
+}
+type transientHTTPError struct {
+	Code       int
+	RetryAfter string
+}
+
+func (e transientHTTPError) Error() string {
+	return fmt.Sprintf("Temporary server failure (HTTP %d)", e.Code)
+}
+func retryableTransferError(err error) bool {
+	var dynamic dynamicHTTPStatusError
+	if errors.As(err, &dynamic) {
+		return dynamic.Status == 502 || dynamic.Status == 503 || dynamic.Status == 504
+	}
+	var h transientHTTPError
+	if errors.As(err, &h) {
+		return true
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var n net.Error
+	return errors.As(err, &n) && n.Timeout()
+}
+
+// Caller holds mu. Defaults never retry. Credentials, denied requests, local
+// filesystem failures, changed resources and cancellations are not retried.
+func (a *App) setJobRetry(id string, p *DownloadRetryPolicy) error {
+	if p != nil && (p.MaxRetries < 0 || p.MaxRetries > 20 || p.DelaySeconds < 5 || p.DelaySeconds > 86400) {
+		return errors.New("Invalid retry policy")
+	}
+	for _, j := range a.state.Jobs {
+		if j.ID == id {
+			if j.Running || j.IsVideo || j.Status == "complete" || j.Status == "canceled" {
+				return errors.New("Pause a direct-file download before changing automatic retry")
+			}
+			rollback := a.stateRollback()
+			j.RetryPolicy = nil
+			if p != nil && p.MaxRetries > 0 {
+				v := *p
+				j.RetryPolicy = &v
+			}
+			j.RetryCount = 0
+			j.RetryAt = 0
+			if e := a.save(); e != nil {
+				rollback()
+				return e
+			}
+			return nil
+		}
+	}
+	return errors.New("Download not found")
+}
+func armDownloadRetry(j *Job, err error, now time.Time) {
+	j.RetryAt = 0
+	if j.IsVideo || j.RetryPolicy == nil || j.RetryCount >= j.RetryPolicy.MaxRetries || !retryableTransferError(err) {
+		return
+	}
+	delay := j.RetryPolicy.DelaySeconds
+	if delay < 5 || delay > 86400 || j.RetryPolicy.MaxRetries < 1 || j.RetryPolicy.MaxRetries > 20 {
+		return
+	}
+	if delay > 3600 {
+		delay = 3600
+	}
+	for n := 0; n < j.RetryCount && delay < 3600; n++ {
+		delay *= 2
+		if delay > 3600 {
+			delay = 3600
+		}
+	}
+	// A server backoff is a minimum, never permission to retry another class
+	// of error. Unusable/too distant values refuse automatic retry instead of
+	// guessing an earlier time. Bounds match the explicit policy maximum.
+	var status dynamicHTTPStatusError
+	var transient transientHTTPError
+	retryAfter := ""
+	if errors.As(err, &status) {
+		retryAfter = status.RetryAfter
+	} else if errors.As(err, &transient) {
+		retryAfter = transient.RetryAfter
+	}
+	if retryAfter != "" {
+		raw := strings.TrimSpace(retryAfter)
+		seconds, e := strconv.ParseInt(raw, 10, 64)
+		if e != nil {
+			at, dateError := http.ParseTime(raw)
+			if dateError != nil {
+				return
+			}
+			delta := at.Sub(now)
+			seconds = int64(delta / time.Second)
+			if delta > 0 && delta%time.Second != 0 {
+				seconds++
+			}
+			if seconds < 0 {
+				seconds = 0
+			}
+		}
+		if seconds < 0 || seconds > 86400 {
+			return
+		}
+		if seconds > int64(delay) {
+			delay = int(seconds)
+		}
+	}
+	j.RetryCount++
+	j.RetryAt = now.Add(time.Duration(delay) * time.Second).Unix()
+}

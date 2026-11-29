@@ -1,0 +1,428 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type ToolRelease struct {
+	Version, Asset, URL, SHA256, Page string
+	Size                              int64
+}
+type ToolStatus struct{ ID, Name, Path, Version, Error string }
+type toolReleaseAsset struct {
+	Name   string
+	URL    string `json:"browser_download_url"`
+	Digest string
+	Size   int64
+}
+type toolProviderRelease struct {
+	Tag               string `json:"tag_name"`
+	Page              string `json:"html_url"`
+	Draft, Prerelease bool
+	Assets            []toolReleaseAsset
+}
+
+var toolProviders = map[string]string{"yt-dlp": "yt-dlp/yt-dlp", "deno": "denoland/deno", "ffmpeg": "GyanD/codexffmpeg", "m3u8dl": "nilaoda/N_m3u8DL-RE"}
+var toolProbeMu sync.Mutex
+
+func toolReleaseAssetMatches(id, name string) bool {
+	switch id {
+	case "yt-dlp":
+		return name == "yt-dlp.exe"
+	case "deno":
+		return name == "deno-x86_64-pc-windows-msvc.zip"
+	case "ffmpeg":
+		return strings.HasPrefix(name, "ffmpeg-") && strings.HasSuffix(name, "-full_build-shared.zip")
+	case "m3u8dl":
+		return regexp.MustCompile(`^N_m3u8DL-RE_v[0-9]+\.[0-9]+\.[0-9]+(-beta)?_win-x64_[0-9]{8}\.zip$`).MatchString(name)
+	}
+	return false
+}
+func trustedToolAssetURL(raw, repo string) bool {
+	u, e := url.Parse(raw)
+	return e == nil && u.Scheme == "https" && u.Host == "github.com" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && !strings.Contains(u.EscapedPath(), "%") && !strings.Contains(u.Path, "/../") && !strings.Contains(u.Path, "/./") && strings.HasPrefix(u.Path, "/"+repo+"/releases/download/")
+}
+func stableToolTag(id, tag string) bool {
+	pattern := map[string]string{"yt-dlp": `^20[0-9]{2}\.[0-9]{2}\.[0-9]{2}$`, "deno": `^v[0-9]+\.[0-9]+\.[0-9]+$`, "ffmpeg": `^[0-9]+\.[0-9]+(\.[0-9]+)?$`, "m3u8dl": `^v[0-9]+\.[0-9]+\.[0-9]+(-beta)?$`}[id]
+	return pattern != "" && regexp.MustCompile(pattern).MatchString(tag)
+}
+func selectToolReleases(id string, raw []toolProviderRelease) []ToolRelease {
+	repo := toolProviders[id]
+	out := []ToolRelease{}
+	seen := map[string]bool{}
+	if repo == "" {
+		return out
+	}
+	for _, r := range raw {
+		// A provider's moving master/autobuild is not a stable recommendation.
+		// Keep FFmpeg builds available for explicit choice, labelled by their real tags.
+		if r.Draft || r.Prerelease || !stableToolTag(id, r.Tag) {
+			continue
+		}
+		for _, a := range r.Assets {
+			if !toolReleaseAssetMatches(id, a.Name) || !trustedToolAssetURL(a.URL, repo) || seen[r.Tag] {
+				continue
+			}
+			hash := strings.TrimPrefix(a.Digest, "sha256:")
+			b, e := hex.DecodeString(hash)
+			if !strings.HasPrefix(a.Digest, "sha256:") || e != nil || len(b) != 32 || a.Size <= 0 {
+				continue
+			}
+			seen[r.Tag] = true
+			out = append(out, ToolRelease{r.Tag, a.Name, a.URL, hash, r.Page, a.Size})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return toolVersionNewer(out[i].Version, out[j].Version) })
+	return out
+}
+func toolVersionNewer(a, b string) bool {
+	aa := strings.Split(strings.TrimPrefix(a, "v"), ".")
+	bb := strings.Split(strings.TrimPrefix(b, "v"), ".")
+	for i := 0; i < len(aa) || i < len(bb); i++ {
+		x, y := 0, 0
+		if i < len(aa) {
+			x, _ = strconv.Atoi(aa[i])
+		}
+		if i < len(bb) {
+			y, _ = strconv.Atoi(bb[i])
+		}
+		if x != y {
+			return x > y
+		}
+	}
+	return false
+}
+func fetchToolReleases(ctx context.Context, id string) ([]ToolRelease, error) {
+	repo := toolProviders[id]
+	if repo == "" {
+		return nil, errors.New("Unknown external tool")
+	}
+	req, e := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/repos/"+repo+"/releases?per_page=30", nil)
+	if e != nil {
+		return nil, e
+	}
+	req.Header.Set("User-Agent", "Sail-Tool-Manager")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" || r.URL.Host != "api.github.com" || len(via) > 3 {
+			return errors.New("Untrusted tool catalog redirect")
+		}
+		return nil
+	}}
+	resp, e := client.Do(req)
+	if e != nil {
+		return nil, e
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, errors.New("Tool release provider unavailable")
+	}
+	var raw []toolProviderRelease
+	if e = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); e != nil {
+		return nil, e
+	}
+	return selectToolReleases(id, raw), nil
+}
+
+type toolProbeBuffer struct{ data bytes.Buffer }
+
+func (b *toolProbeBuffer) Write(p []byte) (int, error) {
+	if b.data.Len()+len(p) > 65536 {
+		return 0, errors.New("Tool version output exceeded limit")
+	}
+	return b.data.Write(p)
+}
+func localToolStatuses(ctx context.Context) []ToolStatus { return localToolStatusesFor(ctx, nil) }
+
+var toolVersionCache = struct {
+	sync.Mutex
+	m map[string]string
+}{m: map[string]string{}}
+
+func localToolStatusesFor(ctx context.Context, rt *VideoToolRuntime) []ToolStatus {
+	toolProbeMu.Lock()
+	defer toolProbeMu.Unlock()
+	out := []ToolStatus{}
+	for _, v := range []struct{ id, name, binary, arg string }{{"yt-dlp", "yt-dlp", "yt-dlp", "--version"}, {"deno", "Deno", "deno", "--version"}, {"ffmpeg", "FFmpeg", "ffmpeg", "-version"}, {"ffprobe", "ffprobe", "ffprobe", "-version"}} {
+		name := v.binary
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		path := toolPath(name)
+		if rt != nil {
+			switch v.id {
+			case "yt-dlp":
+				path = rt.YT
+			case "deno":
+				path = rt.Deno
+			case "ffmpeg":
+				path = filepath.Join(rt.FFmpeg, name)
+			case "ffprobe":
+				path = filepath.Join(rt.FFmpeg, name)
+			}
+		}
+		s := ToolStatus{ID: v.id, Name: v.name, Path: path}
+		fi, e := os.Stat(path)
+		if e != nil {
+			s.Error = "Not installed"
+			sailLog("tool %s: not installed (%s)", v.name, filepath.Base(path))
+			out = append(out, s)
+			continue
+		}
+		// A tool file that has not changed has not changed its version either, so a repeat check reuses the answer.
+		cacheKey := path + "|" + strconv.FormatInt(fi.Size(), 10) + "|" + strconv.FormatInt(fi.ModTime().UnixNano(), 10)
+		toolVersionCache.Lock()
+		cachedVersion, hit := toolVersionCache.m[cacheKey]
+		toolVersionCache.Unlock()
+		if hit {
+			s.Version = cachedVersion
+			out = append(out, s)
+			continue
+		}
+		c, cancel := context.WithTimeout(ctx, 4*time.Second)
+		cmd := exec.CommandContext(c, path, v.arg)
+		quietProcess(cmd)
+		var output toolProbeBuffer
+		cmd.Stdout = &output
+		e = cmd.Run()
+		b := output.data.Bytes()
+		cancel()
+		if e != nil {
+			s.Error = "Version check failed"
+			sailLog("tool %s: version check failed at %s: %v", v.name, filepath.Base(path), e)
+		} else {
+			line := strings.SplitN(string(b), "\n", 2)[0]
+			if len(line) > 250 {
+				line = line[:250]
+			}
+			s.Version = strings.TrimSpace(line)
+			sailLog("tool %s: %s", v.name, s.Version)
+			toolVersionCache.Lock()
+			toolVersionCache.m[cacheKey] = s.Version
+			toolVersionCache.Unlock()
+		}
+		out = append(out, s)
+	}
+	return out
+}
+func (a *App) toolsAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-Sail") != "1" {
+		http.Error(w, "Forbidden", 403)
+		return
+	}
+	if o := r.Header.Get("Origin"); o != "" && o != "http://"+a.host {
+		http.Error(w, "Forbidden", 403)
+		return
+	}
+	var q struct {
+		Action, ID            string
+		ExpectedSettingsToken string
+		Selection             map[string]string
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&q) != nil {
+		http.Error(w, "Invalid request", 400)
+		return
+	}
+	switch q.Action {
+	case "status":
+		statusStarted := time.Now()
+		defer func() { sailLog("tools: status answered in %d ms", time.Since(statusStarted).Milliseconds()) }()
+		rt, e := a.videoToolRuntime()
+		if e != nil {
+			http.Error(w, "Managed video tools could not be verified. Existing downloads are unchanged.", 400)
+			return
+		}
+		defer rt.release()
+		selection := map[string]string{}
+		retained := map[string][]RetainedToolRelease{}
+		if runtime.GOOS == "windows" {
+			reg, e := a.managedToolRegistry()
+			if e != nil {
+				http.Error(w, e.Error(), 400)
+				return
+			}
+			for _, group := range []string{"yt-dlp", "deno", "ffmpeg", "m3u8dl"} {
+				retained[group] = reg.retained(group)
+			}
+			s, release := reg.acquire()
+			defer release()
+			for group, id := range s {
+				b, e := os.ReadFile(filepath.Join(reg.root, "packages", group, id, "receipt.dpapi"))
+				if e != nil {
+					http.Error(w, "Managed tool receipt unavailable", 400)
+					return
+				}
+				b, e = unprotectLocal(b)
+				if e != nil {
+					http.Error(w, "Managed tool receipt unavailable", 400)
+					return
+				}
+				var receipt ToolPackageReceipt
+				if json.Unmarshal(b, &receipt) != nil {
+					http.Error(w, "Invalid managed tool receipt", 400)
+					return
+				}
+				selection[group] = receipt.Version
+			}
+		}
+		jsonOut(w, map[string]interface{}{"tools": localToolStatusesFor(r.Context(), rt), "platform": runtime.GOOS + "/" + runtime.GOARCH, "retained": retained, "selection": selection, "selectionToken": settingsToken(selection), "supported": runtime.GOOS == "windows" && runtime.GOARCH == "amd64"})
+	case "reset-bundled":
+		if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
+			http.Error(w, "Managed releases currently target Windows x64", 400)
+			return
+		}
+		if !a.toolApplyMu.TryLock() {
+			http.Error(w, "Another external-tools change is in progress", 409)
+			return
+		}
+		defer a.toolApplyMu.Unlock()
+		if e := a.resetManagedToolsToBundled(); e != nil {
+			http.Error(w, e.Error(), 409)
+			return
+		}
+		jsonOut(w, map[string]interface{}{"ok": true})
+	case "apply":
+		if !a.toolApplyMu.TryLock() {
+			http.Error(w, "Another external-tools change is in progress", 409)
+			return
+		}
+		defer a.toolApplyMu.Unlock()
+		if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
+			http.Error(w, "Managed releases currently target Windows x64", 400)
+			return
+		}
+		// Require all groups, including explicit bundled choices, for an atomic profile.
+		if validateManagedToolSelection(q.Selection, streamBoundaryEnforced) != nil {
+			http.Error(w, "Invalid managed tool selection", 400)
+			return
+		}
+		reg, e := a.managedToolRegistry()
+		if e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		// Do not download hundreds of MB only to discover a currently active lease.
+		if !reg.mu.TryLock() {
+			http.Error(w, "External tools are in use. Try again after video work finishes", 409)
+			return
+		}
+		reg.mu.Unlock()
+		currentVersions := map[string]string{}
+		current, releaseCurrent := reg.acquire()
+		currentPackageToken := settingsToken(current)
+		for group, id := range current {
+			for _, retained := range reg.retained(group) {
+				if retained.Package == id {
+					currentVersions[group] = retained.Version
+					break
+				}
+			}
+		}
+		releaseCurrent()
+		if q.ExpectedSettingsToken != "" && settingsToken(currentVersions) != q.ExpectedSettingsToken {
+			http.Error(w, "Settings changed in another window. Cancel to reload saved values before applying.", 409)
+			return
+		}
+		next := ManagedToolSelection{}
+		// While the stream tool is hidden (stream downloads off) the request cannot name it. A profile that already
+		// holds one keeps that entry unchanged instead of silently losing it.
+		if !streamBoundaryEnforced {
+			if id := current["m3u8dl"]; id != "" {
+				next["m3u8dl"] = id
+			}
+		}
+		for _, group := range []string{"yt-dlp", "deno", "ffmpeg", "m3u8dl"} {
+			version := q.Selection[group]
+			if version == "" {
+				continue
+			}
+			localFound := false
+			for _, local := range reg.retained(group) {
+				if local.Version == version {
+					next[group] = local.Package
+					localFound = true
+					break
+				}
+			}
+			if localFound {
+				continue
+			}
+			releases, e := fetchToolReleases(r.Context(), group)
+			if e != nil {
+				http.Error(w, e.Error(), 400)
+				return
+			}
+			found := false
+			for _, release := range releases {
+				if release.Version == version {
+					found = true
+					id, e := reg.installPackage(r.Context(), group, release)
+					if e != nil {
+						http.Error(w, e.Error(), 400)
+						return
+					}
+					next[group] = id
+					break
+				}
+			}
+			if !found {
+				http.Error(w, "Selected stable release is no longer in the provider catalog", 400)
+				return
+			}
+		}
+		if e = reg.switchSelectionIfCurrent(next, currentPackageToken); e != nil {
+			http.Error(w, "Verified packages were kept, but the profile was not changed. "+e.Error(), 409)
+			return
+		}
+		jsonOut(w, map[string]interface{}{"ok": true})
+	case "releases":
+		if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
+			http.Error(w, "Managed releases currently target Windows x64", 400)
+			return
+		}
+		rs, e := fetchToolReleases(r.Context(), q.ID)
+		if e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]interface{}{"releases": rs})
+	default:
+		http.Error(w, "Unknown tool action", 400)
+	}
+}
+
+// validateManagedToolSelection checks the exact set of tool groups an Apply may name. The three base tools are always
+// required, including explicit bundled (empty) choices, so the profile is atomic. The stream tool is required when
+// stream downloads are available and refused when they are not. Unknown groups and unstable tags are refused.
+func validateManagedToolSelection(sel map[string]string, streamEnabled bool) error {
+	want := map[string]bool{"yt-dlp": true, "deno": true, "ffmpeg": true}
+	if streamEnabled {
+		want["m3u8dl"] = true
+	}
+	if len(sel) != len(want) {
+		return errors.New("invalid managed tool selection")
+	}
+	for group, version := range sel {
+		if !want[group] || toolProviders[group] == "" || version != "" && !stableToolTag(group, version) {
+			return errors.New("invalid managed tool selection")
+		}
+	}
+	return nil
+}

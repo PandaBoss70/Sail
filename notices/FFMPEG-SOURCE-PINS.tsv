@@ -1,0 +1,134 @@
+script	repo	commit	tagfilter	enabled_for_win64_gpl_shared
+10-mingw-std-threads.sh	https://github.com/meganz/mingw-std-threads.git	c931bac289dd431f1dd30fc4a5d1a7be36668073		yes
+10-mingw.sh	https://git.code.sf.net/p/mingw-w64/mingw-w64.git	7213d719fe344553aa24fef7cc7dedee4940d594		yes
+10-xorg-macros.sh	https://gitlab.freedesktop.org/xorg/util/macros.git	ea1e15a4909ac8b03b2c5a08ac3810b385985157		no
+15-base.sh				yes
+20-libiconv.sh	https://git.savannah.gnu.org/git/libiconv.git	b5a1735e02bf43ee6e490fcf9395e8abc8d32432		yes
+20-zlib.sh	https://github.com/madler/zlib.git	9d314c341b2ce16e01ae44e27ec3dd2f32aa58fd		yes
+25-fftw3.sh	https://github.com/FFTW/fftw3.git	a7b679c528330cf6258253d6dcf5ec90552e6c93		yes
+25-fribidi.sh	https://github.com/fribidi/fribidi.git	d2f3e1f4946e7cef9789e1c3ebdb4a60d4314c7f		yes
+25-gmp.sh	https://github.com/BtbN/gmplib.git	5c3e9a9d52b697cab7b7d26a53972a3bf922d59a		yes
+25-libogg.sh	https://github.com/xiph/ogg.git	06a5e0262cdc28aa4ae6797627a783b5010440f0		yes
+25-libpng.sh	https://github.com/glennrp/libpng.git	0b0876829d77db0827a8cc2c4326f63be22b2aa1		yes
+25-libxml2.sh	https://github.com/GNOME/libxml2.git	c79c9612fcc77b06b0d16f35fd363d938bdbbf5e		yes
+25-openssl.sh	https://github.com/openssl/openssl.git	openssl-3.6.5	openssl-3.6.*	yes
+25-xz.sh	https://github.com/tukaani-project/xz.git	299eb5c3f597f107fd6019bf156885ac8bfaa5ea		yes
+45-brotli.sh	https://github.com/google/brotli.git	2e2bcf17ae7115d84ef6588d9a3651cc987d73e7		yes
+45-lcms2.sh	https://github.com/mm2/Little-CMS.git	1112313b3784ced9297d8c0ee076aba17499827a		yes
+45-libffi.sh	https://github.com/libffi/libffi.git	bc553867367246d140cd156f060bd0409f57f157		yes
+45-libsamplerate.sh	https://github.com/libsndfile/libsamplerate.git	0844c208f683527c08ea8a80acc13b398aa9c8bf		yes
+45-libudfread.sh	https://code.videolan.org/videolan/libudfread.git	b0bc6957e7e07d5f35391f210596d9eb71cffdd9		yes
+45-libunibreak.sh	https://github.com/adah1972/libunibreak.git	f8172fe771ef620112247cadfb876aecaa4f769e		yes
+45-libvorbis.sh	https://github.com/xiph/vorbis.git	1b75110b5a2754ba1931d82dd83cb822b266a21d		yes
+45-opencl.sh	https://github.com/KhronosGroup/OpenCL-Headers.git	82f60316cc142e7b21dc1d8983b26de18858fbd9		yes
+45-pcre2.sh	https://github.com/PCRE2Project/pcre2.git	be940c4eaec0bc4117e06e8f14e56bf82089be6b		yes
+45-pixman.sh	https://gitlab.freedesktop.org/pixman/pixman.git	e7fd44140fe6edef507d54bdbc25c09543ffc936		yes
+45-pulseaudio.sh	https://gitlab.freedesktop.org/pulseaudio/pulseaudio.git	77d25a1e613095bdf87a1d13b65e7c330565077a		eval-failed:1
+45-vmaf.sh	https://github.com/Netflix/vmaf.git	f712fa7564fe49b12991d83920b83573af2ae063		yes
+45-xxhash.sh	https://github.com/Cyan4973/xxHash.git	61fd0fece2ebafc5bd9b573050e0c046c4e48d28		yes
+45-zstd.sh	https://github.com/facebook/zstd.git	49cf51799ea051457f57243527aa2058f999f005		yes
+50-amf.sh	https://github.com/GPUOpen-LibrariesAndSDKs/AMF.git	57ee0cfb0e1a08d9041f77435653794c1b012be0		yes
+50-aom.sh	https://aomedia.googlesource.com/aom	9ace39e02a34992b83fc7f7f2bfbbd2e79348c74		yes
+50-avisynth.sh	https://github.com/AviSynth/AviSynthPlus.git	523370a39933e2f9c208a5d74c1d35d43d177a76		yes
+50-chromaprint.sh	https://github.com/acoustid/chromaprint.git	3b38c100022bdfb49be7797c4828a476f1621d55		yes
+50-dav1d.sh	https://code.videolan.org/videolan/dav1d.git	b8b2d726b4b78a2fb174cb45baff441b5969672c		yes
+50-davs2.sh	https://github.com/pkuvcl/davs2.git	b41cf117452e2d73d827f02d3e30aa20f1c721ac		yes
+50-fdk-aac.sh	https://github.com/mstorsjo/fdk-aac.git	c41c3c7516ea8d0d78a53b96b30bed3a29745cc6		no
+50-ffnvcodec.sh	https://github.com/FFmpeg/nv-codec-headers.git	f2053071ea93137255b6dcf42e9b4c9e0965a44e		yes
+50-frei0r.sh	https://github.com/dyne/frei0r.git	618dde79716fab4e428a05e6476325b9e6f5b063		yes
+50-gme.sh	https://github.com/libgme/game-music-emu.git	f68963b1de0633149b05732113d3c3113c6f63a1		yes
+50-kvazaar.sh	https://github.com/ultravideo/kvazaar.git	1f11f9ae33ef0cbe48a7d335b7144af1ecfe8092		yes
+50-lcevcdec.sh	https://github.com/v-novaltd/LCEVCdec.git	741fb7c869cf61012f7dcebfcd9e56981198c78b		yes
+50-libaribb24.sh	https://github.com/nkoriyama/aribb24.git	5e9be272f96e00f15a2f3c5f8ba7e124862aec38		yes
+50-libaribcaption.sh	https://github.com/xqq/libaribcaption.git	37dde0f32652c32aa98bf92278944d1cfb2e7354		yes
+50-libass.sh	https://github.com/libass/libass.git	f61db567e6593df3470e91594bcd4ad2d0473aff		yes
+50-libbluray.sh	https://code.videolan.org/videolan/libbluray.git	f33a738fd7bb8b5e1148b0a5424778db7342450b		yes
+50-libmp3lame.sh	https://svn.code.sf.net/p/lame/svn/trunk/lame			yes
+50-libopus.sh	https://github.com/xiph/opus.git	a8b2545eec71e0f53ecead2d583e7b6baa42684d		yes
+50-libplacebo.sh	https://code.videolan.org/videolan/libplacebo.git	275f7dea27924cdd34ab2e6c20e448b6bc4fab65		yes
+50-libssh.sh	https://gitlab.com/libssh/libssh-mirror.git	9de02f3d01ba16d06f46c0c4d27aa08d8deeecee		yes
+50-libtheora.sh	https://github.com/xiph/theora.git	28fd5ec77f0ad0e07a371cef1047828116f6bd8a		yes
+50-libvpx.sh	https://chromium.googlesource.com/webm/libvpx	900b2a52b69e9d4ab72eb855c365da1100c50eb1		yes
+50-libwebp.sh	https://chromium.googlesource.com/webm/libwebp	1844042d1ca751e62e61df7617dba19c98588339		yes
+50-libzmq.sh	https://github.com/zeromq/libzmq.git	46493370217ac135246617fa2f6ac819d8b61bfc		yes
+50-onevpl.sh	https://github.com/intel/libvpl.git	674d015bcb294bc39fa276e99a652ea045423e82		yes
+50-openal.sh	https://github.com/kcat/openal-soft.git	4a52288b772d1722713675f71bb30f321e78fd80		yes
+50-openapv.sh	https://github.com/AcademySoftwareFoundation/openapv.git	b4ff69856b4c3e8849df431ee3db54fd535f9bf3		yes
+50-opencore-amr.sh	https://git.code.sf.net/p/opencore-amr/code	7dba8c32238418ce0b316a852b2224df586ca896		yes
+50-openh264.sh	https://github.com/cisco/openh264.git	1bca62311e447fd9c39fc93de2c4b96cd5ce971c		yes
+50-openjpeg.sh	https://github.com/uclouvain/openjpeg.git	8314119b067c0fc77834731168daaebd379fdb12		yes
+50-openmpt.sh	https://github.com/OpenMPT/openmpt.git	3ee3c8000b45886703816fd027369ab6ad6fc6cb		yes
+50-rav1e.sh	https://github.com/xiph/rav1e.git	31435de9d76fddd38f6dcc31d4014574cebb2092		yes
+50-rubberband.sh	https://github.com/breakfastquay/rubberband.git	e4296ac80b1170018a110bc326fd0d45a0eb27d6		yes
+50-schannel.sh				yes
+50-sdl.sh	https://github.com/libsdl-org/SDL.git	8acf7cfc0f88717e5c036f60f0314bfcafe39189		yes
+50-snappy.sh	https://github.com/google/snappy.git	946606459314e55d029c85f9a8c46f8809467f0f		yes
+50-soxr.sh	https://git.code.sf.net/p/soxr/code	945b592b70470e29f917f4de89b4281fbbd540c0		yes
+50-srt.sh	https://github.com/Haivision/srt.git	9f2390232a8256ed4c72a5418c2b2777c49ad737		yes
+50-svtav1.sh	https://github.com/AOMediaCodec/SVT-AV1.git	ad11d76a6c9cb05ec49d166cf20ec5d286715dc1		yes
+50-twolame.sh	https://github.com/njh/twolame.git	6fced852d4d5cfad58cf9dbe3ea619b08e87d398		yes
+50-uavs3d.sh	https://github.com/uavs3/uavs3d.git	0e20d2c291853f196c68922a264bcd8471d75b68		yes
+50-vapoursynth.sh	https://github.com/vapoursynth/vapoursynth.git	R81	R[0-9][0-9]	yes
+50-vidstab.sh	https://github.com/georgmartius/vid.stab.git	e2445c4081658318223762a696eb1c645c2d7168		yes
+50-vvenc.sh	https://github.com/fraunhoferhhi/vvenc.git	0e7508b811bbea3cd510956ddb3193f3a4c93684		yes
+50-whisper.sh	https://github.com/ggml-org/whisper.cpp.git	231638a0717b7822784297e5980965ffcec05810		no
+50-x264.sh	https://code.videolan.org/videolan/x264.git	0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee		yes
+50-x265.sh	https://github.com/Multicorewareinc/x265.git	5143a2a00ad0cc600831654a248b96ec7307eb4a		yes
+50-xavs2.sh	https://github.com/pkuvcl/xavs2.git	eae1e8b9d12468059bdd7dee893508e470fa83d8		yes
+50-xvid.sh	https://svn.xvid.org/trunk/xvidcore			yes
+50-zimg.sh	https://github.com/sekrit-twc/zimg.git	67e0603271c080e22c8429856dd4a8a56587e61e		yes
+50-zvbi.sh	https://github.com/zapping-vbi/zvbi	34bb6f660c5c1bacd4a66cc7b22311e4ca3c1ab5		no
+55-rustdedup.sh				no
+45-fonts/25-freetype.sh	https://gitlab.freedesktop.org/freetype/freetype.git	4ba7c3d82ab8b3cc80b869337d2c2b1913c5e415		yes
+45-fonts/35-fontconfig.sh	https://gitlab.freedesktop.org/fontconfig/fontconfig.git	b25ffeabd15b76f86c0c6736f6df2f1b89858010		yes
+45-fonts/45-harfbuzz.sh	https://github.com/harfbuzz/harfbuzz.git	75d8ac5d2313842550174eaab0cbaf653c8f2f77		yes
+45-fonts/50-freetype.sh	https://gitlab.freedesktop.org/freetype/freetype.git	4ba7c3d82ab8b3cc80b869337d2c2b1913c5e415		yes
+45-x11/10-xcbproto.sh	https://gitlab.freedesktop.org/xorg/proto/xcbproto.git	cf7e2581b613802f2f8ec2a4b50a6a20aad4bf52		no
+45-x11/10-xproto.sh	https://gitlab.freedesktop.org/xorg/proto/xorgproto.git	6d3907b6d5dc4aa7d7ee6ee5d7d8714e7466630b		no
+45-x11/10-xtrans.sh	https://gitlab.freedesktop.org/xorg/lib/libxtrans.git	79f6b0bfe2170496e8c37626043d009f4cd3f1e1		no
+45-x11/20-libxau.sh	https://gitlab.freedesktop.org/xorg/lib/libxau.git	be1daeb909f1d678e7859ac1555e90b4e768d5c4		no
+45-x11/30-libxcb.sh	https://gitlab.freedesktop.org/xorg/lib/libxcb.git	d4e07bab5729c7d7cc3d2b95568cd9a661a53c4f		no
+45-x11/40-libx11.sh	https://gitlab.freedesktop.org/xorg/lib/libx11.git	b8d5a7046a98a244ee8ca3c9c07fd617c800dde2		no
+45-x11/50-libxext.sh	https://gitlab.freedesktop.org/xorg/lib/libxext.git	508f8adca2540ff8926ac8456cb1c553a8caae76		no
+45-x11/50-libxfixes.sh	https://gitlab.freedesktop.org/xorg/lib/libxfixes.git	55bb2d1d57d43e0595ce45393f26eb433d75a7cc		no
+45-x11/50-libxi.sh	https://gitlab.freedesktop.org/xorg/lib/libxi.git	9ea632ab9dce9ad6630ef7db9d1850ea3d0a2419		no
+45-x11/50-libxinerama.sh				no
+45-x11/50-libxrender.sh	https://gitlab.freedesktop.org/xorg/lib/libxrender.git	f30d654658ebf17d41141ed3ec2abf607d8a512e		no
+45-x11/50-libxscrnsaver.sh	https://gitlab.freedesktop.org/xorg/lib/libxscrnsaver.git	3f753e7a4050db083474444ae91cc17a849eaa4d		no
+45-x11/50-libxxf86vm.sh	https://gitlab.freedesktop.org/xorg/lib/libxxf86vm.git	c76fde6bffcc87e5dd98d8196bb01a299bdc3236		no
+45-x11/60-libglvnd.sh	https://gitlab.freedesktop.org/glvnd/libglvnd.git	c046a760d845416e98ac4128757b2b356c47fdaa		no
+45-x11/60-libxcursor.sh	https://gitlab.freedesktop.org/xorg/lib/libxcursor.git	15efad7ccd035f5d1ddc8d437e047569d1775fa7		no
+45-x11/60-libxrandr.sh	https://gitlab.freedesktop.org/xorg/lib/libxrandr.git	8a4ba1974bcf07057cf891128d86ae1ab5303574		no
+45-x11/60-libxv.sh	https://gitlab.freedesktop.org/xorg/lib/libxv.git	f315ec50fcad9bdbaed46c3e78dc5e7fe209f933		no
+45-x11/99-finalize.sh				no
+47-vulkan/40-vulkan-headers.sh	https://github.com/KhronosGroup/Vulkan-Headers.git	v1.4.366	v?.*.*	yes
+47-vulkan/45-vulkan-loader.sh	https://github.com/BtbN/Vulkan-Shim-Loader.git	65b3936528cd92eb4ea3de485d03f858a3850484		yes
+47-vulkan/50-shaderc.sh	https://github.com/google/shaderc.git	2737994b552137a85545f956e303d620e6ff232c		yes
+47-vulkan/55-spirv-cross.sh	https://github.com/KhronosGroup/SPIRV-Cross.git	300681bbcb8365a8d1eacdacdbdd0249bbf1d6b1		yes
+47-vulkan/60-spirv-headers.sh	https://github.com/KhronosGroup/SPIRV-Headers.git	fbf86836a9b1966586faf7be7bb8a6440e156d62		yes
+47-vulkan/99-enable.sh				yes
+50-dvd/30-libdvdcss.sh	https://code.videolan.org/videolan/libdvdcss.git	811ce97a1d4d1c9d936f4b2707f533a9ef768251		yes
+50-dvd/40-libdvdread.sh	https://code.videolan.org/videolan/libdvdread.git	0f30df53125b564ef45903714403ce0a1e6c5e9e		yes
+50-dvd/50-libdvdnav.sh	https://code.videolan.org/videolan/libdvdnav.git	8147ccd35e5aae4afdd21171cf7b6b4d8f179d28		yes
+50-libcurl/40-libpsl.sh	https://github.com/rockdaboot/libpsl.git	620d51d13351e8f3cb724471032246592c9bbd69		yes
+50-libcurl/40-nghttp2.sh	https://github.com/nghttp2/nghttp2.git	3baf9561e09f7ac8b0dce6e84132ce3909309ef0		yes
+50-libcurl/40-nghttp3.sh	https://github.com/ngtcp2/nghttp3.git	ac11a456eb9d76e55fd6c1626727111cd29d5459		yes
+50-libcurl/40-ngtcp2.sh	https://github.com/ngtcp2/ngtcp2.git	20da63db12a3e7fd2a3ae1a9f15be3cadd3f2695		yes
+50-libcurl/50-libcurl.sh	https://github.com/curl/curl.git	bc677a8f16a51e728136eff130509cfac57aad19		yes
+50-libjxl/50-libjxl.sh	https://github.com/libjxl/libjxl.git	e47d2a2b5bb418f2947ce07f36cb048861db3820		yes
+50-librist/40-mbedtls.sh	https://github.com/ARMmbed/mbedtls.git	v4.2.0	v4.*	yes
+50-librist/50-librist.sh	https://code.videolan.org/rist/librist.git	47ad5513d1aa0adb692d78f635512e7fa123f06e		yes
+50-librsvg/10-glib.sh	https://github.com/GNOME/glib.git	50b938a3e8f5154a25b5af3dd8b9dd8b2ccba7c3		yes
+50-librsvg/20-cairo.sh	https://gitlab.freedesktop.org/cairo/cairo.git	74755964edef651691d5cd36ff140108298e4e6e		yes
+50-librsvg/30-pango.sh	https://github.com/GNOME/pango.git	68e981d243d50e03f3df12fb400f31647ef570d2		yes
+50-librsvg/99-librsvg.sh	https://github.com/GNOME/librsvg.git	0c074d0a25adefd65843067306f9bc1fb609f68f		yes
+50-lilv/96-lv2.sh	https://github.com/lv2/lv2.git	3c57dae600a5ad8d05acd53ee3490f7d91cb7be6		yes
+50-lilv/96-serd.sh	https://github.com/drobilla/serd.git	b621b0bc790d1e8102d3138ead16b974ddda8432		yes
+50-lilv/96-zix.sh	https://github.com/drobilla/zix.git	17d632393f5addb6fa24dda2927b96515407cca7		yes
+50-lilv/97-sord.sh	https://github.com/drobilla/sord.git	4b5232bb91e7f2f1b84df384494d073fabbcd312		yes
+50-lilv/98-sratom.sh	https://github.com/lv2/sratom.git	9e8ee84eed502e6030ce8bb49694fd28542b08fc		yes
+50-lilv/99-lilv.sh	https://github.com/lv2/lilv.git	4b8f30055fa5cb4134a2eb45fc1555bc04289314		yes
+50-vaapi/30-libpciaccess.sh	https://gitlab.freedesktop.org/xorg/lib/libpciaccess.git	38e6f15f839fba2c49982e7ad61cde681fd5d4d6		no
+50-vaapi/40-libdrm.sh	https://gitlab.freedesktop.org/mesa/drm.git	b97cbde15c5c3abfe44d78e8f57139e50f612fec		no
+50-vaapi/50-libva.sh	https://github.com/intel/libva.git	f052e984e0c8bf10784198cc311b23c567b1367f		yes
+50-vaapi/99-finalize.sh				yes
