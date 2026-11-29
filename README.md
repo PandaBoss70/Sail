@@ -68,9 +68,11 @@ Screenshots come from the test copy of the Beta and may show test folders.
 
 Get the latest file from the **Releases** page of this repository.
 
+New to GitHub? Click the Windows link below to open the Releases page, open the newest release, scroll to **Assets**, and click the `.zip` file to download it.
+
 | System | Status |
 |---|---|
-| Windows 10 and 11, 64-bit | Available (portable ZIP) |
+| [Windows 10 and 11, 64-bit](https://github.com/PandaBoss70/Sail/releases) | [Available (portable ZIP): open the Releases page](https://github.com/PandaBoss70/Sail/releases) |
 | Windows 32-bit and ARM64 | Coming later |
 | macOS | Coming later. We need developers, see below. |
 | Linux | Coming later. We need developers, see below. |
