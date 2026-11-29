@@ -146,9 +146,31 @@ They are not ready yet (for example VirusTotal checks, proxy sign-in, closing or
 
 ## Credits
 
-Sail is made by **PandaBoss70**, with help from everyone who tests and contributes. Sail learns from open projects such as Prism, but it has its own code and its own design.
+Sail is made by **PandaBoss70**, with help from everyone who tests and contributes. Sail stands on the work of other people, and we thank every one of them.
 
-Sail uses and ships with: [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense), [FFmpeg](https://ffmpeg.org) (GPL build), [Deno](https://deno.com) (MIT) and [Lucide](https://lucide.dev) icons (ISC). Details are in [THIRD_PARTY.md](THIRD_PARTY.md).
+**Programs that ship with Sail** (each keeps its own license, and the license files are in the release package):
+
+| Project | What Sail uses it for | License |
+|---|---|---|
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Finding and downloading video and audio | [Unlicense](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE) |
+| [FFmpeg](https://ffmpeg.org) (unmodified win64 GPL build from [yt-dlp/FFmpeg-Builds](https://github.com/yt-dlp/FFmpeg-Builds)) | Merging and converting media | [GPL v3 build, see FFmpeg legal](https://ffmpeg.org/legal.html) |
+| [Deno](https://deno.com) | JavaScript runtime that yt-dlp needs for some sites | [MIT](https://github.com/denoland/deno/blob/main/LICENSE.md) |
+
+**Libraries and assets built into Sail:**
+
+| Project | What Sail uses it for | License |
+|---|---|---|
+| [Lucide](https://lucide.dev) | Icons | [ISC](https://lucide.dev/license) |
+| [go-webview2](https://github.com/jchv/go-webview2) | Showing the Sail window with Microsoft Edge WebView2 (a modified copy is in `third_party/` of the source) | [MIT](https://github.com/jchv/go-webview2/blob/master/LICENSE) |
+| [go-winloader](https://github.com/jchv/go-winloader) | Loading the WebView2 loader on Windows | [ISC](https://github.com/jchv/go-winloader/blob/master/LICENSE.md) |
+| [golang.org/x/net](https://pkg.go.dev/golang.org/x/net) and [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | Networking and Windows system calls | [BSD-3-Clause](https://go.googlesource.com/net/+/refs/heads/master/LICENSE) |
+| [The Go programming language](https://go.dev) | The language and standard library Sail is written in | [BSD-3-Clause](https://go.dev/LICENSE) |
+
+Sail also needs Microsoft Edge WebView2 Runtime on the user's computer. It is not part of Sail.
+
+**Design reference.** We looked at [Prism](https://github.com/FortoGraphy/prism-download-manager) to learn from its page layout and general ideas. Prism is MIT licensed. It was a design-level reference only: Sail contains no Prism code, and Sail has its own code and its own design. Thank you to the Prism author.
+
+The full list is in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## License and name
 
