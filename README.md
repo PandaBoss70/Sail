@@ -167,7 +167,7 @@ Sail is made by **PandaBoss70**, with help from everyone who tests and contribut
 | Project | What Sail uses it for | License |
 |---|---|---|
 | [Lucide](https://lucide.dev) | Icons | [ISC](https://lucide.dev/license) |
-| [go-webview2](https://github.com/jchv/go-webview2) | Showing the Sail window with Microsoft Edge WebView2 (a modified copy is in `third_party/` of the source) | [MIT](https://github.com/jchv/go-webview2/blob/master/LICENSE) |
+| [go-webview2](https://github.com/jchv/go-webview2) | Showing the Sail window with Microsoft Edge WebView2 (a modified copy is in `src/third_party/`) | [MIT](https://github.com/jchv/go-webview2/blob/master/LICENSE) |
 | [go-winloader](https://github.com/jchv/go-winloader) | Loading the WebView2 loader on Windows | [ISC](https://github.com/jchv/go-winloader/blob/master/LICENSE.md) |
 | [golang.org/x/net](https://pkg.go.dev/golang.org/x/net) and [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | Networking and Windows system calls | [BSD-3-Clause](https://go.googlesource.com/net/+/refs/heads/master/LICENSE) |
 | [The Go programming language](https://go.dev) | The language and standard library Sail is written in | [BSD-3-Clause](https://go.dev/LICENSE) |

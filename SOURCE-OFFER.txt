@@ -2,7 +2,7 @@ Sail: source code offer for the bundled programs (DRAFT, not legal advice)
 
 Sail's own code is under GPL-3.0 (see LICENSE). The Sail release package also ships separate programs in its tools
 folder. They are not part of Sail's own code and each keeps its own license (license texts are in the tools folder and
-in notices/LICENSES).
+in src/notices/LICENSES).
 
 Bundled programs
   yt-dlp 2026.10.26   Unlicense   https://github.com/yt-dlp/yt-dlp
@@ -15,7 +15,7 @@ Bundled programs
 Where to get the corresponding source of the FFmpeg build
   The build is the unmodified public release asset named above. Its build scripts and the source pins of the libraries
   it contains are published by the FFmpeg-Builds project at the tag above. A table of the source pins we recorded
-  for this tag is included in notices/FFMPEG-SOURCE-PINS.tsv. FFmpeg's own source: https://ffmpeg.org/download.html
+  for this tag is included in src/notices/FFMPEG-SOURCE-PINS.tsv. FFmpeg's own source: https://ffmpeg.org/download.html
   (commit 11337618b2 of https://git.ffmpeg.org/ffmpeg.git, as named in the version string).
 
 Written offer
@@ -25,4 +25,4 @@ Written offer
   version, at no more than the cost of the medium.
 
 Known gaps (to be closed before a public release): the individual notices of every library inside the FFmpeg build are
-not all in the tools folder; see notices/TOOLS-AND-REDISTRIBUTION.txt.
+not all in the tools folder; see src/notices/TOOLS-AND-REDISTRIBUTION.txt.

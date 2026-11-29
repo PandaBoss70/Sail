@@ -2,7 +2,7 @@ SailData/
 *.log
 tools/
 
-/dist/
+/src/dist/
 *.exe
-/saildownloads
+/src/saildownloads
 *.test
