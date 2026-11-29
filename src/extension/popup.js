@@ -26,7 +26,7 @@ async function applyPopup(){
  const stillStaged=languageFailed?language:null;await popupSaved();
  if(stillStaged){const select=document.getElementById('sail-language');select.value=stillStaged;select.dataset.staged='1'}
  chrome.runtime.sendMessage({type:'reconnect'});
- statusEl.textContent=languageFailed?st('Language could not be synchronized. Other settings were saved; retry the language change when Sail is available.'):info?(info.unlocked?st('Connected. Direct video buttons are enabled.'):st('Connected, but this guest copy needs an invitation first.')):st('Settings saved.');
+ statusEl.textContent=languageFailed?st('Language could not be synchronized. Other settings were saved; retry the language change when Sail is available.'):info?st('Connected. Direct video buttons are enabled.'):st('Settings saved.');
 
 }
 document.getElementById('save').onclick=()=>popupTransaction(applyPopup);

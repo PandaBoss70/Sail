@@ -2,6 +2,10 @@
 
 Version numbers only.
 
+## 0.8.0 Beta build 4
+- Browser extension: the popup no longer says "this guest copy needs an invitation first" after saving the connection. It now confirms the connection.
+- Removed the last unused guest and activation texts from all 10 languages.
+
 ## 0.8.0 Beta build 3
 - Browser downloads from sites that hand out short-lived signed links (for example a private GitHub release): when the link has expired or the site refuses Sail, Sail asks again from the address the browser started with and follows the redirect to a fresh link.
 - If the site still refuses Sail (HTTP 401, 403, 404 or 410), the download is handed back to the browser automatically, because the browser has your sign-in. Sail skips it.
