@@ -1,0 +1,155 @@
+<p align="center">
+  <img src="assets/sail-icon.png" width="120" alt="Sail">
+</p>
+
+<h1 align="center">Sail</h1>
+
+<p align="center">
+  <b>A free download manager for Windows, built by people who think good tools should not cost money.</b>
+</p>
+
+<p align="center">
+  <img alt="License GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-2ec4b6?style=flat-square">
+  <img alt="Platform Windows x64" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-1b2a41?style=flat-square">
+  <img alt="Status Beta" src="https://img.shields.io/badge/status-Beta-f4a261?style=flat-square">
+</p>
+
+<p align="center">
+  <a href="#download">Download</a> ·
+  <a href="#browser-extension">Browser extension</a> ·
+  <a href="ROADMAP.md">Roadmap</a> ·
+  <a href="#we-need-developers">Join us</a> ·
+  <a href="#faq">FAQ</a>
+</p>
+
+---
+
+Sail splits a download into several connections, keeps going after a pause or a dropped line, takes over downloads from your browser, and saves videos and audio from many sites. It has no ads, no account, no activation and no license codes. It is free, and it will stay free.
+
+> **Beta.** Sail is still under active work. This Beta was tested on Linux only and has not yet been run on Windows by us. Expect rough edges, and please tell us about them. That is how it gets better.
+
+## Why we are building it
+
+Good download managers are often paid, closed, or both. We think a tool that millions of people use every day should be open, and that nobody should have to pay to move their own files faster. Sail is made for people, not for a monopoly. If it saves you time, tell a friend. If you want to help, come build it with us.
+
+We have been working on Sail since the start of November. We are looking for developers to help.
+
+## What it does
+
+| | |
+|---|---|
+| Faster downloads | Several connections per file, resume after pause or a lost connection, and automatic retry. |
+| Browser takeover | The extension sends a browser download to Sail and cancels the browser's own copy, so the file opens only in Sail. When Sail is not connected, your browser downloads normally. |
+| Video and audio | Save video or audio from many sites, with a short and clear quality choice. The file goes directly to the folder you choose. |
+| Queues and schedules | Queues, start times, speed limits and a daily quota. |
+| Categories | Sort files by type into folders you choose. |
+| Batch | Add many links at once, including numbered ranges. |
+| Checksums | Verify a finished file against a SHA-256 or other checksum. |
+| Separate windows | Quality choice, progress and completion open in their own small windows, like the download managers you know. |
+| Your language | Arabic, English, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese. Arabic is fully right-to-left. |
+| Portable | Extract and run. Your data stays in the `SailData` folder next to `Sail.exe`. Nothing is written to the registry or startup entries. |
+
+<p align="center">
+  <img src="docs/screenshots/downloads.png" width="820" alt="Sail downloads list">
+</p>
+
+| | |
+|---|---|
+| ![New download](docs/screenshots/new.png) | ![Video and audio](docs/screenshots/media.png) |
+| **New download** | **Video and audio** |
+| ![Queues](docs/screenshots/queues.png) | ![Browser connection](docs/screenshots/browser.png) |
+| **Queues** | **Browser connection** |
+
+Screenshots come from the test copy of the Beta and may show test folders.
+
+## Download
+
+Get the latest file from the **Releases** page of this repository.
+
+| System | Status |
+|---|---|
+| Windows 10 and 11, 64-bit | Available (portable ZIP) |
+| Windows 32-bit and ARM64 | Coming later |
+| macOS | Coming later. We need developers, see below. |
+| Linux | Coming later. We need developers, see below. |
+
+Check your download against `SHA256SUMS.txt` from the same release.
+
+**First start**
+
+1. Extract the archive to a new folder, for example `D:\Sail` (not inside Program Files).
+2. Run `Sail.exe`.
+3. Windows SmartScreen may warn you because Sail is not code-signed yet. A certificate costs money, and we would rather publish the code first. Select **More info**, then **Run anyway**. You can verify the file with `SHA256SUMS.txt`, and the code is in this repository.
+4. If a message about WebView2 appears, it refers to a Microsoft component present on most Windows 10 and 11 systems. Please send us a screenshot.
+
+To remove Sail, exit it from the tray icon and delete the folder. Downloaded files stay where they are.
+
+## Browser extension
+
+The extension sends your browser downloads to Sail. Until it is available in the browser stores, you load it by hand once:
+
+1. Open the extensions page (`chrome://extensions`, `edge://extensions` or `brave://extensions`).
+2. Turn on **Developer mode**.
+3. Select **Load unpacked** and choose the `Browser-Extension` folder next to `Sail.exe`. Keep that folder in a permanent place.
+4. In Sail, open **Browser connection** and select **Copy private connection link**. Click the Sail icon in the browser toolbar, paste the link and select **Save connection**.
+
+The same steps, with pictures, are inside Sail in the **Browser connection** tab. The extension sends cookies to Sail in memory only, to download pages that need your sign-in. They are never saved or logged.
+
+## Reporting a problem
+
+Open an issue and include: a screenshot, your Windows version (10 or 11), what you were doing just before, and when it happened if the program closed or stopped responding. Do not post personal files or links that contain passwords. In Sail, open the **Developer** page and choose **Copy log**. Private links, tokens and passwords are hidden in it.
+
+## We need developers
+
+Sail is built for free, for people. We want it to be a community and, if you like, a group of friends, not only a place to work. Everyone is welcome: developers, testers, translators, designers, and users with an idea. We read every suggestion and we use the good ones.
+
+We have been working on Sail since the start of November, and we are looking for developers to help. Sail still has a lot of work ahead, and we say so openly. Here is where help matters most:
+
+- **macOS version.** We need developers who know macOS to bring Sail there.
+- **Linux version.**
+- **Windows 32-bit and ARM64 builds**, and testing on real machines.
+- **Torrent support**, and **faster video downloads**.
+- **Translations.** Our Arabic and other languages deserve a second pair of eyes.
+- **Tests on Windows.** Every report helps.
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) to start. A Discord community is being set up for updates, progress and discussion, and its link will be added here when it opens.
+
+## Roadmap
+
+A short look at where we are going: [ROADMAP.md](ROADMAP.md). It is a direction, not a promise of dates.
+
+## FAQ
+
+**Is Sail really free?**
+Yes. No price, no ads, no account, no trial, no activation. It is licensed under the GNU GPL v3.
+
+**Windows says the app is unsafe. Is it?**
+Windows shows that warning for any program without a paid code-signing certificate. Sail is not signed yet. The source is in this repository and each release has a `SHA256SUMS.txt` so you can check your file.
+
+**Can I use it with another download manager?**
+Yes, but turn off the other manager's browser extension. Two extensions competing for the same download will make both unreliable.
+
+**What happens if Sail is closed when I click a download in my browser?**
+The browser downloads it normally. Sail only takes over when the extension is connected to it.
+
+**Which sites can it save video from?**
+The sites supported by [yt-dlp](https://github.com/yt-dlp/yt-dlp), which ships with Sail. Please download only content you have the right to download.
+
+**Where is my data?**
+In the `SailData` folder next to `Sail.exe`. Delete the folder and it is gone.
+
+**Does Sail send my data anywhere?**
+No accounts and no analytics. The extension talks only to Sail on your own computer.
+
+**Some features are switched off. Why?**
+They are not ready yet (for example VirusTotal checks, proxy sign-in, closing or shutting down when finished, stream downloads, FTP and in-app updates). They are not faulty, and they will arrive when they are finished and tested.
+
+## Credits
+
+Sail is made by **PandaBoss70**, with help from everyone who tests and contributes. Sail learns from open projects such as Prism, but it has its own code and its own design.
+
+Sail uses and ships with: [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense), [FFmpeg](https://ffmpeg.org) (GPL build), [Deno](https://deno.com) (MIT) and [Lucide](https://lucide.dev) icons (ISC). Details are in [THIRD_PARTY.md](THIRD_PARTY.md).
+
+## License and name
+
+The code is released under the **GNU General Public License v3.0**, see [LICENSE](LICENSE). We chose it so that Sail stays free and open for good: anyone may use, study, change and share it, and anyone who shares a modified version must share its source under the same license, so nobody can take Sail closed. Copyright (C) PandaBoss70 and Sail contributors. The name "Sail" and the Sail logo are not part of that license, see [TRADEMARKS.md](TRADEMARKS.md).
