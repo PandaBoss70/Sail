@@ -1,0 +1,95 @@
+# Sail: install it and connect your browser
+
+For Sail 0.8.0 Beta, Windows 10 and 11, 64-bit. This guide is in English.
+
+> **Beta, tested on Linux only.** Sail has not been run on Windows by its author yet. The steps below follow what the program and its files do, but expect rough edges and please report them (see the end).
+
+## 1. Get Sail
+
+1. Open the **Releases** page of the Sail repository and open the newest release.
+2. Scroll to **Assets** and click the file ending in `-Portable.zip`.
+3. Optional: `SHA256SUMS.txt` in the same release lists the expected SHA-256 of the ZIP. The Windows command `certutil -hashfile <file> SHA256` prints the value of your file so you can compare.
+
+## 2. Install (there is no installer)
+
+Sail is portable. Installing means extracting it.
+
+1. Extract the ZIP to a new folder, for example `D:\Sail`. Do not use Program Files.
+2. Keep everything that came in the ZIP together: `Sail.exe`, the `tools` folder (video tools), the `Browser-Extension` folder and the other files.
+3. Run `Sail.exe`.
+4. Windows SmartScreen may warn you because Sail is not code-signed yet. Select **More info**, then **Run anyway**.
+5. If a message about WebView2 appears, it is a Microsoft component that most Windows 10 and 11 systems already have. Send us a screenshot of the message.
+6. In **Settings**, choose your download folder if you want a different one.
+
+Your data lives in the `SailData` folder next to `Sail.exe`. Sail does not change the registry or startup entries.
+
+## 3. Connect your browser (Chrome, Brave, Edge and other Chromium browsers)
+
+The extension sends your browser downloads to Sail. It is loaded by hand once, because it is not in a browser store yet.
+
+**Step 1. Open the extensions page.** Type its address in the browser's address bar:
+
+| Browser | Address |
+|---|---|
+| Chrome | `chrome://extensions` |
+| Brave | `brave://extensions` |
+| Edge | `edge://extensions` |
+| Opera | `opera://extensions` |
+| Vivaldi | `vivaldi://extensions` |
+| Yandex Browser | `browser://extensions` |
+
+Sail's own guide says Chrome and Brave were checked, and that the others use the same Chromium steps but were not tested.
+
+**Step 2. Turn on Developer mode** (top right of the extensions page).
+
+![Developer mode switch](images/step-devmode.png)
+
+**Step 3. Load the extension.** Select **Load unpacked** and choose the `Browser-Extension` folder next to `Sail.exe`. Keep that folder where it is. If you move or delete it, the extension stops working.
+
+**Step 4. Pin it.** **Sail Download Bridge** now appears in the list. Use the puzzle-piece icon in the browser toolbar to pin it. (The picture is from an older version, so the version number differs.)
+
+![Sail Download Bridge in the extensions list](images/step-loaded.png)
+
+**Step 5. Copy the connection link.** In Sail, open the **Browser connection** tab and select **Copy private connection link**. Never share this link with anyone.
+
+**Step 6. Paste it into the extension.** Click the Sail icon in the browser toolbar and paste the link into the first box. Tick **Send new browser downloads to Sail**.
+
+![The Sail extension popup with the link pasted](images/step-popup.png)
+
+**Step 7. Press Apply.** Ticking an option does nothing until you press **Apply** at the bottom of the popup. (The link in the pictures is an example.)
+
+![Apply button at the bottom of the popup](images/step-apply.png)
+
+**Step 8. Check.** In Sail, the **Browser connection** tab shows **Extension status**. After the extension has contacted Sail it reads "Connected. Last request received at ...". Until then it reads "Not connected yet".
+
+Sail keeps the link between restarts. You only need to copy and paste it again if the status says the extension is using an old connection link.
+
+## 4. Using it
+
+- Click a download link in the browser. If Sail is running and connected, the extension hands it to Sail and cancels the browser's own copy. Sail opens a review window where you choose where to save it and press **Start now** or **Schedule**. Nothing is downloaded by Sail before you confirm.
+- If Sail is closed or not connected, the browser downloads the file normally.
+- If the website refuses Sail's request (HTTP 401, 403, 404 or 410), for example a download that needs your sign-in, Sail hands the file back to the browser automatically. This is in build 3 and later. It was tested with a local test server on Linux, not with a real signed-in site on Windows.
+- **Return to browser** in Sail sends a waiting download back to the browser by hand.
+- If your browser shows a Save As window for every download, turn off "Ask where to save each file" in the browser's download settings. A Save As window can still appear for a moment.
+- The extension asks to read cookies. It uses them only to pass your browser's sign-in for a download to Sail, keeps them in memory, sends them only to the site of that download and never saves or logs them.
+- Turn off the browser extension of any other download manager. Two extensions competing for the same download make both unreliable.
+
+## 5. If something does not work
+
+| What you see | What to do |
+|---|---|
+| Status says "Not connected yet" | Check that Sail is running, then repeat steps 5 to 7. |
+| Status says the extension uses an old link | Copy the private connection link again and paste it into the extension, then press Apply. |
+| The extension disappeared or shows an error | The `Browser-Extension` folder was moved or deleted. Put it back, or load it again (step 3). |
+| Downloads still open in the browser | Make sure **Send new browser downloads to Sail** is ticked and you pressed **Apply**, and that the site is not on the extension's exclusion list. |
+| You installed a newer Sail build | Replace the contents of your `Browser-Extension` folder with the new one, then press the reload icon on the extension card in the extensions page. |
+| A download fails in Sail | Open the **Developer** page in Sail and choose **Copy log** (private links, tokens and passwords are hidden). |
+
+## 6. Update and remove
+
+- To use a newer build, extract it to a new folder and run it there. To keep your settings, copy your `SailData` folder next to the new `Sail.exe` (this has not been tested).
+- To remove Sail, exit it from the tray icon (right-click, **Exit Sail**), delete the folder, and remove the extension from the extensions page. Downloaded files stay where they are.
+
+## 7. Report a problem
+
+Open an issue on the repository. Include a screenshot, your Windows version (10 or 11), what you were doing just before, and the log from **Developer**, **Copy log**. Do not post personal files or links that contain passwords.

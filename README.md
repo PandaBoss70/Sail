@@ -88,6 +88,8 @@ Check your download against `SHA256SUMS.txt` from the same release.
 
 To remove Sail, exit it from the tray icon and delete the folder. Downloaded files stay where they are.
 
+A step-by-step guide with pictures is in [docs/INSTALL-AND-CONNECT.md](docs/INSTALL-AND-CONNECT.md). It is also attached to each release as a PDF.
+
 ## Browser extension
 
 The extension sends your browser downloads to Sail. Until it is available in the browser stores, you load it by hand once:
@@ -97,7 +99,7 @@ The extension sends your browser downloads to Sail. Until it is available in the
 3. Select **Load unpacked** and choose the `Browser-Extension` folder next to `Sail.exe`. Keep that folder in a permanent place.
 4. In Sail, open **Browser connection** and select **Copy private connection link**. Click the Sail icon in the browser toolbar, paste the link and select **Save connection**.
 
-The same steps, with pictures, are inside Sail in the **Browser connection** tab. The extension sends cookies to Sail in memory only, to download pages that need your sign-in. They are never saved or logged.
+The full guide is [docs/INSTALL-AND-CONNECT.md](docs/INSTALL-AND-CONNECT.md). The same steps, with pictures, are inside Sail in the **Browser connection** tab. The extension sends cookies to Sail in memory only, to download pages that need your sign-in. They are never saved or logged.
 
 ## Reporting a problem
 
