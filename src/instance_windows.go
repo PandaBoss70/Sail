@@ -12,7 +12,7 @@ func singleInstance() (func(), error) {
 	dll := syscall.NewLazyDLL("kernel32.dll")
 	create := dll.NewProc("CreateMutexW")
 	closeH := dll.NewProc("CloseHandle")
-	name, _ := syscall.UTF16PtrFromString("Local\\SailDownloads-" + edition + "-" + deviceID())
+	name, _ := syscall.UTF16PtrFromString("Local\\Sail-" + deviceID())
 	h, _, e := create.Call(0, 0, uintptr(unsafe.Pointer(name)))
 	if h == 0 {
 		return nil, e

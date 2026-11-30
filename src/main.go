@@ -26,9 +26,6 @@ import (
 	"time"
 )
 
-// edition is the name of the data folder (SailData/guest). It is kept so existing data stays where it is.
-const edition = "guest"
-
 //go:embed creator-avatar.jpg
 var creatorAvatarJPG []byte
 
@@ -41,8 +38,8 @@ var appIconSVG []byte
 //go:embed ui.html
 var page []byte
 
-//go:embed help-guest.html
-var guestHelp []byte
+//go:embed help.html
+var helpPage []byte
 
 //go:embed batch_ui.js
 var batchUIJS []byte
@@ -300,7 +297,7 @@ type State struct {
 type SoundChoice struct{ File, Copy string }
 
 type App struct {
-	playlistRun *PlaylistRun
+	playlistRun              *PlaylistRun
 	lastFailureSound         time.Time
 	soundMu                  sync.Mutex
 	exportMu                 sync.Mutex
@@ -1171,7 +1168,7 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		language := a.state.Language
 		a.mu.Unlock()
-		w.Write(localizedHelp(guestHelp, language))
+		w.Write(localizedHelp(helpPage, language))
 		return
 	}
 	if route == "batch_ui.js" && r.Method == "GET" {

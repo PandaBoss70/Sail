@@ -12,7 +12,10 @@ const runKeyPath = `Software\Microsoft\Windows\CurrentVersion\Run`
 
 type runKeyStartup struct{}
 
-func runValueName() string { return "SailDownloads-" + edition }
+func runValueName() string { return "Sail" }
+
+// The name earlier builds used. It is removed whenever the startup entry is written or cleared.
+const oldRunValueName = "SailDownloads-guest"
 
 func init() { platformStartup = func() startupBackend { return runKeyStartup{} } }
 
@@ -51,6 +54,7 @@ func (runKeyStartup) Set(command string, on bool) error {
 		return e
 	}
 	defer k.Close()
+	k.DeleteValue(oldRunValueName)
 	if !on {
 		if e := k.DeleteValue(runValueName()); e != nil && !errors.Is(e, registry.ErrNotExist) {
 			return e

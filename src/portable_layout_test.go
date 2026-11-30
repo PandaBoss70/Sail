@@ -3,59 +3,47 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
-func TestSailDataDirPrecedence(t *testing.T) {
-	exe := t.TempDir()
+func TestDataFolderIsSailDataNextToProgram(t *testing.T) {
 	t.Setenv("SAIL_DATA_DIR", "")
-	// installed layout
+	exe := t.TempDir()
 	d, e := sailDataDir(exe)
-	if e == nil && (!strings.HasSuffix(d, filepath.Join("SailDownloads", edition)) || strings.HasPrefix(d, exe)) {
-		t.Fatal("installed layout", d)
+	if e != nil || d != filepath.Join(exe, "SailData") {
+		t.Fatal(d, e)
 	}
-	// marker file -> portable beside the program
-	if e := os.WriteFile(filepath.Join(exe, portableMarker), []byte("portable"), 0o600); e != nil {
-		t.Fatal(e)
-	}
-	if d, e := sailDataDir(exe); e != nil || d != filepath.Join(exe, "SailData", edition) {
-		t.Fatal("portable", d, e)
-	}
-	// explicit override wins
 	t.Setenv("SAIL_DATA_DIR", "/x/y")
 	if d, _ := sailDataDir(exe); d != "/x/y" {
-		t.Fatal("override", d)
+		t.Fatal("explicit folder must win", d)
+	}
+	if !portableCopy(exe) {
+		t.Fatal("always portable")
 	}
 }
 
-func TestPortableMarkerMustBeRegularFile(t *testing.T) {
-	exe := t.TempDir()
-	if portableCopy(exe) {
-		t.Fatal("empty dir is portable")
-	}
-	if e := os.Mkdir(filepath.Join(exe, portableMarker), 0o700); e != nil {
-		t.Fatal(e)
-	}
-	if portableCopy(exe) {
-		t.Fatal("directory counted")
-	}
-	os.Remove(filepath.Join(exe, portableMarker))
-	if e := os.Symlink("/etc/hostname", filepath.Join(exe, portableMarker)); e != nil {
-		t.Skip("no symlinks")
-	}
-	if portableCopy(exe) {
-		t.Fatal("symlink counted")
-	}
-}
-
-func TestPortableMarkerAlwaysUsesPerEditionFolder(t *testing.T) {
-	exe := t.TempDir()
+func TestOldGuestFolderMovesUpOnce(t *testing.T) {
 	t.Setenv("SAIL_DATA_DIR", "")
-	os.WriteFile(filepath.Join(exe, portableMarker), []byte("x"), 0o600)
-	os.MkdirAll(filepath.Join(exe, "SailData"), 0o700)
-	os.WriteFile(filepath.Join(exe, "SailData", "state.json"), []byte("{}"), 0o600)
-	if d, _ := sailDataDir(exe); d != filepath.Join(exe, "SailData", edition) {
-		t.Fatal(d)
+	exe := t.TempDir()
+	old := filepath.Join(exe, "SailData", "guest")
+	os.MkdirAll(filepath.Join(old, "credentials"), 0o700)
+	os.WriteFile(filepath.Join(old, "state.json"), []byte(`{"old":1}`), 0o600)
+	os.WriteFile(filepath.Join(old, "sail.log"), []byte("log"), 0o600)
+	d, _ := sailDataDir(exe)
+	if b, _ := os.ReadFile(filepath.Join(d, "state.json")); string(b) != `{"old":1}` {
+		t.Fatal("state not moved", string(b))
+	}
+	if _, e := os.Stat(filepath.Join(d, "credentials")); e != nil {
+		t.Fatal("folder not moved")
+	}
+	if _, e := os.Stat(old); e == nil {
+		t.Fatal("empty guest folder left behind")
+	}
+	// Current data is never overwritten by an old folder.
+	os.MkdirAll(old, 0o700)
+	os.WriteFile(filepath.Join(old, "state.json"), []byte(`{"stale":1}`), 0o600)
+	sailDataDir(exe)
+	if b, _ := os.ReadFile(filepath.Join(d, "state.json")); string(b) != `{"old":1}` {
+		t.Fatal("current state overwritten", string(b))
 	}
 }

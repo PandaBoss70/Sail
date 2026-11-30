@@ -7,7 +7,7 @@ import (
 )
 
 func TestHelpPagesHaveNoStaleClaims(t *testing.T) {
-	for _, f := range []string{"help-guest.html"} {
+	for _, f := range []string{"help.html"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
