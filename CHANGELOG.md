@@ -33,8 +33,8 @@ Version numbers only.
 - The Sail log now records each browser handoff step (host and path only, no cookies or query text): what Sail asked, what the site answered, whether it asked again from the original address, and why a download was or was not handed back.
 
 ## 0.8.0 Beta build 4
-- Browser extension: the popup no longer says "this guest copy needs an invitation first" after saving the connection. It now confirms the connection.
-- Removed the last unused guest and activation texts from all 10 languages.
+- Browser extension: the popup no longer asks for an invitation after saving the connection. It now confirms the connection.
+- Removed the last unused activation texts from all 10 languages.
 
 ## 0.8.0 Beta build 3
 - Browser downloads from sites that hand out short-lived signed links (for example a private GitHub release): when the link has expired or the site refuses Sail, Sail asks again from the address the browser started with and follows the redirect to a fresh link.
