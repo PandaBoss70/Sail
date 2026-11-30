@@ -3,6 +3,7 @@
 package main
 
 import (
+	"sync/atomic"
 	"syscall"
 	"unsafe"
 )
@@ -99,11 +100,32 @@ func attachTray(hwnd uintptr, kind string, dir string, customIcon uintptr) (func
 }
 
 func notifyCompletion(hwnd uintptr, dir string) {
+	showBalloon(hwnd, nativeText(dir, "Download complete"), nativeText(dir, "Saved file"))
+}
+
+// showBalloon raises a notification balloon on the window's own tray icon (ID 1). It does nothing when notifications are off.
+func showBalloon(hwnd uintptr, title, body string) {
+	if hwnd == 0 || notificationsHidden.Load() {
+		return
+	}
 	data := trayNotifyData{Window: hwnd, ID: 1, Flags: 0x10, InfoFlags: 1}
 	data.Size = uint32(unsafe.Sizeof(data))
-	title, _ := syscall.UTF16FromString(nativeText(dir, "Download complete"))
-	body, _ := syscall.UTF16FromString(nativeText(dir, "Saved file"))
-	copy(data.InfoTitle[:], title)
-	copy(data.Info[:], body)
+	t, _ := syscall.UTF16FromString(title)
+	b, _ := syscall.UTF16FromString(body)
+	if len(t) > len(data.InfoTitle) {
+		t = append(t[:len(data.InfoTitle)-1], 0)
+	}
+	if len(b) > len(data.Info) {
+		b = append(b[:len(data.Info)-1], 0)
+	}
+	copy(data.InfoTitle[:], t)
+	copy(data.Info[:], b)
 	syscall.NewLazyDLL("shell32.dll").NewProc("Shell_NotifyIconW").Call(1, uintptr(unsafe.Pointer(&data)))
 }
+
+var mainTrayWindow atomic.Uintptr
+
+func setMainTrayWindow(hwnd uintptr) { mainTrayWindow.Store(hwnd) }
+
+// showMainBalloon raises a notification on the main window's tray icon, so no extra window is needed.
+func showMainBalloon(title, body string) { showBalloon(mainTrayWindow.Load(), title, body) }

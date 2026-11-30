@@ -32,7 +32,7 @@ func (a *App) openAuxWindow(kind, id string) error {
 	if !a.desktop || runtime.GOOS != "windows" {
 		return nil
 	}
-	if kind != "preflight" && kind != "progress" && kind != "quality" && kind != "complete" {
+	if kind != "preflight" && kind != "progress" && kind != "quality" && kind != "complete" && kind != "playlistdone" {
 		return errors.New("invalid window")
 	}
 	address := "http://" + a.host + "/" + a.token + "/#" + kind + "=" + url.QueryEscape(id)

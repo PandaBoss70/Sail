@@ -31,6 +31,7 @@ el('toolsApply').onclick=()=>toolsTransaction(async()=>{if(el('toolsApply').data
 for(const b of document.querySelectorAll('[data-tab="tools"]'))b.addEventListener('click',()=>toolsTransaction(toolsRefresh));
 toolsRenderChoices({});
 
+el('toolsRecheck').onclick=()=>toolsTransaction(async()=>{await toolsRefresh();await toolsLaunchCheck(true)});
 el('toolsReset').onclick=()=>toolsTransaction(async()=>{if(!confirm(st('Restore bundled tools? Damaged active metadata will be quarantined. Downloaded packages are kept.')))return;await api('tools',{Action:'reset-bundled'});await toolsRefresh()});
 
 // Launch check: Sail ships no third-party tools. Once per start it looks for missing tools and for newer stable releases
@@ -56,8 +57,8 @@ async function toolsInstallLatest(groups,s){
  }catch(e){toast(SailLocale.errorText(e.message),true)}
  await toolsLaunchCheck();
 }
-async function toolsLaunchCheck(){
- let s;try{s=await api('tools',{Action:'status'})}catch(e){return}
+async function toolsLaunchCheck(manual){
+ let s;try{s=await api('tools',{Action:'status'})}catch(e){if(manual)toast(SailLocale.errorText(e.message),true);return}
  const bad=(s.tools||[]).filter(t=>toolRequired.includes(t.ID)&&t.Error);
  const open=()=>{el('toolsBanner').hidden=true;tab('tools')};
  const later=()=>{el('toolsBanner').hidden=true};
@@ -68,10 +69,11 @@ async function toolsLaunchCheck(){
   if(all)lines.push(st('Sail does not include these tools. Download them once and Sail keeps them up to date. Each file comes from the tool\'s official release page and is checked against its published checksum before it is used.'));
   const buttons=[];
   if(s.supported!==false)buttons.push([st('Download tools'),()=>toolsInstallLatest(groups,s),'primary']);
-  buttons.push([st('Open External tools'),open],[st('Not now'),later]);
+  buttons.push([st('Check tools again'),()=>toolsLaunchCheck(true)],[st('Open External tools'),open],[st('Not now'),later]);
   toolsBannerShow(lines,buttons);return;
  }
  el('toolsBanner').hidden=true;
+ if(manual)toast(st('All the tools Sail needs were found.'));
  const old=[];
  try{
   for(const g of toolGroupList()){

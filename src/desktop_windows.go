@@ -70,6 +70,10 @@ func runDesktop(address, dir string, hidden bool) error {
 		title = "Sail · " + nativeText(dir, "Download complete")
 		kind = "complete"
 	}
+	if strings.Contains(address, "#playlistdone=") {
+		title = "Sail · " + nativeText(dir, "Playlist finished")
+		kind = "playlistdone"
+	}
 	if strings.Contains(address, "#progress=") {
 		title = "Sail · " + nativeText(dir, "Download progress")
 		kind = "progress"
@@ -230,6 +234,10 @@ func runDesktop(address, dir string, hidden bool) error {
 	}
 	cleanupTray, trayOK := attachTray(uintptr(w.Window()), kind, dir, customIcon)
 	sailLog("%s window: tray icon available: %v", kind, trayOK)
+	if kind == "main" && trayOK {
+		setMainTrayWindow(uintptr(w.Window()))
+		defer setMainTrayWindow(0)
+	}
 	defer func() { cleanupTray() }() // read at exit: a retry below may replace it (always on the window thread)
 	if hidden {
 		showWin := func() {
@@ -258,6 +266,7 @@ func runDesktop(address, dir string, hidden bool) error {
 						}
 						c, ok := attachTray(hwnd, "main", dir, customIcon)
 						if ok {
+							setMainTrayWindow(hwnd)
 							cleanupTray = c
 							atomic.StoreInt32(&attached, 1)
 						}

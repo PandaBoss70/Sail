@@ -18,6 +18,8 @@ func fitWindow(kind string, left, top, workWidth, workHeight, dpi int) windowBou
 		width, height = 780, 760
 	case "complete":
 		width, height = 700, 560
+	case "playlistdone":
+		width, height = 700, 620
 	}
 	if workWidth <= 0 {
 		workWidth = 1024

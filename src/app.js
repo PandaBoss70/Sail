@@ -157,10 +157,15 @@ function resetLeftTab(t){
   if(t==='downloadProxy'){for(const id of ['proxyLoginUser','proxyLoginPass'])if(el(id))el(id).value=''}
   if(reload&&typeof refresh==='function')refresh();
 }
+const SETTINGS_GROUP=['settings','theme','toolbar','appearance','storage','categories','downloadProxy','downloadQuota','userAgent'];
 function tab(id) {
   if(id!==currentTabId){const left=currentTabId;currentTabId=id;try{resetLeftTab(left)}catch(e){}}
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === id));
   document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
+  const inSettings=SETTINGS_GROUP.includes(id);
+  document.querySelector('nav [data-tab="settings"]')?.classList.toggle('active',inSettings);
+  document.querySelector('main')?.classList.toggle('settings-mode',inSettings);
+  if(el('settingsNav'))el('settingsNav').hidden=!inSettings;
   if (id === 'help') el('helpFrame').src = base + 'help';
   if (id === 'developer' && typeof loadLogView === 'function') loadLogView();
 }
@@ -242,7 +247,7 @@ function fileAppearance(j) {
   badge.title = st('File type inferred from filename');
   badge.setAttribute('aria-hidden', 'true');
   const info = text('div', 'file-summary', '');
-  const label = text('span', '', kind + ' · ' + (j.Total >= 0 ? size(j.Total) : st('Unknown size')));
+  const label = text('span', '', kind + ' · ' + (j.Total >= 0 ? size(j.Total) : j.VideoEstimate > 0 ? '~' + size(j.VideoEstimate) : st('Unknown size')));
   info.append(fileTypeIcon(j), badge, label);
   return info;
 }
@@ -629,13 +634,13 @@ function renderDownloadTable(jobs,box){if(columnDragKey)return;
  for(const j of sorted){const tr=document.createElement('tr');tr.dataset.jobId=j.ID;tr.tabIndex=-1;if(j.ID===lastFoundID)tr.style.outline='2px solid var(--sail-color-4)';const selection=document.createElement('td'),check=document.createElement('input');check.type='checkbox';check.checked=selectedDownloads.has(j.ID);check.dataset.downloadFocus='select-'+j.ID;check.setAttribute('aria-label',st('Select download')+': '+j.Name);check.onchange=()=>{if(check.checked)selectedDownloads.add(j.ID);else selectedDownloads.delete(j.ID);downloadSelectionState();all.checked=visible.every(j=>selectedDownloads.has(j.ID));all.indeterminate=!all.checked&&visible.some(j=>selectedDownloads.has(j.ID))};selection.append(check);tr.append(selection);
  for(const column of appearance.Columns.filter(c=>c.Visible)){const key=column.Key,cell=document.createElement('td');cell.style.minWidth=column.Width+'px';cell.style.maxWidth=column.Width+'px';cell.style.overflow='hidden';cell.style.textOverflow='ellipsis';
  if(key==='Filename'){const name=text('span','filename',j.Name);cell.append(fileAppearance(j).firstChild,name);cell.title=j.Name}
- else if(key==='File size'){cell.textContent=j.Total>=0?size(j.Total):st('Unknown size');cell.dir='ltr'}
+ else if(key==='File size'){cell.textContent=j.Total>=0?(j.TotalEstimated?'~':'')+size(j.Total):j.VideoEstimate>0?'~'+size(j.VideoEstimate):st('Unknown size');cell.dir='ltr'}
  else if(key==='Status')cell.textContent=statusLabel(j.Status);
  else if(key==='Download progress'){const track=text('div','track',''),fill=text('div','fill','');const percent=j.Total>0?Math.min(100,j.Done/j.Total*100):j.Status==='complete'?100:0;fill.style.width=percent+'%';track.append(fill);cell.append(track,text('span','meta',(j.Total>0||j.Status==='complete')?percent.toFixed(1)+'%':size(j.Done)))}
  else if(key==='Transfer speed')cell.textContent=j.Running?((j.IsVideo||j.Dynamic)&&!j.SpeedKnown?st('Speed unavailable'):size(j.Speed)+'/s'):'−';
  else if(key==='Time left')cell.textContent=eta(j)>=0?st(' · Estimated time left {v0} seconds',{v0:eta(j)}).replace(/^ · /,''):'−';
  else if(key==='Queue')cell.textContent=queueName(state.state.Queues?.find(q=>q.ID===j.QueueID));tr.append(cell)}
- const actions=document.createElement('td');const b=button(actions,st(j.Status==='pending'?'Review':'Actions'),()=>{if(j.Status==='pending')openReview(j.ID);else{selectedJobID=selectedJobID===j.ID?'':j.ID;renderDownloadTable(jobs,box)}});b.dataset.downloadFocus='actions-'+j.ID;tr.append(actions);body.append(tr);
+ const actions=document.createElement('td');const b=button(actions,st(j.Status==='pending'?'Review':'Actions'),()=>{if(j.Status==='pending')openReview(j.ID);else{const r=b.getBoundingClientRect();window.SailJobMenu(j.ID,document.documentElement.dir==='rtl'?r.right:r.left,r.bottom,b)}});if(j.Status!=='pending'){b.setAttribute('aria-haspopup','menu');b.setAttribute('aria-expanded','false')}b.dataset.downloadFocus='actions-'+j.ID;tr.append(actions);body.append(tr);
  if(selectedJobID!==j.ID&&window.vtJobControls&&['choice-needed','unknown','flagged','not-checkable'].includes(j.VTState)){const vr=document.createElement('tr'),vc=document.createElement('td');vc.colSpan=appearance.Columns.filter(c=>c.Visible).length+2;vc.append(vtJobControls(j));vr.append(vc);body.append(vr)}
  if(selectedJobID===j.ID){const detailRow=document.createElement('tr'),detail=document.createElement('td');detail.colSpan=appearance.Columns.filter(c=>c.Visible).length+2;renderJob(j,detail,false);detailRow.append(detail);body.append(detailRow)}
  }
@@ -990,7 +995,7 @@ function plSyncMode(){
 function plRender(){
   const box=el('playlistList');box.replaceChildren();
   playlistState.entries.forEach(e=>{
-    const row=document.createElement('div');row.className='pl-row'+(e.unavailable?' off':'');
+    const row=document.createElement('div');row.className='pl-row'+(e.unavailable?' off':'');row.dataset.plIndex=String(e.index);
     const cb=document.createElement('input');cb.type='checkbox';cb.checked=!!e.on;cb.disabled=!!e.unavailable;
     cb.onchange=()=>{e.on=cb.checked;plUpdateSelected()};
     const n=text('span','pl-n',String(e.index+1));
@@ -1077,9 +1082,13 @@ el('updateCheck').onclick=async()=>{
   el('updateStatus').textContent=st('Checking for updates...');updateButtons(true,false);updateShowVersion();
   try{
     const r=await api('sail-update',{Action:'check'});
-    updateLatest=r;
-    el('updateStatus').textContent=r.newer?st('A newer version is available: {latest}. This version: {version}.').replace('{latest}',r.latest.version).replace('{version}',r.current):st('Sail is up to date. This version: {version}.').replace('{version}',r.current);
-    el('updateStatus').textContent+=r.newer&&r.latest.size?' ('+size(r.latest.size)+')':'';
+    updateLatest=r.outcome==='newer'?r:null;
+    const t=el('updateStatus');
+    if(r.outcome==='newer')t.textContent=st('A newer version is available: {latest}. This version: {version}.').replace('{latest}',r.latest.version).replace('{version}',r.current)+(r.latest.size?' ('+size(r.latest.size)+')':'');
+    else if(r.outcome==='pending')t.textContent=st('Version {v0} is published, but its package is not ready or cannot be verified yet. Nothing to download. Try again later.',{v0:r.pendingVersion});
+    else if(r.outcome==='nopackage')t.textContent=st('Version {v0} is published, but it has no package Sail can verify yet. Try again later.',{v0:r.pendingVersion});
+    else if(r.outcome==='none')t.textContent=st('No Sail release has been published yet.');
+    else t.textContent=st('Sail is up to date. This version: {version}.').replace('{version}',r.current);
   }catch(e){updateLatest=null;el('updateStatus').textContent=SailLocale.errorText(e.message)}
   updateButtons(false,false);
 };
@@ -1171,7 +1180,7 @@ function renderQueues() {
       selectedQueue = choice.ID;
       renderQueues();
 
-    }, choice.ID === selectedQueue ? 'primary' : '');
+    }, choice.ID === selectedQueue ? 'primary' : '').dataset.queueId = choice.ID;
   }
   for (const q of (state.state.Queues || []).filter(q => q.ID === selectedQueue)) {
     const card = text('article', 'panel', ''),
@@ -1256,6 +1265,7 @@ function renderQueues() {
  const saveRepeat=text('div','actions','');button(saveRepeat,st('Apply'),()=>jobSettingsTransaction('queue-'+q.ID,recurring,async()=>{const minutes=v=>Number(v.split(':')[0])*60+Number(v.split(':')[1]);if(!start.value||!repeat.validity.valid||!/^([0-6](,[0-6])*)?$/.test(weekdays.value.trim())){toast(st('Check schedule times and weekdays.'),true);return}if(enabled.checked&&!confirm(st('Enable repeating schedule? This holds new dispatch until the next start and replaces any one-time queue start. Active files can finish.')))return;const result=await action('recurring-queue',{ExpectedSettingsToken:editToken('recurring-queue:'+q.ID),QueueID:q.ID,Recurring:{Enabled:enabled.checked,Schedule:{Timezone:zone.value,StartMinute:minutes(start.value),StopMinute:stop.value?minutes(stop.value):null,Weekdays:weekdays.value.trim()?weekdays.value.split(',').map(Number):[],Repeat:Math.round(Number(repeat.value)*60000000000),MissedPolicy:missed.value,LateGrace:60000000000}}});if(result){resetEditToken('recurring-queue:'+q.ID);recurringSettingsDrafts.delete(q.ID);await refresh()}}));button(saveRepeat,st('Default'),()=>{enabled.checked=false;zone.value=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';start.value='00:00';stop.value='';weekdays.value='';repeat.value='0';missed.value='skip';rememberSchedule()});button(saveRepeat,st('Cancel'),()=>{resetEditToken('recurring-queue:'+q.ID);recurringSettingsDrafts.delete(q.ID);renderQueues()});recurring.append(saveRepeat);card.append(recurring);
     for (const j of state.state.Jobs || []) if ((j.QueueID || 'main') === q.ID) {
       const r = text('div', 'job', j.Name + ' · ' + statusLabel(j.Status));
+      r.dataset.queueJob = j.ID;
       const move = document.createElement('select');
       for (const other of state.state.Queues || []) {
         const o = text('option', '', queueName(other));

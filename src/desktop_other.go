@@ -10,3 +10,6 @@ func runDesktop(address, dir string, hidden bool) error {
 }
 
 func raiseMainWindow() {}
+
+func showMainBalloon(title, body string) {}
+func setMainTrayWindow(hwnd uintptr)     {}

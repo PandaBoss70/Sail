@@ -210,6 +210,18 @@ func (a *App) playlistAPI(w http.ResponseWriter, r *http.Request) {
 		a.playlistInfo(w, r)
 	case "playlist-add":
 		a.playlistAdd(w, r)
+	case "playlist-summary":
+		var q struct{ ID string }
+		if json.NewDecoder(r.Body).Decode(&q) != nil {
+			http.Error(w, "Invalid request", 400)
+			return
+		}
+		sum, ok := a.playlistSummary(q.ID)
+		if !ok {
+			http.Error(w, "Not found", 404)
+			return
+		}
+		jsonOut(w, sum)
 	default:
 		http.Error(w, "Not found", 404)
 	}
@@ -373,6 +385,7 @@ func (a *App) playlistAdd(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(context.Background())
 	run := &PlaylistRun{Running: true, Total: len(q.Items), Failed: []PlaylistFailure{}, Folder: folder, cancel: cancel}
 	a.playlistRun = run
+	a.watchPlaylist(run, q.Inspection, ins.Title)
 	// Same rule as the review dialog: only a destination actually used is remembered.
 	oldRecent, oldLast := a.state.RecentFolders, a.state.LastDownloadFolder
 	a.state.LastDownloadFolder = filepath.Dir(folder)

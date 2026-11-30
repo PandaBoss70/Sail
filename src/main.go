@@ -264,6 +264,8 @@ type State struct {
 	DownloadToolbar         *DownloadToolbar
 	Theme                   string
 	CompactReview           bool
+	// HideNotifications: when true Sail shows no desktop notification balloons (download complete, playlist finished).
+	HideNotifications bool
 	// SkipStartDialog: when true, a download captured from the browser is queued and started without opening the review dialog.
 	// A name or destination conflict, or any refusal, still opens the dialog. Default false (the dialog is shown).
 	SkipStartDialog bool
@@ -298,6 +300,7 @@ type SoundChoice struct{ File, Copy string }
 
 type App struct {
 	playlistRun              *PlaylistRun
+	playlistWatches          []*playlistWatch
 	lastFailureSound         time.Time
 	soundMu                  sync.Mutex
 	exportMu                 sync.Mutex
@@ -438,6 +441,7 @@ func newApp(dir string) (*App, error) {
 	digestAuthEnabled.Store(a.state.DigestAuth)
 	sponsorBlockEnabled.Store(a.state.SponsorBlock)
 	a.initQueues()
+	notificationsHidden.Store(a.state.HideNotifications)
 	return a, nil
 }
 func safeName(s string) string {
@@ -484,6 +488,7 @@ func (a *App) scheduleStep() {
 	a.startReadyJobs()
 	a.powerStep(time.Now())
 	a.queueSoundStep()
+	a.playlistFinishStep()
 	a.doneStep(time.Now())
 	a.mu.Unlock()
 }
@@ -567,7 +572,13 @@ func (a *App) download(ctx context.Context, j *Job) {
 					go a.runScan(j.ID, p, a.state.ScanProgram, a.state.ScanArguments)
 				}
 			}
-			if a.desktop && !a.state.HideCompletion {
+			if a.desktop && isPlaylistJob(j) {
+				// Playlist videos get a notification only; one summary window follows when the whole playlist is done.
+				if _, e := a.completedPath(j); e == nil {
+					name, dir := j.Name, a.dir
+					go showMainBalloon(nativeText(dir, "Download complete"), name)
+				}
+			} else if a.desktop && !a.state.HideCompletion {
 				if _, e := a.completedPath(j); e == nil {
 					if e := a.openAuxWindow("complete", j.ID); e != nil {
 						log.Println("Completion window:", e)
@@ -1793,6 +1804,7 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		Theme                                                         string
 		CompactReview                                                 *bool
 		SkipStartDialog                                               *bool
+		HideNotifications                                             *bool
 		DuplicateLinks                                                *string
 		LoginRetryID                                                  string
 		MirrorList                                                    []string
@@ -2142,6 +2154,21 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 			fail(e)
 			return
 		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "notifications":
+		if q.HideNotifications == nil {
+			fail(errors.New("Choose whether notifications are shown"))
+			return
+		}
+		old := a.state.HideNotifications
+		a.state.HideNotifications = *q.HideNotifications
+		if e := a.save(); e != nil {
+			a.state.HideNotifications = old
+			fail(e)
+			return
+		}
+		notificationsHidden.Store(a.state.HideNotifications)
 		jsonOut(w, map[string]bool{"ok": true})
 		return
 	case "start-dialog":

@@ -143,15 +143,18 @@ func fetchSailReleases(ctx context.Context) ([]sailProviderRelease, error) {
 	}}
 	resp, e := client.Do(req)
 	if e != nil {
-		return nil, e
+		return nil, errors.New("Could not reach GitHub to check for updates. Check your internet connection and try again.")
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == 403 || resp.StatusCode == 429 {
+		return nil, errors.New("GitHub is limiting update checks right now. Try again in a few minutes.")
+	}
 	if resp.StatusCode != 200 {
 		return nil, errors.New("The Sail release list is not available right now. Try again later.")
 	}
 	var raw []sailProviderRelease
 	if e = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); e != nil {
-		return nil, e
+		return nil, errors.New("The release list could not be read. Try again later.")
 	}
 	return raw, nil
 }
@@ -288,14 +291,27 @@ func (a *App) sailUpdateAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rel, newer, ok := selectSailRelease(raw)
+		newestTag, newestNewer, anyRelease := newestPublishedSailTag(raw)
 		if !ok {
-			http.Error(w, "No Sail release with a verifiable package was found.", 400)
+			// Nothing to download. Say which of the two cases it is.
+			outcome := "none"
+			if anyRelease {
+				outcome = "nopackage"
+			}
+			jsonOut(w, map[string]interface{}{"current": fullVersion(), "newer": false, "outcome": outcome, "pendingVersion": strings.TrimPrefix(newestTag, "v"), "pendingNewer": newestNewer})
 			return
 		}
 		sailUpdate.Lock()
 		sailUpdate.Checked, sailUpdate.CheckedAt = rel, time.Now()
 		sailUpdate.Unlock()
-		jsonOut(w, map[string]interface{}{"current": fullVersion(), "latest": rel, "newer": newer})
+		outcome := "current"
+		if newer {
+			outcome = "newer"
+		} else if newestNewer && newestTag != rel.Tag {
+			// A newer release exists, but its package is missing or cannot be verified yet.
+			outcome = "pending"
+		}
+		jsonOut(w, map[string]interface{}{"current": fullVersion(), "latest": rel, "newer": newer, "outcome": outcome, "pendingVersion": strings.TrimPrefix(newestTag, "v")})
 	case "download":
 		sailUpdate.Lock()
 		rel := sailUpdate.Checked
@@ -418,4 +434,20 @@ func (a *App) sailUpdateDownload(ctx context.Context, rel SailRelease, folder st
 	sailUpdate.Lock()
 	sailUpdate.Status.Running, sailUpdate.Status.Done, sailUpdate.Status.Path = false, rel.Size, dest
 	sailUpdate.Unlock()
+}
+
+// newestPublishedSailTag returns the newest non-draft release tag whether or not it carries a package, whether that tag is
+// newer than this build, and whether any such release exists.
+func newestPublishedSailTag(raw []sailProviderRelease) (string, bool, bool) {
+	best, bestParts, found := "", [4]int{}, false
+	for _, r := range raw {
+		parts, ok := sailTagParts(r.Tag)
+		if r.Draft || !ok || !strings.HasPrefix(r.Page, "https://github.com/"+sailRepo+"/releases/") {
+			continue
+		}
+		if !found || sailPartsNewer(parts, bestParts) {
+			best, bestParts, found = r.Tag, parts, true
+		}
+	}
+	return best, found && sailPartsNewer(bestParts, currentSailParts()), found
 }
