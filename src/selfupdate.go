@@ -27,7 +27,7 @@ import (
 const sailRepo = "PandaBoss70/Sail"
 const maxUpdateSize = 1 << 30
 
-var sailTagPattern = regexp.MustCompile(`^v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-beta\.([0-9]+))?$`)
+var sailTagPattern = regexp.MustCompile(`^v([0-9]+)\.([0-9]+)\.([0-9]+)(-beta(?:\.([0-9]+))?)?$`)
 var sailAssetPattern = regexp.MustCompile(`^Sail-[0-9A-Za-z.\-]+-Portable\.zip$`)
 
 type SailRelease struct {
@@ -59,10 +59,13 @@ func sailTagParts(tag string) (v [4]int, ok bool) {
 	for i := 1; i <= 3; i++ {
 		v[i-1], _ = strconv.Atoi(m[i])
 	}
-	if m[4] == "" {
-		v[3] = 1 << 20 // 0.8.0 final is newer than any 0.8.0 beta
-	} else {
-		v[3], _ = strconv.Atoi(m[4])
+	switch {
+	case m[4] == "":
+		v[3] = 1 << 20 // a final release is newer than any beta of the same version
+	case m[5] == "":
+		v[3] = 1 // v0.8.1-beta is the first package of 0.8.1 Beta
+	default:
+		v[3], _ = strconv.Atoi(m[5])
 	}
 	return v, true
 }

@@ -6,7 +6,7 @@ import "strconv"
 // It appears in the About line, the log, the extension version (0.8.1.N), the folder and the ZIP name.
 const (
 	baseVersion = "0.8.1"
-	buildNumber = 1
+	buildNumber = 2
 )
 
 // The first package of a version is just "0.8.1 Beta"; later ones are "0.8.1 Beta build 2" and so on.

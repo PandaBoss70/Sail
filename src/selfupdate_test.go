@@ -93,3 +93,20 @@ func TestUpdateActionsRefuseWithoutFreshCheck(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 }
+
+func TestFirstBetaTagWithoutBuildNumberIsRecognized(t *testing.T) {
+	v, ok := sailTagParts("v0.8.1-beta")
+	if !ok || v != [4]int{0, 8, 1, 1} {
+		t.Fatalf("v0.8.1-beta parsed as %v %v", v, ok)
+	}
+	old := [4]int{0, 8, 0, 7}
+	if !sailPartsNewer(v, old) {
+		t.Fatal("0.8.1 Beta must be newer than 0.8.0 Beta build 7")
+	}
+	if sailPartsNewer(v, [4]int{0, 8, 1, 2}) {
+		t.Fatal("0.8.1 Beta must not be newer than 0.8.1 Beta build 2")
+	}
+	if w, _ := sailTagParts("v0.8.1-beta.2"); !sailPartsNewer(w, v) {
+		t.Fatal("build 2 must be newer than the first package")
+	}
+}

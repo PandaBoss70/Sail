@@ -2,6 +2,19 @@
 
 Version numbers only.
 
+## 0.8.1 Beta build 2
+- Right-click menus work across the whole program. Text fields and text areas get Undo, Cut, Copy, Paste and Select all (password fields never offer Cut or Copy). Selected text and links offer Copy. Downloads rows get Review, Open file, Open containing folder, Pause, Resume or retry, Redownload, Refresh address, Speed limit, Move to queue, Category, Move up, Move down, Copy (link, file name), Properties, More (Verify checksum, Convert, Make smaller, Pack into ZIP, Open referring page, Separate progress window, Mirrors, Hide details) and Remove from list. With several rows selected the menu acts on the whole selection. The empty area offers Select all and Clear selection, the table header opens Download list appearance, queue tabs offer Start queue, Hold after active files, Stop active files and Delete empty queue, queue rows use the downloads row menu, playlist rows offer select and copy items, External tools offers Check tools again, and category cards offer Remove.
+- The Actions button in the downloads list now opens the same menu. The large detail card opens only from Properties.
+- Playlists: the separate completion window and notification for every video are gone. One window and one notification appear when the whole playlist finishes, with how many videos finished and which failed and why.
+- New Settings option to turn notifications off (download complete and playlist finished).
+- Audio-only playlist downloads show an estimated file size (marked with ~) until the real size is known.
+- Update check in About: clear messages for each outcome (up to date, newer version available, newer version published without a verifiable package, no release published yet, GitHub unreachable, rate limited, release list unreadable).
+- Update check: a release tagged like v0.8.1-beta (first package of a version, no build number) is now recognized. Earlier builds ignored it and reported "up to date".
+- External tools: a Check tools again button, and a message when all tools are found. Tools copied in by hand are noticed.
+- Sidebar: Theme, Customize toolbar, Download list appearance, Temporary storage, Categories, Direct-file proxy, Download byte quota and Manual download user agent moved inside Settings as side sections. The sidebar no longer needs scrolling.
+- Data folder: SailData is now directly next to Sail.exe. Data from an older SailData\guest folder is moved over once at start. Sail is always portable. The startup entry and the single-instance name are now just "Sail". Unused leftover code and texts were removed, and the help page is now help.html.
+- New texts are translated in all 10 languages.
+
 ## 0.8.1 Beta
 - The download review window offers a Recent folders list (the last 10 folders you saved to) next to Browse, so you do not have to browse every time. A new download opens on the folder of your last accepted download, unless a category you set has its own folder. Clear recent folders is in the same list.
 - Video & audio has a new Playlist section: load a playlist link (YouTube and other supported sites), tick the videos you want, and choose one quality for all, audio only (MP3) for all, or a quality for each video. Pick the destination folder, whether to use a folder named after the playlist and whether to number the files, then Start download or Add to queue. Videos are read one at a time in the background with a progress line and a Stop button, and any video that cannot be added is listed with the reason.
