@@ -1350,6 +1350,10 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, map[string]string{"Text": readAppLog(a.dir), "Path": filepath.Join(a.dir, appLogName)})
 		return
 	}
+	if route == "sail-update" && r.Method == "POST" {
+		a.sailUpdateAPI(w, r)
+		return
+	}
 	if route == "open-log-folder" && r.Method == "POST" {
 		if e := openFolder(a.dir); e != nil {
 			http.Error(w, e.Error(), 400)

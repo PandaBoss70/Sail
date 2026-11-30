@@ -120,7 +120,45 @@ async function action(path, data) {
     return null;
   }
 }
+// Leaving a tab clears what was typed or fetched there and not yet used. Started downloads, saved settings and running
+// operations are never touched. Form tabs return to their empty start; settings tabs return to their saved values.
+let currentTabId='downloads';
+const tabFormFields={
+  downloads:['downloadSearch','downloadSearchTarget','downloadStatus','downloadQueue','downloadCategory','downloadType'],
+  queues:['queueName','queueFolder','queueConcurrent'],
+  new:['url','name','dlLogin'],
+  media:['videoURL','videoName','videoStart','videoEnd','playlistURL','plMode','plQuality','plFolder','plSubfolder','plNumber'],
+  batch:['batchInput','rangeTemplate','rangeKind','rangeFrom','rangeTo','rangePadding','advancedBatchInput','advancedBatchFolder','advancedBatchLogin','urlExportScope']
+};
+const tabSavedFields={settings:['folder','scanEnabled'],storage:['temporaryFolder','preserveServerDate'],downloadProxy:['downloadProxyMode'],userAgent:['manualUserAgent'],theme:['themeChoice']};
+const tabInitial={};
+function tabSnapshot(){for(const [t,ids] of Object.entries(tabFormFields))for(const id of ids){const n=el(id);if(n)tabInitial[id]=n.type==='checkbox'?n.checked:n.value}}
+function resetLeftTab(t){
+  for(const id of tabFormFields[t]||[]){
+    const n=el(id);if(!n||!(id in tabInitial))continue;
+    if(n.disabled&&(t==='batch'||t==='media'))continue;
+    if(n.type==='checkbox')n.checked=tabInitial[id];else n.value=tabInitial[id];
+    n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  if(t==='media'){
+    videoInspection=null;
+    for(const id of ['qualityButtons','manifestResults'])el(id).replaceChildren();
+    for(const id of ['videoStatus','nameSource','playlistStatus'])el(id).textContent='';
+    playlistState=null;el('playlistBody').hidden=true;el('playlistList').replaceChildren();
+    if(!playlistBusy)el('playlistProgress').replaceChildren();
+  }
+  if(t==='batch'){
+    el('batchList').textContent='';el('batchAdd').disabled=true;
+    if(!el('advancedBatchCancel').disabled)el('advancedBatchCancel').click();
+  }
+  if(t==='new'&&typeof el('url').oninput==='function')el('url').oninput();
+  let reload=false;
+  for(const id of tabSavedFields[t]||[]){const n=el(id);if(n&&n.dataset.loaded){delete n.dataset.loaded;reload=true}}
+  if(t==='downloadProxy'){for(const id of ['proxyLoginUser','proxyLoginPass'])if(el(id))el(id).value=''}
+  if(reload&&typeof refresh==='function')refresh();
+}
 function tab(id) {
+  if(id!==currentTabId){const left=currentTabId;currentTabId=id;try{resetLeftTab(left)}catch(e){}}
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === id));
   document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === id));
   if (id === 'help') el('helpFrame').src = base + 'help';
@@ -1031,6 +1069,40 @@ async function plAdd(start){
 el('playlistStart').onclick=()=>plAdd(true);
 el('playlistQueue').onclick=()=>plAdd(false);
 
+// About > Updates: check, download and verify. Nothing is installed by Sail.
+let updateLatest=null,updateTimer=0;
+function updateButtons(running,done){el('updateCheck').disabled=running;el('updateCancel').hidden=!running;el('updateDownload').hidden=running||done||!updateLatest||!updateLatest.newer;el('updateOpen').hidden=!done}
+function updateShowVersion(){if(typeof state!=='undefined'&&state)el('updateVersion').textContent=state.version}
+el('updateCheck').onclick=async()=>{
+  el('updateStatus').textContent=st('Checking for updates...');updateButtons(true,false);updateShowVersion();
+  try{
+    const r=await api('sail-update',{Action:'check'});
+    updateLatest=r;
+    el('updateStatus').textContent=r.newer?st('A newer version is available: {latest}. This version: {version}.').replace('{latest}',r.latest.version).replace('{version}',r.current):st('Sail is up to date. This version: {version}.').replace('{version}',r.current);
+    el('updateStatus').textContent+=r.newer&&r.latest.size?' ('+size(r.latest.size)+')':'';
+  }catch(e){updateLatest=null;el('updateStatus').textContent=SailLocale.errorText(e.message)}
+  updateButtons(false,false);
+};
+async function updatePoll(){
+  clearTimeout(updateTimer);
+  let s;try{s=await api('sail-update',{Action:'status'})}catch(e){return}
+  if(s.running){
+    el('updateStatus').textContent=st('Downloading {done} of {total}').replace('{done}',size(s.done)).replace('{total}',size(s.total));
+    updateButtons(true,false);updateTimer=setTimeout(updatePoll,800);return;
+  }
+  if(s.error){el('updateStatus').textContent=SailLocale.errorText(s.error);updateButtons(false,false);return}
+  if(s.path){el('updateStatus').textContent=st('Downloaded and checked against its published checksum. Nothing was installed. To update: close Sail, then extract this ZIP over your Sail folder and replace the files. Your SailData folder is not in the ZIP, so your settings stay.')+' '+s.path;updateButtons(false,true)}
+}
+el('updateDownload').onclick=async()=>{
+  if(!updateLatest||!updateLatest.newer)return;
+  try{await api('sail-update',{Action:'download',Tag:updateLatest.latest.tag});updateButtons(true,false);updatePoll()}
+  catch(e){el('updateStatus').textContent=SailLocale.errorText(e.message)}
+};
+el('updateCancel').onclick=async()=>{try{await api('sail-update',{Action:'cancel'})}catch(e){}};
+el('updateOpen').onclick=async()=>{try{await api('sail-update',{Action:'open-folder'})}catch(e){toast(SailLocale.errorText(e.message),true)}};
+for(const b of document.querySelectorAll('[data-tab="about"]'))b.addEventListener('click',updateShowVersion);
+
+tabSnapshot();
 refresh();
 setInterval(refresh, 1500);
 setTimeout(()=>{if(typeof toolsLaunchCheck==='function')toolsLaunchCheck()},1500);

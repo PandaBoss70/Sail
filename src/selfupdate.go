@@ -1,0 +1,421 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// About > Check for updates. It reads the public releases of the Sail repository when the user asks, and downloads the
+// package only when the user confirms. The file is checked against the SHA-256 that GitHub records for the asset and,
+// when the release has a SHA256SUMS.txt, against that list too. Nothing is installed, extracted or started: the user
+// extracts the verified ZIP into a new folder, as for a first install.
+
+const sailRepo = "PandaBoss70/Sail"
+const maxUpdateSize = 1 << 30
+
+var sailTagPattern = regexp.MustCompile(`^v([0-9]+)\.([0-9]+)\.([0-9]+)(?:-beta\.([0-9]+))?$`)
+var sailAssetPattern = regexp.MustCompile(`^Sail-[0-9A-Za-z.\-]+-Portable\.zip$`)
+
+type SailRelease struct {
+	Tag     string `json:"tag"`
+	Version string `json:"version"`
+	Page    string `json:"page"`
+	Asset   string `json:"asset"`
+	URL     string `json:"-"`
+	SHA256  string `json:"sha256"`
+	Size    int64  `json:"size"`
+	Sums    string `json:"-"`
+	SumsURL string `json:"-"`
+}
+
+type sailProviderRelease struct {
+	Tag        string `json:"tag_name"`
+	Page       string `json:"html_url"`
+	Draft      bool
+	Prerelease bool
+	Assets     []toolReleaseAsset
+}
+
+// sailTagParts returns major, minor, patch and build (0 for a final release; a beta build counts as lower than none).
+func sailTagParts(tag string) (v [4]int, ok bool) {
+	m := sailTagPattern.FindStringSubmatch(tag)
+	if m == nil {
+		return v, false
+	}
+	for i := 1; i <= 3; i++ {
+		v[i-1], _ = strconv.Atoi(m[i])
+	}
+	if m[4] == "" {
+		v[3] = 1 << 20 // 0.8.0 final is newer than any 0.8.0 beta
+	} else {
+		v[3], _ = strconv.Atoi(m[4])
+	}
+	return v, true
+}
+
+func currentSailParts() [4]int {
+	p := strings.Split(baseVersion, ".")
+	var v [4]int
+	for i := 0; i < 3 && i < len(p); i++ {
+		v[i], _ = strconv.Atoi(p[i])
+	}
+	v[3] = buildNumber
+	return v
+}
+
+func sailPartsNewer(a, b [4]int) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] > b[i]
+		}
+	}
+	return false
+}
+
+func trustedSailAssetURL(raw, tag string) bool {
+	u, e := url.Parse(raw)
+	return e == nil && u.Scheme == "https" && u.Host == "github.com" && u.User == nil && u.RawQuery == "" && u.Fragment == "" &&
+		!strings.Contains(u.EscapedPath(), "%") && strings.HasPrefix(u.Path, "/"+sailRepo+"/releases/download/"+tag+"/") &&
+		!strings.Contains(strings.TrimPrefix(u.Path, "/"+sailRepo+"/releases/download/"+tag+"/"), "/")
+}
+
+// selectSailRelease returns the newest published release (draft releases are ignored) that carries a portable ZIP
+// whose SHA-256 GitHub records, and whether it is newer than this build.
+func selectSailRelease(raw []sailProviderRelease) (SailRelease, bool, bool) {
+	var best SailRelease
+	var bestParts [4]int
+	found := false
+	for _, r := range raw {
+		parts, ok := sailTagParts(r.Tag)
+		if r.Draft || !ok || !strings.HasPrefix(r.Page, "https://github.com/"+sailRepo+"/releases/") {
+			continue
+		}
+		rel := SailRelease{Tag: r.Tag, Version: strings.TrimPrefix(r.Tag, "v"), Page: r.Page}
+		for _, a := range r.Assets {
+			if a.Name == "SHA256SUMS.txt" && trustedSailAssetURL(a.URL, r.Tag) && a.Size > 0 && a.Size <= 16384 {
+				rel.SumsURL = a.URL
+			}
+			digest := strings.TrimPrefix(a.Digest, "sha256:")
+			b, e := hex.DecodeString(digest)
+			if sailAssetPattern.MatchString(a.Name) && trustedSailAssetURL(a.URL, r.Tag) && strings.HasPrefix(a.Digest, "sha256:") && e == nil && len(b) == 32 && a.Size > 0 && a.Size <= maxUpdateSize {
+				rel.Asset, rel.URL, rel.SHA256, rel.Size = a.Name, a.URL, digest, a.Size
+			}
+		}
+		if rel.Asset == "" {
+			continue
+		}
+		if !found || sailPartsNewer(parts, bestParts) {
+			best, bestParts, found = rel, parts, true
+		}
+	}
+	if !found {
+		return SailRelease{}, false, false
+	}
+	return best, sailPartsNewer(bestParts, currentSailParts()), true
+}
+
+func fetchSailReleases(ctx context.Context) ([]sailProviderRelease, error) {
+	req, e := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/repos/"+sailRepo+"/releases?per_page=15", nil)
+	if e != nil {
+		return nil, e
+	}
+	req.Header.Set("User-Agent", "Sail-Update-Check")
+	req.Header.Set("Accept", "application/vnd.github+json")
+	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if r.URL.Scheme != "https" || r.URL.Host != "api.github.com" || len(via) > 3 {
+			return errors.New("Untrusted update catalog redirect")
+		}
+		return nil
+	}}
+	resp, e := client.Do(req)
+	if e != nil {
+		return nil, e
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, errors.New("The Sail release list is not available right now. Try again later.")
+	}
+	var raw []sailProviderRelease
+	if e = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); e != nil {
+		return nil, e
+	}
+	return raw, nil
+}
+
+func sailGet(ctx context.Context, raw, tag string, timeout time.Duration) (*http.Response, error) {
+	req, e := http.NewRequestWithContext(ctx, "GET", raw, nil)
+	if e != nil {
+		return nil, e
+	}
+	req.Header.Set("User-Agent", "Sail-Update-Check")
+	req.Header.Set("Accept-Encoding", "identity")
+	client := &http.Client{Timeout: timeout, CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		if len(via) > 5 || !trustedToolDownloadRedirect(next.URL.String()) || next.URL.Host == "github.com" && !trustedSailAssetURL(next.URL.String(), tag) {
+			return errors.New("Untrusted update download redirect")
+		}
+		return nil
+	}}
+	resp, e := client.Do(req)
+	if e != nil {
+		return nil, e
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, errors.New("The update download failed.")
+	}
+	if enc := resp.Header.Get("Content-Encoding"); enc != "" && enc != "identity" {
+		resp.Body.Close()
+		return nil, errors.New("The update download failed.")
+	}
+	return resp, nil
+}
+
+// sumsLineFor finds the hash listed for name in a SHA256SUMS.txt body.
+func sumsLineFor(body, name string) string {
+	for _, line := range strings.Split(body, "\n") {
+		f := strings.Fields(strings.TrimSpace(line))
+		if len(f) == 2 && strings.TrimPrefix(f[1], "*") == name {
+			return strings.ToLower(f[0])
+		}
+	}
+	return ""
+}
+
+// saveVerifiedUpdate writes the stream to destination (new file only) and removes it unless it has exactly the
+// expected size and SHA-256.
+func saveVerifiedUpdate(r io.Reader, destination string, size int64, want string, progress func(int64)) error {
+	f, e := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if e != nil {
+		return e
+	}
+	ok := false
+	defer func() {
+		f.Close()
+		if !ok {
+			os.Remove(destination)
+		}
+	}()
+	h := sha256.New()
+	buf := make([]byte, 256<<10)
+	var n int64
+	lr := io.LimitReader(r, size+1)
+	for {
+		k, re := lr.Read(buf)
+		if k > 0 {
+			n += int64(k)
+			h.Write(buf[:k])
+			if _, we := f.Write(buf[:k]); we != nil {
+				return we
+			}
+			if progress != nil {
+				progress(n)
+			}
+		}
+		if re == io.EOF {
+			break
+		}
+		if re != nil {
+			return re
+		}
+	}
+	if n != size {
+		return errors.New("The downloaded update has the wrong size. It was deleted.")
+	}
+	if hex.EncodeToString(h.Sum(nil)) != want {
+		return errors.New("The downloaded update does not match its published checksum. It was deleted.")
+	}
+	if e = f.Sync(); e != nil {
+		return e
+	}
+	if e = f.Close(); e != nil {
+		return e
+	}
+	ok = true
+	return nil
+}
+
+type SailUpdateStatus struct {
+	Running bool   `json:"running"`
+	Done    int64  `json:"done"`
+	Total   int64  `json:"total"`
+	Error   string `json:"error"`
+	Path    string `json:"path"`
+	Folder  string `json:"folder"`
+	Tag     string `json:"tag"`
+	cancel  context.CancelFunc
+}
+
+var sailUpdate = struct {
+	sync.Mutex
+	Checked   SailRelease
+	CheckedAt time.Time
+	Status    SailUpdateStatus
+}{}
+
+func (a *App) sailUpdateAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-Sail") != "1" {
+		http.Error(w, "Forbidden", 403)
+		return
+	}
+	if o := r.Header.Get("Origin"); o != "" && o != "http://"+a.host {
+		http.Error(w, "Forbidden", 403)
+		return
+	}
+	var q struct{ Action, Tag string }
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&q) != nil {
+		http.Error(w, "Invalid request", 400)
+		return
+	}
+	switch q.Action {
+	case "check":
+		raw, e := fetchSailReleases(r.Context())
+		if e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		rel, newer, ok := selectSailRelease(raw)
+		if !ok {
+			http.Error(w, "No Sail release with a verifiable package was found.", 400)
+			return
+		}
+		sailUpdate.Lock()
+		sailUpdate.Checked, sailUpdate.CheckedAt = rel, time.Now()
+		sailUpdate.Unlock()
+		jsonOut(w, map[string]interface{}{"current": fullVersion(), "latest": rel, "newer": newer})
+	case "download":
+		sailUpdate.Lock()
+		rel := sailUpdate.Checked
+		fresh := time.Since(sailUpdate.CheckedAt) < 30*time.Minute
+		if sailUpdate.Status.Running {
+			sailUpdate.Unlock()
+			http.Error(w, "An update is already downloading.", 400)
+			return
+		}
+		if rel.Tag == "" || rel.Tag != q.Tag || !fresh {
+			sailUpdate.Unlock()
+			http.Error(w, "Check for updates again before downloading.", 400)
+			return
+		}
+		folder := filepath.Join(a.dir, "updates", rel.Tag)
+		ctx, cancel := context.WithCancel(context.Background())
+		sailUpdate.Status = SailUpdateStatus{Running: true, Total: rel.Size, Folder: folder, Tag: rel.Tag, cancel: cancel}
+		sailUpdate.Unlock()
+		go a.sailUpdateDownload(ctx, rel, folder)
+		jsonOut(w, map[string]bool{"ok": true})
+	case "status":
+		sailUpdate.Lock()
+		s := sailUpdate.Status
+		sailUpdate.Unlock()
+		jsonOut(w, s)
+	case "cancel":
+		sailUpdate.Lock()
+		if sailUpdate.Status.cancel != nil {
+			sailUpdate.Status.cancel()
+		}
+		sailUpdate.Unlock()
+		jsonOut(w, map[string]bool{"ok": true})
+	case "open-folder":
+		sailUpdate.Lock()
+		folder := sailUpdate.Status.Folder
+		sailUpdate.Unlock()
+		if folder == "" || filepath.Dir(filepath.Dir(folder)) != filepath.Clean(a.dir) {
+			http.Error(w, "No update has been downloaded.", 400)
+			return
+		}
+		if e := openFolder(folder); e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+	default:
+		http.Error(w, "Unknown update action", 400)
+	}
+}
+
+func (a *App) sailUpdateDownload(ctx context.Context, rel SailRelease, folder string) {
+	fail := func(e error) {
+		sailUpdate.Lock()
+		sailUpdate.Status.Running = false
+		if ctx.Err() != nil {
+			sailUpdate.Status.Error = "Stopped."
+		} else {
+			sailUpdate.Status.Error = e.Error()
+		}
+		sailUpdate.Unlock()
+		sailLog("update: download of %s failed: %v", rel.Tag, e)
+	}
+	if e := os.MkdirAll(folder, 0700); e != nil {
+		fail(e)
+		return
+	}
+	want := rel.SHA256
+	if rel.SumsURL != "" {
+		resp, e := sailGet(ctx, rel.SumsURL, rel.Tag, time.Minute)
+		if e != nil {
+			fail(e)
+			return
+		}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 16385))
+		resp.Body.Close()
+		if listed := sumsLineFor(string(body), rel.Asset); listed != "" && listed != want {
+			fail(errors.New("The checksum list and the release record disagree about this update. Nothing was downloaded."))
+			return
+		}
+	}
+	dest := filepath.Join(folder, rel.Asset)
+	if st, e := os.Stat(dest); e == nil && st.Size() == rel.Size {
+		if f, e := os.Open(dest); e == nil {
+			h := sha256.New()
+			_, ce := io.Copy(h, f)
+			f.Close()
+			if ce == nil && hex.EncodeToString(h.Sum(nil)) == want {
+				sailUpdate.Lock()
+				sailUpdate.Status.Running, sailUpdate.Status.Done, sailUpdate.Status.Path = false, rel.Size, dest
+				sailUpdate.Unlock()
+				return
+			}
+		}
+	}
+	os.Remove(dest)
+	resp, e := sailGet(ctx, rel.URL, rel.Tag, 30*time.Minute)
+	if e != nil {
+		fail(e)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.ContentLength > 0 && resp.ContentLength != rel.Size {
+		fail(errors.New("The update package size changed. Nothing was kept."))
+		return
+	}
+	e = saveVerifiedUpdate(resp.Body, dest, rel.Size, want, func(n int64) {
+		sailUpdate.Lock()
+		sailUpdate.Status.Done = n
+		sailUpdate.Unlock()
+	})
+	if e == nil && ctx.Err() != nil {
+		os.Remove(dest)
+		e = ctx.Err()
+	}
+	if e != nil {
+		fail(e)
+		return
+	}
+	sailLog("update: %s downloaded and verified (%s)", rel.Tag, fmt.Sprint(rel.Size))
+	sailUpdate.Lock()
+	sailUpdate.Status.Running, sailUpdate.Status.Done, sailUpdate.Status.Path = false, rel.Size, dest
+	sailUpdate.Unlock()
+}
