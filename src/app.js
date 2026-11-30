@@ -1423,6 +1423,9 @@ var LOGIN_RETRY_ENABLED = false;
   // Hidden detail in About: five quick taps on the creator's avatar make it do a flip. No text, nothing saved or sent.
   const av = document.querySelector('.credit-avatar');
   let taps = 0, last = 0;
+  // A single click opens the creator's GitHub profile; quick repeated taps (the flip) do not.
+  let openTimer = 0;
+  if (av) { av.title = 'github.com/PandaBoss70'; av.addEventListener('click', () => { clearTimeout(openTimer); openTimer = setTimeout(() => api('sail-update', { Action: 'open-creator' }).catch(() => {}), 450); }); }
   if (av) av.addEventListener('click', () => {
     const now = Date.now();
     taps = now - last < 1500 ? taps + 1 : 1;

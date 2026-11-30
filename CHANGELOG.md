@@ -12,8 +12,7 @@ Version numbers only.
 - Update check: a release tagged like v0.8.1-beta (first package of a version, no build number) is now recognized. Earlier builds ignored it and reported "up to date".
 - External tools: a Check tools again button, and a message when all tools are found. Tools copied in by hand are noticed.
 - Sidebar: Theme, Customize toolbar, Download list appearance, Temporary storage, Categories, Direct-file proxy, Download byte quota and Manual download user agent moved inside Settings as side sections. The sidebar no longer needs scrolling.
-- Data folder: SailData is now directly next to Sail.exe. Data from an older SailData\guest folder is moved over once at start. Sail is always portable. The startup entry and the single-instance name are now just "Sail". Unused leftover code and texts were removed, and the help page is now help.html.
-- New texts are translated in all 10 languages.
+- Data folder: SailData is now directly next to Sail.exe. Data from the older folder layout inside SailData is moved over once at start. Sail is always portable. The startup entry and the single-instance name are now just "Sail".
 
 ## 0.8.1 Beta
 - The download review window offers a Recent folders list (the last 10 folders you saved to) next to Browse, so you do not have to browse every time. A new download opens on the folder of your last accepted download, unless a category you set has its own folder. Clear recent folders is in the same list.

@@ -347,6 +347,14 @@ func (a *App) sailUpdateAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		sailUpdate.Unlock()
 		jsonOut(w, map[string]bool{"ok": true})
+	case "open-creator":
+		// Fixed address, nothing from the request is used.
+		if e := openBrowser("https://github.com/" + strings.SplitN(sailRepo, "/", 2)[0]); e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
 	case "open-folder":
 		sailUpdate.Lock()
 		folder := sailUpdate.Status.Folder
