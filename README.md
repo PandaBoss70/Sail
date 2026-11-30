@@ -67,7 +67,7 @@ Sail is inspired by well-known download managers. It is built with the help of A
 | ![Queues](docs/screenshots/queues.png) | ![Browser connection](docs/screenshots/browser.png) |
 | **Queues** | **Browser connection** |
 
-Screenshots come from the test copy of the Beta and may show test folders.
+Screenshots are from a Linux test copy of Sail 0.8.1 Beta (build 2) and show test data, so file names and folders on your screen will differ.
 
 ## Download
 
