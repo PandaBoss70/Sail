@@ -19,12 +19,15 @@
   <a href="#browser-extension">Browser extension</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="#we-need-developers">Join us</a> ·
+  <a href="https://discord.gg/sSReNd58fn">Discord</a> ·
   <a href="#faq">FAQ</a>
 </p>
 
 ---
 
 Sail splits a download into several connections, keeps going after a pause or a dropped line, takes over downloads from your browser, and saves videos and audio from many sites. It has no ads, no account, no activation and no license codes. It is free, and it will stay free.
+
+> **Join the Sail community on Discord:** https://discord.gg/sSReNd58fn
 
 > **Beta.** Sail is still under active work. This Beta was tested on Linux only and has not yet been run on Windows by us. Expect rough edges, and please tell us about them. That is how it gets better.
 
@@ -118,7 +121,7 @@ We have been working on Sail since the start of November. Sail is an independent
 - **Translations.** Our Arabic and other languages deserve a second pair of eyes.
 - **Tests on Windows.** Every report helps.
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) to start. A Discord community is being set up for updates, progress and discussion, and its link will be added here when it opens.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) to start. Join the Sail community on Discord for updates, progress, bug reports and discussion: https://discord.gg/sSReNd58fn
 
 ## Roadmap
 
