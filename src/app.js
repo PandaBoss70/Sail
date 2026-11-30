@@ -21,7 +21,7 @@ let state = null,
   auxID = '',
   lastVideo = '';
 const hash = new URLSearchParams(location.hash.slice(1));
-for (const k of ['preflight', 'progress', 'quality', 'complete']) if (hash.has(k)) {
+for (const k of ['preflight', 'progress', 'quality', 'complete', 'playlistdone']) if (hash.has(k)) {
   auxKind = k;
   auxID = hash.get(k);
   document.body.classList.add('aux');
@@ -672,7 +672,7 @@ async function refresh() {
     el('add').disabled = false;
     el('startQueue').disabled = false;
     el('inspectVideo').disabled = false;for(const b of document.querySelectorAll('[data-toolbar-action]'))b.disabled=el(b.dataset.toolbarAction).disabled;
-    if(startDialogPending===null)el('startDialog').checked=!state.state.SkipStartDialog;if(dupPending===null)el('duplicateLinks').value=state.state.DuplicateLinks||'ask';
+    if(notificationsPending===null)el('showNotifications').checked=!state.state.HideNotifications;if(startDialogPending===null)el('startDialog').checked=!state.state.SkipStartDialog;if(dupPending===null)el('duplicateLinks').value=state.state.DuplicateLinks||'ask';
     if (!el('folder').dataset.loaded) {
  resetEditToken('settings');
       el('folder').value = state.state.Folder;
@@ -698,6 +698,7 @@ async function refresh() {
     if (!jobs.length) box.append(text('p', 'muted', st("No downloads yet. Add a direct file link to get started.")));
     if(jobs.length)renderDownloadTable(jobs,box);
     if (auxKind && auxKind !== 'quality') {
+      if (auxKind === 'playlistdone') { renderPlaylistDone(); return; }
       const j = jobs.find(x => x.ID === auxID),
         aux = el('auxContent');
       if (!j) {
@@ -745,6 +746,24 @@ async function refresh() {
     el('edition').textContent = st("Disconnected");
     if (auxKind) el('auxContent').replaceChildren(text('h1', '', st("Sail is not running")), text('p', 'error', st("Open the main app again. This window does not run the download engine.")));
   }
+}
+let playlistDoneShown=false;
+async function renderPlaylistDone(){
+  if(playlistDoneShown)return;playlistDoneShown=true;
+  const aux=el('auxContent');
+  try{
+    const r=await api('playlist-summary',{ID:auxID});
+    const box=document.createElement('div');
+    box.append(text('h1','',st('Playlist finished')));
+    if(r.title)box.append(text('p','muted',r.title));
+    box.append(text('p','',st('{v0} done, {v1} failed',{v0:r.done,v1:r.failed.length})));
+    if(r.failed.length){
+      box.append(text('h2','',st('Videos that failed')));
+      for(const f of r.failed){const row=text('div','job','');row.append(text('div','filename',f.title),text('p','error',SailLocale.errorText(f.reason)));box.append(row)}
+    }
+    const actions=text('div','actions','');button(actions,st('Close'),()=>closeAuxiliaryView(),'primary');box.append(actions);
+    aux.replaceChildren(box);
+  }catch(e){playlistDoneShown=false;aux.replaceChildren(text('h1','',st('Entry is no longer in the list')))}
 }
 async function copy(s) {
   try {
@@ -1336,6 +1355,8 @@ let compactPending=null,compactSeq=0,compactChain=Promise.resolve();
 let startDialogChain=Promise.resolve(),startDialogSeq=0,startDialogPending=null;
 let dupChain=Promise.resolve(),dupSeq=0,dupPending=null;
 el('duplicateLinks').onchange=()=>{const v=el('duplicateLinks').value,seq=++dupSeq;dupPending=v;dupChain=dupChain.then(()=>api('duplicate-links',{DuplicateLinks:v})).then(()=>{if(state.state)state.state.DuplicateLinks=v;if(seq===dupSeq)dupPending=null},e=>{if(seq===dupSeq){dupPending=null;toast(SailLocale.errorText(e.message),true);el('duplicateLinks').value=(state.state&&state.state.DuplicateLinks)||'ask'}})};
+let notificationsPending=null;
+el('showNotifications').onchange=async()=>{const show=el('showNotifications').checked;notificationsPending=show;try{await api('notifications',{HideNotifications:!show});if(state.state)state.state.HideNotifications=!show}catch(e){toast(SailLocale.errorText(e.message),true);el('showNotifications').checked=!(state.state&&state.state.HideNotifications)}finally{notificationsPending=null}};
 el('startDialog').onchange=()=>{const show=el('startDialog').checked,seq=++startDialogSeq;startDialogPending=show;startDialogChain=startDialogChain.then(()=>api('start-dialog',{SkipStartDialog:!show})).then(()=>{if(state.state)state.state.SkipStartDialog=!show;if(seq===startDialogSeq)startDialogPending=null},e=>{if(seq===startDialogSeq){startDialogPending=null;toast(SailLocale.errorText(e.message),true);el('startDialog').checked=!(state.state&&state.state.SkipStartDialog)}})};
 function applyCompactReview(){compactSummary();let on=compactPending!==null?compactPending:!!(state.state&&state.state.CompactReview);el('reviewCompact').checked=on;el('reviewDialog').classList.toggle('compact',on)}
 el('reviewCompact').onchange=()=>{el('reviewCompactNote').textContent='';if(el('reviewCompact').checked&&!el('zipPreviewCancel').classList.contains('hidden')){el('zipPreviewCancel').click();el('reviewCompactNote').textContent=st('ZIP preview canceled. The download is still awaiting review.')}el('reviewDialog').classList.toggle('compact',el('reviewCompact').checked);const want=el('reviewCompact').checked,seq=++compactSeq;compactPending=want;compactChain=compactChain.then(()=>api('compact-review',{CompactReview:want})).then(()=>{if(state.state)state.state.CompactReview=want;if(seq===compactSeq)compactPending=null},e=>{if(seq===compactSeq){compactPending=null;toast(SailLocale.errorText(e.message),true);const saved=!!(state.state&&state.state.CompactReview);el('reviewCompact').checked=saved;el('reviewDialog').classList.toggle('compact',saved)}})};

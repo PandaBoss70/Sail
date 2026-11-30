@@ -95,6 +95,9 @@ var userAgentUIJS []byte
 //go:embed link_drop.js
 var linkDropJS []byte
 
+//go:embed contextmenu_ui.js
+var contextMenuUIJS []byte
+
 //go:embed toolbar_ui.js
 var toolbarUIJS []byte
 
@@ -1270,6 +1273,11 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 	if route == "link_drop.js" && r.Method == "GET" {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Write(linkDropJS)
+		return
+	}
+	if route == "contextmenu_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(contextMenuUIJS)
 		return
 	}
 	if route == "toolbar_ui.js" && r.Method == "GET" {
