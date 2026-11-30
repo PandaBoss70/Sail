@@ -42,7 +42,41 @@ Direct file downloads work right away. Video and audio downloads need three help
 - If you already have the tools, you can put `yt-dlp.exe`, `deno.exe`, `ffmpeg.exe` and `ffprobe.exe` in a folder named `tools` next to `Sail.exe`, then select **Check tools again**. (Not yet verified on Windows.)
 - If the download fails, check your internet connection and try again. A message tells you the reason. Copy the log from **Developer** if you need help.
 
-## 4. Adding downloads
+## 4. Connect your browser (the Sail extension)
+
+Sail receives downloads from your browser through a small extension called **Sail Download Bridge**. It works in Chromium browsers (Chrome, Brave, Edge, Opera, Vivaldi, Yandex Browser). Chrome and Brave were checked; the others use the same steps. Firefox is not supported. Without the extension Sail still works: you add links in Sail yourself. The extension is loaded by hand once, because it is not in a browser store yet.
+
+1. Open the extensions page. Type its address in the browser's address bar: `chrome://extensions` (Chrome), `brave://extensions` (Brave), `edge://extensions` (Edge), `opera://extensions` (Opera), `vivaldi://extensions` (Vivaldi) or `browser://extensions` (Yandex Browser).
+2. Turn on **Developer mode** (top right of that page).
+
+   ![Developer mode switch](images/step-devmode.png)
+3. Select **Load unpacked** and choose the `Browser-Extension` folder that is next to `Sail.exe`. In Sail you can select **Open extension files** on the **Browser connection** tab to open that folder. Keep the folder in a permanent place. If you move or delete it, the extension stops working.
+
+   ![Sail Download Bridge in the extensions list](images/step-loaded.png)
+4. Pin the extension: select the puzzle-piece icon in the browser toolbar, then the pin next to Sail Download Bridge.
+5. In Sail open **Browser connection** and select **Copy private connection link**. Keep this link private.
+6. Click the Sail icon in the browser toolbar and paste the link into the first box. Tick **Send new browser downloads to Sail**.
+
+   ![The extension popup with the link pasted](images/step-popup.png)
+7. Select **Apply** at the bottom of the extension popup. Ticking an option does nothing until you press Apply.
+
+   ![The Apply button](images/step-apply.png)
+8. Check the connection. The **Browser connection** tab in Sail shows **Extension status**. After the extension contacts Sail it reads "Connected. Last request received at ...". Until then it reads "Not connected yet".
+
+**What happens after you connect.** When you start a download in the browser, the extension hands it to Sail and cancels the browser's own copy. Sail opens a review window where you choose where to save it, then **Start now** or **Schedule**. Nothing is downloaded before you confirm. If Sail is not running or not connected, the browser downloads the file the normal way.
+
+**Good to know**
+
+- Sail keeps the connection link between restarts. Copy and paste it again only if the status says the extension uses an old link.
+- For a link that needs your sign-in, the extension gives Sail your browser's cookies for that exact site. Sail keeps them in memory only and never saves or logs them.
+- Turn off the extension of any other download manager. Two extensions competing for the same download make both unreliable.
+- If the extension disappeared or shows an error, the `Browser-Extension` folder was moved or deleted. Put it back or load it again (step 3).
+- After you use a newer Sail, replace the contents of your `Browser-Extension` folder with the new one and press the reload icon on the extension's card.
+- Downloads still open in the browser? Check that **Send new browser downloads to Sail** is ticked, that you pressed **Apply**, and that the site is not on the extension's exclusion list.
+
+The full guide with all pictures is `INSTALL-AND-CONNECT.md`.
+
+## 5. Adding downloads
 
 - **From the browser.** With the Sail extension connected, a download link you click opens in Sail's review window. See `INSTALL-AND-CONNECT.md` for connecting the extension.
 - **New download.** Paste a link. Sail shows the file name, size when known, and the destination.
@@ -51,7 +85,7 @@ Direct file downloads work right away. Video and audio downloads need three help
 
 The **review window** lets you choose the folder, the queue and the category, then **Start now**, **Add to queue** or **Schedule**. The folder list remembers your last 10 folders (**Recent folders**). Nothing downloads before you confirm.
 
-## 5. Video and audio
+## 6. Video and audio
 
 1. Open **Video & audio** and paste a link. Sail reads it and lists the quality choices.
 2. Choose a quality (or audio only) and a folder, then start the download.
@@ -62,7 +96,7 @@ When the whole playlist has finished, Sail shows **one** window and **one** noti
 
 For audio-only playlist items the file size is an estimate (shown with `~`) until the real size is known.
 
-## 6. The downloads list and the right-click menu
+## 7. The downloads list and the right-click menu
 
 Right-click works across the program. The Actions button on a row opens the same menu. The large detail card opens from **Properties**.
 
@@ -84,7 +118,7 @@ Right-click works across the program. The Actions button on a row opens the same
 
 **Remove from list** asks whether to remove only the entries (files stay) or also delete the files Sail made for them. Deleting asks you to confirm and cannot be undone.
 
-## 7. Queues, categories and settings
+## 8. Queues, categories and settings
 
 - **Queues.** Create queues with their own folder and number of simultaneous files. Start a queue, hold it after the active files, or stop the active files. Move downloads between queues from the row menu.
 - **Categories** sort finished files into folders by file type.
@@ -95,7 +129,7 @@ Right-click works across the program. The Actions button on a row opens the same
 
 The program is available in ten languages: Arabic (right-to-left), English, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese. Choose it in **Settings**.
 
-## 8. Updates
+## 9. Updates
 
 Open **About**, then **Check for updates**. Sail asks the Sail releases page on GitHub and tells you plainly one of these:
 
@@ -107,10 +141,10 @@ Open **About**, then **Check for updates**. Sail asks the Sail releases page on 
 
 Sail does not replace itself. To use a newer version, extract it to a new folder and run it there. To keep your settings, copy your `SailData` folder next to the new `Sail.exe` (not yet verified on Windows).
 
-## 9. Remove Sail
+## 10. Remove Sail
 
 Exit Sail from the tray icon (right-click, **Exit Sail and pause downloads**) and delete the folder. Downloaded files stay where they are. Sail does not change the registry.
 
-## 10. Report a problem
+## 11. Report a problem
 
 Open an issue on the repository. Include a screenshot, your Windows version (10 or 11), what you were doing just before, and the log from **Developer**, **Copy log** (private links, tokens and passwords are hidden). Do not post personal files or links that contain passwords.
