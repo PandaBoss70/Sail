@@ -11,4 +11,4 @@ On Windows, run the same `go build` without the GOOS and GOARCH lines. `src/pack
 
 Run the tests from `src/` with `go test ./...` (they run on Linux and Windows; features that need real Windows are not covered by them).
 
-The release package also contains a `tools` folder (yt-dlp, Deno, FFmpeg) and a `Browser-Extension` folder (the `src/extension` folder). See SOURCE-OFFER.txt and THIRD_PARTY.md. Only Windows x64 is supported for now.
+The release package contains `Sail.exe` and a `Browser-Extension` folder (the `src/extension` folder). It does not contain yt-dlp, Deno or FFmpeg: Sail downloads them on first start (External tools). See SOURCE-OFFER.txt and THIRD_PARTY.md. Only Windows x64 is supported for now.

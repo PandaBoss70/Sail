@@ -1,20 +1,6 @@
-Sail video tools and third-party notices (development build, facts as recovered from the delivered 0.7 package)
+Sail video tools (not legal advice)
 
-This file records what was checked, not a legal clearance. It is not legal advice. No decision about selling or
-redistributing tools is made here. Check the exact license texts in the tools folder and in LICENSES before any
-distribution beyond the person who received this build.
-
-Tools found in the delivered 0.7 Complete package (tools folder), SHA-256 recomputed on those files and matched to the
-package SHA256SUMS.txt:
-  yt-dlp.exe   f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d  yt-dlp 2026.10.26 (per the package DEPENDENCIES.txt). License of yt-dlp: Unlicense (yt-dlp-LICENSE). The yt-dlp README states that the PyInstaller-bundled executables include GPLv3+ code and that the combined work is licensed under GPLv3+ (https://github.com/yt-dlp/yt-dlp#licensing). Bundled third-party licenses: yt-dlp-THIRD-PARTY-LICENSES.txt.
-  deno.exe     924397800533d3eb0ed0c889b20ad70e18b970d93acd8135bc043f425e528266  Deno 2.9.8 (user agent string in the binary: deno-desktop/2.9.8). License: MIT (deno-LICENSE.md).
-  ffmpeg.exe   bfa25a157bbc4cc767f382f3eb6855b2429df157c57dc87504fabd401393897f  FFmpeg N-128970-g11337618b2-20261116, built with --enable-gpl --enable-version3 (build configuration read from the binaries). Build provider named in the package: https://github.com/yt-dlp/FFmpeg-Builds (Windows x64 GPL). License text shipped: FFmpeg-LICENSE.txt (GNU GPL version 3).
-  ffprobe.exe, avcodec-63.dll, avdevice-63.dll, avfilter-12.dll, avformat-63.dll, avutil-61.dll, swresample-7.dll, swscale-10.dll: the same FFmpeg build; hashes in the package SHA256SUMS.txt.
-The FFmpeg build configuration enables many external libraries (for example libx264, libx265, libxvid, libvpx, libopus, libmp3lame, libass). Their individual notices are not in the delivered package.
-
-Upstream statements (read, not interpreted):
-  FFmpeg legal page (https://ffmpeg.org/legal.html): FFmpeg is LGPL 2.1 or later; parts covered by GPL 2 or later apply the GPL to all of FFmpeg when used. Its compliance checklist is written for LGPL builds and starts with compiling without --enable-gpl.
-  FFmpeg-Builds README (https://github.com/yt-dlp/FFmpeg-Builds): builds are meant to be used with yt-dlp.
-Open questions for packaging, to be answered from the exact licenses and sources, not guessed: the source obligations that follow from shipping a GPL FFmpeg build and the yt-dlp executable; whether a separately built LGPL FFmpeg (no --enable-gpl) covers what Sail needs; whether to ship no tools and install them on the user's explicit setup instead.
-
-Sail's own export includes a tool program only together with its matching notice files; a program without its notice is left out and listed.
+From build 7 the Sail package does not contain yt-dlp, Deno, FFmpeg or ffprobe. Sail downloads them on the user's
+request from the official release pages (github.com/yt-dlp/yt-dlp, github.com/denoland/deno, github.com/GyanD/codexffmpeg)
+and checks each file against the SHA-256 digest published with the release before it is used. Sail does not
+redistribute them. See THIRD_PARTY.md and SOURCE-OFFER.txt at the top of the repository.

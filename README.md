@@ -86,8 +86,9 @@ Check your download against `SHA256SUMS.txt` from the same release.
 
 1. Extract the archive to a new folder, for example `D:\Sail` (not inside Program Files).
 2. Run `Sail.exe`.
-3. Windows SmartScreen may warn you because Sail is not code-signed yet. A certificate costs money, and we would rather publish the code first. Select **More info**, then **Run anyway**. You can verify the file with `SHA256SUMS.txt`, and the code is in this repository.
-4. If a message about WebView2 appears, it refers to a Microsoft component present on most Windows 10 and 11 systems. Please send us a screenshot.
+3. Windows SmartScreen may show "Windows protected your PC". SmartScreen judges how widely a file has been downloaded, and a new app has no history yet, so this can happen even to safe software. Select **More info**, then **Run anyway**. You can compare the file with `SHA256SUMS.txt`, and the code is in this repository. If Smart App Control is turned on in Windows, it can block unsigned apps with no "Run anyway" button. In that case Sail will not start until you turn Smart App Control off, which Windows does not let you turn back on without a reset. Only do that if you accept the risk. See Microsoft's page on [SmartScreen reputation](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation).
+4. Sail does not include its video tools. On first start it shows a message with a **Download tools** button (yt-dlp, Deno and FFmpeg, from their official release pages, checked against published checksums). It needs an internet connection. Direct file downloads work without them. Every time Sail starts it checks the tools again and tells you if one is missing or has a newer version.
+5. If a message about WebView2 appears, it refers to a Microsoft component present on most Windows 10 and 11 systems. Please send us a screenshot.
 
 To remove Sail, exit it from the tray icon and delete the folder. Downloaded files stay where they are.
 
@@ -159,12 +160,12 @@ They are not ready yet (for example VirusTotal checks, proxy sign-in, closing or
 
 Sail is made by **PandaBoss70**, with help from everyone who tests and contributes. Sail stands on the work of other people, and we thank every one of them.
 
-**Programs that ship with Sail** (each keeps its own license, and the license files are in the release package):
+**Programs Sail downloads for you** (they are not part of the Sail ZIP; Sail fetches them from their own release pages on your request, and each keeps its own license):
 
 | Project | What Sail uses it for | License |
 |---|---|---|
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Finding and downloading video and audio | [Unlicense](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE) |
-| [FFmpeg](https://ffmpeg.org) (unmodified win64 GPL build from [yt-dlp/FFmpeg-Builds](https://github.com/yt-dlp/FFmpeg-Builds)) | Merging and converting media | [GPL v3 build, see FFmpeg legal](https://ffmpeg.org/legal.html) |
+| [FFmpeg](https://ffmpeg.org) (win64 build from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), released at [GyanD/codexffmpeg](https://github.com/GyanD/codexffmpeg)) | Merging and converting media | [GPL v3 build, see FFmpeg legal](https://ffmpeg.org/legal.html) |
 | [Deno](https://deno.com) | JavaScript runtime that yt-dlp needs for some sites | [MIT](https://github.com/denoland/deno/blob/main/LICENSE.md) |
 
 **Libraries and assets built into Sail:**

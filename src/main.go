@@ -280,6 +280,7 @@ type State struct {
 	ConnectionRules     []ConnectionRule
 	Language            string
 	LastDownloadFolder  string
+	RecentFolders       []string `json:",omitempty"`
 	HideProgressOnStart bool
 	HideCompletion      bool
 
@@ -299,6 +300,7 @@ type State struct {
 type SoundChoice struct{ File, Copy string }
 
 type App struct {
+	playlistRun *PlaylistRun
 	lastFailureSound         time.Time
 	soundMu                  sync.Mutex
 	exportMu                 sync.Mutex
@@ -1400,6 +1402,10 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		a.toolsAPI(w, r)
 		return
 	}
+	if strings.HasPrefix(route, "playlist-") && r.Method == "POST" {
+		a.playlistAPI(w, r)
+		return
+	}
 	if (route == "video-info" || route == "video-add" || route == "stream-add") && r.Method == "POST" {
 		a.videoAPI(w, r)
 		return
@@ -1688,6 +1694,10 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.metadata(w, r, q.ID, q.UseLogin)
+		return
+	}
+	if route == "clear-recent-folders" && r.Method == "POST" {
+		a.clearRecentFolders(w)
 		return
 	}
 	if route == "choose-folder" && r.Method == "POST" {

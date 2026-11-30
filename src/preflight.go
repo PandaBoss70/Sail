@@ -252,6 +252,7 @@ func (a *App) decideDownloadQueueEffect(w http.ResponseWriter, id, action, folde
 			}
 		}
 		oldLastFolder := a.state.LastDownloadFolder
+		oldRecent := a.state.RecentFolders
 		oldQueueRunning := queue.Running
 		oldQueuePaused := a.state.QueuePaused
 		j.Description = description
@@ -263,6 +264,7 @@ func (a *App) decideDownloadQueueEffect(w http.ResponseWriter, id, action, folde
 		}
 		j.Folder = folder
 		a.state.LastDownloadFolder = folder
+		a.state.RecentFolders = recentFoldersWith(a.state.RecentFolders, folder)
 		j.Error = ""
 		j.Decision = "accepted"
 		j.Status = "queued"
@@ -302,6 +304,7 @@ func (a *App) decideDownloadQueueEffect(w http.ResponseWriter, id, action, folde
 				category.Folder = oldCategoryFolder
 			}
 			a.state.LastDownloadFolder = oldLastFolder
+			a.state.RecentFolders = oldRecent
 			queue.Running = oldQueueRunning
 			a.state.QueuePaused = oldQueuePaused
 			if startWholeQueue {

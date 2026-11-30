@@ -2,6 +2,13 @@
 
 Version numbers only.
 
+## 0.8.0 Beta build 7
+- The download review window offers a Recent folders list (the last 10 folders you saved to) next to Browse, so you do not have to browse every time. A new download opens on the folder of your last accepted download, unless a category you set has its own folder. Clear recent folders is in the same list.
+- Video & audio has a new Playlist section: load a playlist link (YouTube and other supported sites), tick the videos you want, and choose one quality for all, audio only (MP3) for all, or a quality for each video. Pick the destination folder, whether to use a folder named after the playlist and whether to number the files, then Start download or Add to queue. Videos are read one at a time in the background with a progress line and a Stop button, and any video that cannot be added is listed with the reason.
+- Sail no longer ships yt-dlp, Deno or FFmpeg in the package. When Sail starts it checks them. If one is missing it shows a message with a Download tools button (first start explains why). Downloads come from the official release pages and are checked against the published checksum. Sail also tells you when a newer stable version of a tool it installed is available.
+- README and install guide: clearer Windows SmartScreen wording (and a note about Smart App Control). Third-party notices now describe tools that Sail downloads instead of ships.
+- New texts are translated in all 10 languages.
+
 ## 0.8.0 Beta build 6
 - Private and sign-in links now download inside Sail. Links sent to Sail for review carry your browser's cookies for that site, like captured downloads do. Sail asks the site with them, follows redirects, and saves the file. The cookies stay in memory, go only to the exact site of the link (not to sites it redirects to), and are never saved or logged.
 - If the site still refuses Sail, the download goes back to the browser automatically, as before.

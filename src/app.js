@@ -461,6 +461,7 @@ function openReview(id) {
   }).catch(() => {});
   populateCategories(el('reviewCategory'),j.CategoryID);reviewCategoryMemory();
   el('reviewFolder').value = j.Folder || state.state.Folder;
+  fillRecentFolders();
   el('reviewSource').textContent = st(j.CredentialID ? "{v0} · No file is downloaded until you confirm." : "{v0} · No transfer starts until you confirm.", {
     v0: j.Source === 'Browser handoff' ? st('Browser handoff') : 'Sail'
   });
@@ -528,6 +529,39 @@ el('reviewQueue').onchange = () => {
 };
 el('browseDefault').onclick = () => browse('folder');
 el('browseReview').onclick = () => browse('reviewFolder');
+function fillRecentFolders() {
+  const sel = el('reviewRecent'), list = state.state.RecentFolders || [];
+  sel.textContent = '';
+  sel.hidden = !list.length;
+  if (!list.length) return;
+  const head = document.createElement('option');
+  head.value = '';
+  head.textContent = st('Recent folders');
+  sel.appendChild(head);
+  list.forEach(f => {
+    const o = document.createElement('option');
+    o.value = f;
+    o.textContent = f;
+    o.title = f;
+    sel.appendChild(o);
+  });
+  const clr = document.createElement('option');
+  clr.value = '\u0000clear';
+  clr.textContent = st('Clear recent folders');
+  sel.appendChild(clr);
+}
+el('reviewRecent').onchange = async () => {
+  const v = el('reviewRecent').value;
+  if (v === '\u0000clear') {
+    try {
+      await api('clear-recent-folders', {});
+      state.state.RecentFolders = [];
+    } catch (e) {
+      toast(SailLocale.errorText(e.message), true);
+    }
+  } else if (v) el('reviewFolder').value = v;
+  fillRecentFolders();
+};
 let selectedJobID='',downloadSort='',downloadSortDescending=false;
 const selectedDownloads=new Set();
 let connectionDetailsOpen=false;
@@ -900,8 +934,106 @@ async function addVideoChoice(id) {
  }finally{videoChoiceBusy=false}
 }
 
+// Playlist section (Video & audio). Server steps: playlist-info lists the videos, playlist-add reads each chosen video in the background.
+let playlistState=null,playlistBusy=false,playlistTimer=0;
+function plDuration(s){if(!(s>0))return '';s=Math.round(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60,p=n=>String(n).padStart(2,'0');return h?h+':'+p(m)+':'+p(x):m+':'+p(x)}
+function plRowQuality(sel){const o=[['best',st('Best available')],['2160','2160p'],['1440','1440p'],['1080','1080p'],['720','720p'],['480','480p'],['360','360p'],['audio',st('Audio only, MP3')]];for(const [v,l] of o){const x=document.createElement('option');x.value=v;x.textContent=l;sel.append(x)}}
+function plUpdateSelected(){
+  if(!playlistState)return;
+  const n=playlistState.entries.filter(e=>!e.unavailable&&e.on).length;
+  el('playlistSelected').textContent=st('{count} of {total} selected').replace('{count}',String(n)).replace('{total}',String(playlistState.entries.filter(e=>!e.unavailable).length));
+  el('playlistStart').disabled=el('playlistQueue').disabled=n===0||playlistBusy;
+}
+function plSyncMode(){
+  const m=el('plMode').value;
+  el('plQualityBox').hidden=m==='audio';
+  for(const s of document.querySelectorAll('#playlistList select'))s.hidden=m!=='each';
+}
+function plRender(){
+  const box=el('playlistList');box.replaceChildren();
+  playlistState.entries.forEach(e=>{
+    const row=document.createElement('div');row.className='pl-row'+(e.unavailable?' off':'');
+    const cb=document.createElement('input');cb.type='checkbox';cb.checked=!!e.on;cb.disabled=!!e.unavailable;
+    cb.onchange=()=>{e.on=cb.checked;plUpdateSelected()};
+    const n=text('span','pl-n',String(e.index+1));
+    const t=text('span','pl-t',e.unavailable?e.title+' ('+st('Unavailable')+')':e.title);t.dir='auto';t.title=e.title;
+    const d=text('span','pl-d',plDuration(e.duration));
+    const sel=document.createElement('select');plRowQuality(sel);sel.value=el('plQuality').value;sel.dataset.index=String(e.index);sel.setAttribute('aria-label',st('Quality'));
+    row.append(cb,n,t,d,sel);box.append(row);
+  });
+  plSyncMode();plUpdateSelected();
+}
+function plFillRecent(){
+  const sel=el('plRecent'),list=state.state.RecentFolders||[];
+  sel.textContent='';sel.hidden=!list.length;if(!list.length)return;
+  const h=document.createElement('option');h.value='';h.textContent=st('Recent folders');sel.append(h);
+  for(const f of list){const o=document.createElement('option');o.value=f;o.textContent=f;o.title=f;sel.append(o)}
+}
+el('plRecent').onchange=()=>{if(el('plRecent').value)el('plFolder').value=el('plRecent').value;el('plRecent').value=''};
+el('browsePlaylist').onclick=()=>browse('plFolder');
+el('plMode').onchange=plSyncMode;
+el('plQuality').onchange=()=>{for(const s of document.querySelectorAll('#playlistList select'))s.value=el('plQuality').value};
+el('playlistAll').onclick=()=>{if(!playlistState)return;playlistState.entries.forEach(e=>{if(!e.unavailable)e.on=true});plRender()};
+el('playlistNone').onclick=()=>{if(!playlistState)return;playlistState.entries.forEach(e=>e.on=false);plRender()};
+el('loadPlaylist').onclick=async()=>{
+  const url=el('playlistURL').value.trim()||el('videoURL').value.trim();
+  if(!url)return;
+  el('playlistURL').value=url;playlistState=null;el('playlistBody').hidden=true;
+  el('playlistStatus').textContent=st('Loading playlist...');el('loadPlaylist').disabled=true;
+  try{
+    const r=await api('playlist-info',{URL:url});
+    if(el('playlistURL').value.trim()!==url)return;
+    playlistState={token:r.inspection,entries:(r.entries||[]).map(e=>Object.assign({on:!e.unavailable},e))};
+    el('playlistStatus').textContent='';
+    el('playlistTitle').textContent=r.title||st('Playlist');
+    el('playlistCount').textContent=st('{count} videos').replace('{count}',String(playlistState.entries.length));
+    el('playlistCap').hidden=!r.capped;
+    if(!el('plFolder').value)el('plFolder').value=state.state.LastDownloadFolder||state.state.Folder;
+    plFillRecent();plRender();el('playlistBody').hidden=false;
+  }catch(e){el('playlistStatus').textContent=SailLocale.errorText(e.message)}
+  finally{el('loadPlaylist').disabled=false}
+};
+function plRenderProgress(r){
+  const box=el('playlistProgress');box.replaceChildren();
+  if(!r||!(r.total>0))return;
+  if(r.running){
+    box.append(text('p','',st('Adding {done} of {total}: {title}').replace('{done}',String(r.done)).replace('{total}',String(r.total)).replace('{title}',r.current||'')));
+    button(box,st('Stop adding'),async()=>{try{await api('playlist-cancel',{})}catch(e){}});
+  }else{
+    box.append(text('p','',st('{added} added, {failed} could not be added.').replace('{added}',String(r.added)).replace('{failed}',String((r.failed||[]).length))));
+    for(const f of r.failed||[]){const p=text('p','err muted','');p.dir='auto';p.textContent=f.title+': '+SailLocale.errorText(f.reason);box.append(p)}
+  }
+}
+async function plPoll(){
+  clearTimeout(playlistTimer);
+  let r;try{r=await api('playlist-status',{})}catch(e){return}
+  plRenderProgress(r);
+  playlistBusy=!!r.running;plUpdateSelected();
+  if(r.running)playlistTimer=setTimeout(plPoll,1200);
+  else{await refresh();plFillRecent()}
+}
+async function plAdd(start){
+  if(!playlistState||playlistBusy)return;
+  const mode=el('plMode').value,q=el('plQuality').value;
+  const items=playlistState.entries.filter(e=>!e.unavailable&&e.on).map(e=>{
+    let quality=q;
+    if(mode==='audio')quality='audio';
+    else if(mode==='each'){const s=document.querySelector('#playlistList select[data-index="'+e.index+'"]');if(s)quality=s.value}
+    return {Index:e.index,Quality:quality};
+  });
+  if(!items.length){toast(st('Select at least one video.'),true);return}
+  playlistBusy=true;plUpdateSelected();
+  try{
+    await api('playlist-add',{Inspection:playlistState.token,Folder:el('plFolder').value.trim(),Subfolder:el('plSubfolder').checked,Number:el('plNumber').checked,Start:start,Items:items});
+    plPoll();
+  }catch(e){playlistBusy=false;plUpdateSelected();toast(SailLocale.errorText(e.message),true)}
+}
+el('playlistStart').onclick=()=>plAdd(true);
+el('playlistQueue').onclick=()=>plAdd(false);
+
 refresh();
 setInterval(refresh, 1500);
+setTimeout(()=>{if(typeof toolsLaunchCheck==='function')toolsLaunchCheck()},1500);
 // Icons: Lucide (https://lucide.dev), ISC license; see About.
 const iconSvg = {
  "downloads": "<path d=\"M12 15V3\" /> <path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\" /> <path d=\"m7 10 5 5 5-5\" />",

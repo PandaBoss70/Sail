@@ -32,3 +32,61 @@ for(const b of document.querySelectorAll('[data-tab="tools"]'))b.addEventListene
 toolsRenderChoices({});
 
 el('toolsReset').onclick=()=>toolsTransaction(async()=>{if(!confirm(st('Restore bundled tools? Damaged active metadata will be quarantined. Downloaded packages are kept.')))return;await api('tools',{Action:'reset-bundled'});await toolsRefresh()});
+
+// Launch check: Sail ships no third-party tools. Once per start it looks for missing tools and for newer stable releases
+// of the tools it installed itself, and offers a one-click download through the same verified install as External tools.
+const toolRequired=['yt-dlp','deno','ffmpeg','ffprobe'];
+function toolGroupOf(id){return id==='ffprobe'?'ffmpeg':id}
+function toolsBannerShow(paragraphs,buttons){
+ const b=el('toolsBanner');b.replaceChildren();
+ for(const p of paragraphs)b.append(text('p','',p));
+ const actions=text('div','actions','');for(const [label,fn,cls] of buttons)button(actions,label,fn,cls||'');b.append(actions);b.hidden=false;
+}
+async function toolsInstallLatest(groups,s){
+ el('toolsBanner').querySelectorAll('button').forEach(x=>x.disabled=true);
+ el('toolsBanner').prepend(text('p','',st('Downloading and checking the tools. Keep Sail open.')));
+ try{
+  const sel={};
+  for(const id of toolGroupList()){
+   if(groups.includes(id)){const r=await api('tools',{Action:'releases',ID:id});if(!(r.releases||[]).length)throw Error('No stable releases available');sel[id]=r.releases[0].Version}
+   else sel[id]=(s.selection||{})[id]||'';
+  }
+  await api('tools',{Action:'apply',ExpectedSettingsToken:s.selectionToken,Selection:sel});
+  toast(st('Tools are ready.'));
+ }catch(e){toast(SailLocale.errorText(e.message),true)}
+ await toolsLaunchCheck();
+}
+async function toolsLaunchCheck(){
+ let s;try{s=await api('tools',{Action:'status'})}catch(e){return}
+ const bad=(s.tools||[]).filter(t=>toolRequired.includes(t.ID)&&t.Error);
+ const open=()=>{el('toolsBanner').hidden=true;tab('tools')};
+ const later=()=>{el('toolsBanner').hidden=true};
+ if(bad.length){
+  const groups=[...new Set(bad.map(t=>toolGroupOf(t.ID)))].filter(g=>toolGroupList().includes(g));
+  const all=bad.length>=toolRequired.length;
+  const lines=[st('Sail needs some tools to download video and audio, and they are not included in the download. Missing or not working: {tools}.').replace('{tools}',bad.map(t=>t.Name).join(', '))];
+  if(all)lines.push(st('Sail does not include these tools. Download them once and Sail keeps them up to date. Each file comes from the tool\'s official release page and is checked against its published checksum before it is used.'));
+  const buttons=[];
+  if(s.supported!==false)buttons.push([st('Download tools'),()=>toolsInstallLatest(groups,s),'primary']);
+  buttons.push([st('Open External tools'),open],[st('Not now'),later]);
+  toolsBannerShow(lines,buttons);return;
+ }
+ el('toolsBanner').hidden=true;
+ const old=[];
+ try{
+  for(const g of toolGroupList()){
+   const cur=(s.selection||{})[g];if(!cur)continue;
+   const r=await api('tools',{Action:'releases',ID:g});const top=(r.releases||[])[0];
+   if(top&&top.Version!==cur&&toolVersionIsNewer(top.Version,cur))old.push(g);
+  }
+ }catch(e){return}
+ if(old.length){
+  const names={'yt-dlp':'yt-dlp',deno:'Deno',ffmpeg:'FFmpeg + ffprobe',m3u8dl:'N_m3u8DL-RE'};
+  toolsBannerShow([st('Tool updates are available: {tools}.').replace('{tools}',old.map(g=>names[g]).join(', '))],[[st('Update tools'),()=>toolsInstallLatest(old,s),'primary'],[st('Open External tools'),open],[st('Not now'),later]]);
+ }
+}
+function toolVersionIsNewer(a,b){
+ const x=String(a).replace(/^v/,'').split('.').map(n=>parseInt(n,10)||0),y=String(b).replace(/^v/,'').split('.').map(n=>parseInt(n,10)||0);
+ for(let i=0;i<Math.max(x.length,y.length);i++){const p=x[i]||0,q=y[i]||0;if(p!==q)return p>q}
+ return false;
+}

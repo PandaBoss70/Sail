@@ -15,11 +15,12 @@ For Sail 0.8.0 Beta, Windows 10 and 11, 64-bit. This guide is in English.
 Sail is portable. Installing means extracting it.
 
 1. Extract the ZIP to a new folder, for example `D:\Sail`. Do not use Program Files.
-2. Keep everything that came in the ZIP together: `Sail.exe`, the `tools` folder (video tools), the `Browser-Extension` folder and the other files.
+2. Keep everything that came in the ZIP together: `Sail.exe`, the `Browser-Extension` folder and the other files. The ZIP does not contain the video tools.
 3. Run `Sail.exe`.
-4. Windows SmartScreen may warn you because Sail is not code-signed yet. Select **More info**, then **Run anyway**.
+4. Windows SmartScreen may show "Windows protected your PC". It judges how widely a file has been downloaded, and a new app has no history yet. Select **More info**, then **Run anyway**. If Smart App Control is on in Windows, it can block unsigned apps with no "Run anyway" button.
 5. If a message about WebView2 appears, it is a Microsoft component that most Windows 10 and 11 systems already have. Send us a screenshot of the message.
-6. In **Settings**, choose your download folder if you want a different one.
+6. The first time, Sail shows a message that it needs its video tools (yt-dlp, Deno and FFmpeg). Select **Download tools**. Sail downloads them from their official release pages, checks them against the published checksums and keeps them in `SailData`. This needs an internet connection. Later, Sail checks them each time it starts and offers updates. The **External tools** page shows the versions.
+7. In **Settings**, choose your download folder if you want a different one.
 
 Your data lives in the `SailData` folder next to `Sail.exe`. Sail does not change the registry or startup entries.
 

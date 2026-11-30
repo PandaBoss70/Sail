@@ -108,7 +108,7 @@ func (a *App) videoAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rt.release()
 	if _, e := os.Stat(rt.YT); e != nil {
-		http.Error(w, "Video tools are not installed. Keep the tools folder next to Sail.exe.", 400)
+		http.Error(w, "Video tools are not installed. Open External tools and download them.", 400)
 		return
 	}
 	if runtime.GOOS == "windows" {
@@ -119,7 +119,7 @@ func (a *App) videoAPI(w http.ResponseWriter, r *http.Request) {
 				}
 				return filepath.Join(rt.FFmpeg, name)
 			}()); e != nil {
-				http.Error(w, "Video tool missing: "+name+". Keep the tools folder next to Sail.exe.", 400)
+				http.Error(w, "Video tool missing: "+name+". Open External tools and download them.", 400)
 				return
 			}
 		}
