@@ -46,6 +46,8 @@ Sail is inspired by well-known download managers. It is built with the help of A
 | Faster downloads | Several connections per file, resume after pause or a lost connection, and automatic retry. |
 | Browser takeover | The extension sends a browser download to Sail and cancels the browser's own copy, so the file opens only in Sail. When Sail is not connected, your browser downloads normally. |
 | Video and audio | Save video or audio from many sites, with a short and clear quality choice. The file goes directly to the folder you choose. |
+| Playlists | Load a playlist link, tick the videos you want and choose one quality for all, audio only for all, or a quality for each. One window and one notification when the whole playlist is done. |
+| Right-click menus | Right-click works across the program: downloads, queues, text fields, selected text and more. |
 | Queues and schedules | Queues, start times, speed limits and a daily quota. |
 | Categories | Sort files by type into folders you choose. |
 | Batch | Add many links at once, including numbered ranges. |
@@ -93,6 +95,8 @@ Check your download against `SHA256SUMS.txt` from the same release.
 To remove Sail, exit it from the tray icon and delete the folder. Downloaded files stay where they are.
 
 A step-by-step guide with pictures is in [docs/INSTALL-AND-CONNECT.md](docs/INSTALL-AND-CONNECT.md). It is also attached to each release as a PDF.
+
+The full user guide, including how the video tools are downloaded and what the right-click menus offer, is [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
 
 ## Browser extension
 
