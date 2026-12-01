@@ -1,37 +1,52 @@
 # Roadmap
 
-A short look at the direction. These are goals, not promised dates, and they can change.
+A short look at the direction. These are goals, not promised dates, and they can change. Sail is in Beta: tested on Windows, still waiting for feedback.
 
 ![Sail roadmap progress](assets/roadmap-progress.svg)
 
-**How to read the bars.** The percentage shows real status, not a time estimate. 0% means not started. 50% means the feature is built but switched off, or not yet checked on real Windows. 100% means done and checked. Nothing is at 100% yet, because Sail is in Beta and has not been verified on real Windows.
+**How to read the bars.** Percentages are status, not time: 0% not started, 25% being built now, 50% built but switched off or not yet confirmed, 100% done and confirmed. Nothing is 100% yet.
 
-## Now (Beta)
+## Working today
+
+- Portable Windows build (Windows 10 and 11, 64-bit)
+- Chromium browser extension
+- Eleven languages
+- Multi-part downloads with pause and resume
+- Video downloads with a quality picker
+- Update from inside the program
+- Tray mode
+- Start with Windows
+- Automatic video tools download
+
+## In progress now (25%)
 
 | Item | Progress | Status |
 |---|---|---|
-| Windows 10/11 64-bit portable build | ![50%](assets/progress/windows-x64.svg) | Tested on Windows. Beta, still waiting for feedback. |
+| Mac version | ![25%](assets/progress/mac.svg) | A first Beta (DMG) does direct downloads. Video tools, saved logins and Apple signing are still missing. |
 
-## Next
+## Built, not yet confirmed (50%)
 
 | Item | Progress | Status |
 |---|---|---|
-| Torrent and magnet links | ![50%](assets/progress/torrent.svg) | Code exists, switched off until tested. |
-| FTP downloads | ![50%](assets/progress/ftp.svg) | Code exists, switched off until tested. |
-| Faster video downloads | ![0%](assets/progress/fast-video.svg) | Not started. |
+| Torrents | ![50%](assets/progress/torrent.svg) | Built, with a test build for Windows. Not yet confirmed on Windows. Some player features, such as online subtitle search and a next-episode button, are still being built. |
+| FTP downloads | ![50%](assets/progress/ftp.svg) | Code exists, switched off until confirmed. |
+| Optional proxy and site sign-in | ![50%](assets/progress/proxy-login.svg) | Code exists, switched off until confirmed. |
+
+## Next (0%)
+
+| Item | Progress | Status |
+|---|---|---|
 | Setup installer | ![0%](assets/progress/installer.svg) | Not started. |
-| Browser extension in the browser stores | ![0%](assets/progress/extension-store.svg) | The extension works with Sail, but is not published. |
 | Signed builds | ![0%](assets/progress/signed.svg) | Not started. |
+| Extension in browser stores | ![0%](assets/progress/extension-store.svg) | Works with Sail, not published yet. |
+| Linux version | ![0%](assets/progress/linux.svg) | Not started. Help wanted. |
 
-## Later
+## Ideas (0%)
 
 | Item | Progress | Status |
 |---|---|---|
-| macOS and Linux versions | ![0%](assets/progress/mac-linux.svg) | macOS Beta is out (direct downloads; video tools, saved logins and Apple signing are still missing). Linux not started. Help wanted. |
-| Windows 32-bit and ARM64 builds | ![0%](assets/progress/x86-arm.svg) | Not started. |
-| In-app updates | ![0%](assets/progress/updates.svg) | Not started. |
-| Optional sign-in features for proxies and sites | ![50%](assets/progress/proxy-login.svg) | Code exists, switched off until tested. |
-| Community pages | ![0%](assets/progress/community.svg) | Not started. |
+| Discord notifications for downloads | ![0%](assets/progress/discord-notify.svg) | An idea, not started. |
+| User profile page | ![0%](assets/progress/profile.svg) | An idea, not started. |
 
 ## How to influence it
 Open an issue with your idea, or join in: see [CONTRIBUTING.md](CONTRIBUTING.md).
