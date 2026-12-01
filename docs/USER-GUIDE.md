@@ -1,6 +1,6 @@
 # Sail user guide
 
-For Sail 0.8.2 Beta build 1, Windows 10 and 11, 64-bit.
+For Sail 0.8.2 Beta build 2, Windows 10 and 11, 64-bit.
 
 > **Beta, tested on Windows, still waiting for feedback.** Please report anything that behaves differently (see the end).
 
@@ -40,7 +40,7 @@ Direct file downloads work right away. Video and audio downloads need three help
 - **Open External tools** shows the installed versions. Sail checks the tools every time it starts and offers **Update tools** when a newer stable version exists.
 - **Not now** hides the message for this session. Direct downloads keep working.
 - If you already have the tools, you can put `yt-dlp.exe`, `deno.exe`, `ffmpeg.exe` and `ffprobe.exe` in a folder named `tools` next to `Sail.exe`, then select **Check tools again**. (Not yet verified on Windows.)
-- If the download fails, check your internet connection and try again. A message tells you the reason. Copy the log from **Developer** if you need help.
+- If the download fails, check your internet connection and try again. A message tells you the reason. Copy the log from **Developer Log** if you need help.
 
 ## 4. Connect your browser (the Sail extension)
 
@@ -159,4 +159,4 @@ Exit Sail from the tray icon (right-click, **Exit Sail and pause downloads**) an
 
 ## 11. Report a problem
 
-Open an issue on the repository. Include a screenshot, your Windows version (10 or 11), what you were doing just before, and the log from **Developer**, **Copy log** (private links, tokens and passwords are hidden). Do not post personal files or links that contain passwords.
+Open an issue on the repository. Include a screenshot, your Windows version (10 or 11), what you were doing just before, and the log from **Developer Log**, **Copy log** (private links, tokens, passwords and your user name in folder paths are hidden; file, folder and site names are not, so review it before sharing and send it privately). Do not post personal files or links that contain passwords.

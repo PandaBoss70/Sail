@@ -16,7 +16,7 @@ var localeFiles embed.FS
 
 func validLanguage(s string) bool {
 	switch s {
-	case "ar", "en", "zh-CN", "es", "fr", "pt", "hi", "ru", "la", "es-419":
+	case "ar", "en", "zh-CN", "es", "fr", "pt", "hi", "ru", "la", "es-419", "de":
 		return true
 	}
 	return false

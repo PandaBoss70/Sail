@@ -17,18 +17,20 @@ function toolsDraft(){return Object.fromEntries(toolGroupList().map(id=>[id,el('
 function toolsControls(){for(const id of ['toolsCheck','toolsDefault','toolsApply','toolsCancel','toolsReset'])el(id).disabled=toolBusy;for(const id of toolGroupList())if(el('toolChoice-'+id))el('toolChoice-'+id).disabled=toolBusy}
 async function toolsTransaction(fn){if(toolBusy)return;toolBusy=true;toolsControls();try{await fn()}catch(e){toast(SailLocale.errorText(e.message),true)}finally{toolBusy=false;toolsControls()}}
 async function toolsRefresh(){
- const s=await api('tools',{Action:'status'});toolToken=s.selectionToken;toolSaved=s.selection||{};toolRetained=s.retained||{};
+ let s;try{s=await api('tools',{Action:'status'})}catch(e){el('toolInventory').replaceChildren();throw e}
+ toolToken=s.selectionToken;toolSaved=s.selection||{};toolRetained=s.retained||{};
  const root=el('toolInventory');root.replaceChildren();
  for(const t of s.tools){root.append(text('p','code',t.Name+': '+(t.Version||SailLocale.errorText(t.Error))));}
  el('toolsApply').dataset.supported=s.supported?'1':'0';el('toolPlatform').textContent=s.platform;
  toolsRenderChoices(toolSaved);
+ return s;
 }
 async function toolsCatalog(){for(const id of toolGroupList()){const r=await api('tools',{Action:'releases',ID:id});toolReleases[id]=r.releases||[];if(!toolReleases[id].length)throw Error('No stable releases available')};}
 el('toolsCheck').onclick=()=>toolsTransaction(async()=>{const d=toolsDraft();await toolsCatalog();toolsRenderChoices(d);toast(st('Release list refreshed. Nothing was installed.'))});
 el('toolsDefault').onclick=()=>toolsTransaction(async()=>{await toolsCatalog();toolsRenderChoices(Object.fromEntries(toolGroupList().map(id=>[id,toolReleases[id][0].Version])));toast(st('Latest stable releases staged. Apply installs and switches the profile.'))});
 el('toolsCancel').onclick=()=>toolsTransaction(async()=>{await toolsRefresh()});
 el('toolsApply').onclick=()=>toolsTransaction(async()=>{if(el('toolsApply').dataset.supported!=='1')throw Error('Managed releases currently target Windows x64');el('toolStatus').textContent=st('Installing verified packages. Keep this window open.');try{await api('tools',{Action:'apply',ExpectedSettingsToken:toolToken,Selection:toolsDraft()});await toolsRefresh();toast(st('External tools applied.'))}finally{el('toolStatus').textContent=''}});
-for(const b of document.querySelectorAll('[data-tab="tools"]'))b.addEventListener('click',()=>toolsTransaction(toolsRefresh));
+for(const b of document.querySelectorAll('[data-tab="tools"]'))b.addEventListener('click',()=>toolsTransaction(async()=>{const s=await toolsRefresh();if(s&&(s.tools||[]).some(t=>toolRequired.includes(t.ID)&&t.Error))await toolsLaunchCheck()}));
 toolsRenderChoices({});
 
 el('toolsRecheck').onclick=()=>toolsTransaction(async()=>{await toolsRefresh();await toolsLaunchCheck(true)});
@@ -43,9 +45,31 @@ function toolsBannerShow(paragraphs,buttons){
  for(const p of paragraphs)b.append(text('p','',p));
  const actions=text('div','actions','');for(const [label,fn,cls] of buttons)button(actions,label,fn,cls||'');b.append(actions);b.hidden=false;
 }
+// Progress view for the tools download: one overall bar and one line per tool (done, downloading with %, waiting).
+function toolsMB(n){return (Math.max(0,n)/1048576).toFixed(1)}
+function toolsProgressRender(box,v){
+ box.replaceChildren();
+ const total=v.total||0,done=v.done||0,pct=total>0?Math.min(100,Math.floor(done*100/total)):0;
+ const head=text('div','tp-head','');head.append(text('strong','',st('Overall progress')+' '+pct+'%'));
+ if(total>0)head.append(text('span','meta',st('{v0} of {v1} MB, {v2} MB left',{v0:toolsMB(done),v1:toolsMB(total),v2:toolsMB(total-done)})));
+ box.append(head);
+ const track=text('div','track','');const fill=text('div','fill','');fill.style.width=pct+'%';track.append(fill);box.append(track);
+ const tools=v.tools||[];const ff=tools.find(t=>t.id==='ffmpeg');
+ const ffPct=ff&&ff.total>0?Math.min(100,Math.floor(ff.done*100/ff.total)):0;
+ for(const t of tools){
+  const own=t.total>0?Math.min(100,Math.floor(t.done*100/t.total)):(t.id==='ffprobe'?ffPct:0);
+  const label=t.state==='done'?st('Done'):t.state==='checking'?st('Checking'):t.state==='downloading'?st('Downloading {v0}%',{v0:own}):t.state==='failed'?st('Failed'):st('Waiting');
+  const r=text('div','tp-row'+(t.state==='failed'?' error':''),'');r.append(text('span','tp-name',t.name),text('span','tp-state',label));box.append(r);
+ }
+}
+// Missing tools are downloaded by themselves the first time the start check finds them (once per start, so a failure never loops).
+let toolsAutoTried=false,toolsLastError='';
 async function toolsInstallLatest(groups,s){
  el('toolsBanner').querySelectorAll('button').forEach(x=>x.disabled=true);
  el('toolsBanner').prepend(text('p','',st('Downloading and checking the tools. Keep Sail open.')));
+ const panel=text('div','tools-progress','');el('toolsBanner').querySelector('.actions').before(panel);
+ toolsProgressRender(panel,{tools:[],done:0,total:0});
+ let polling=true;const poll=async()=>{while(polling){try{toolsProgressRender(panel,await api('tools',{Action:'progress'}))}catch(e){}await new Promise(r=>setTimeout(r,500))}};poll();
  try{
   const sel={};
   for(const id of toolGroupList()){
@@ -53,12 +77,18 @@ async function toolsInstallLatest(groups,s){
    else sel[id]=(s.selection||{})[id]||'';
   }
   await api('tools',{Action:'apply',ExpectedSettingsToken:s.selectionToken,Selection:sel});
-  toast(st('Tools are ready.'));
- }catch(e){toast(SailLocale.errorText(e.message),true)}
+  toolsLastError='';toast(st('Tools are ready.'));
+ }catch(e){toolsLastError=SailLocale.errorText(e.message);toast(toolsLastError,true)}
+ polling=false;
  await toolsLaunchCheck();
 }
 async function toolsLaunchCheck(manual){
- let s;try{s=await api('tools',{Action:'status'})}catch(e){if(manual)toast(SailLocale.errorText(e.message),true);return}
+ if(manual)toolsAutoTried=false;
+ let s;try{s=await api('tools',{Action:'status'})}catch(e){
+  const m=SailLocale.errorText(e.message);
+  if(manual)toast(m,true);
+  else toolsBannerShow([m],[[st('Check tools again'),()=>toolsLaunchCheck(true)],[st('Open External tools'),()=>{el('toolsBanner').hidden=true;tab('tools')}],[st('Not now'),()=>{el('toolsBanner').hidden=true}]]);
+  return}
  const bad=(s.tools||[]).filter(t=>toolRequired.includes(t.ID)&&t.Error);
  const open=()=>{el('toolsBanner').hidden=true;tab('tools')};
  const later=()=>{el('toolsBanner').hidden=true};
@@ -66,9 +96,11 @@ async function toolsLaunchCheck(manual){
   const groups=[...new Set(bad.map(t=>toolGroupOf(t.ID)))].filter(g=>toolGroupList().includes(g));
   const all=bad.length>=toolRequired.length;
   const lines=[st('Sail needs some tools to download video and audio, and they are not included in the download. Missing or not working: {tools}.').replace('{tools}',bad.map(t=>t.Name).join(', '))];
-  if(all)lines.push(st('Sail does not include these tools. Download them once and Sail keeps them up to date. Each file comes from the tool\'s official release page and is checked against its published checksum before it is used.'));
+  if(all&&!toolsLastError)lines.push(st('Sail does not include these tools. Download them once and Sail keeps them up to date. Each file comes from the tool\'s official release page and is checked against its published checksum before it is used.'));
+  if(toolsLastError)lines.unshift(st('The tools could not be downloaded: {v0}').replace('{v0}',toolsLastError),st('Check your internet connection, then press Try again.'));
+  if(s.supported!==false&&!toolsAutoTried&&!(state&&state.state&&state.state.NoAutoTools)){toolsAutoTried=true;toolsBannerShow([st('Setting up the video and audio tools. This happens once.')],[]);toolsInstallLatest(groups,s);return}
   const buttons=[];
-  if(s.supported!==false)buttons.push([st('Download tools'),()=>toolsInstallLatest(groups,s),'primary']);
+  if(s.supported!==false)buttons.push([toolsLastError?st('Try again'):st('Download tools'),()=>toolsInstallLatest(groups,s),'primary']);
   buttons.push([st('Check tools again'),()=>toolsLaunchCheck(true)],[st('Open External tools'),open],[st('Not now'),later]);
   toolsBannerShow(lines,buttons);return;
  }

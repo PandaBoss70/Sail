@@ -87,7 +87,7 @@ func TestSailCLIClientNoRedirectAndNoSecretLeak(t *testing.T) {
 }
 
 func TestSailCLIHelpAllLocalesAndNoEndpointNeeded(t *testing.T) {
-	for _, code := range []string{"ar", "en", "zh-CN", "es", "fr", "pt", "hi", "ru", "la", "es-419"} {
+	for _, code := range []string{"ar", "en", "zh-CN", "es", "fr", "pt", "hi", "ru", "la", "es-419", "de"} {
 		t.Setenv("SAIL_CLI_LANGUAGE", code)
 		var out, errOut bytes.Buffer
 		if exit := runSailCLI([]string{"help"}, &out, &errOut); exit != 0 || out.Len() == 0 || !strings.Contains(out.String(), "--sail-control") {
@@ -143,7 +143,7 @@ func TestSailCLIDiagnosticAndHelpCatalogCoverage(t *testing.T) {
 		t.Fatal(e)
 	}
 	pattern := regexp.MustCompile(`(?:errors.New|say)\("([^"\n]+)"\)`)
-	for _, code := range []string{"ar", "en", "zh-CN", "es", "fr", "pt", "hi", "ru", "la", "es-419"} {
+	for _, code := range []string{"ar", "en", "zh-CN", "es", "fr", "pt", "hi", "ru", "la", "es-419", "de"} {
 		raw, e := os.ReadFile(filepath.Join("locales", code+".json"))
 		if e != nil {
 			t.Fatal(e)

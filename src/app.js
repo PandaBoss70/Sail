@@ -665,14 +665,14 @@ async function refresh() {
     {const sb=el('addStream');if(sb){sb.style.display=state.streamAvailable?'':'none';if(sb.nextElementSibling)sb.nextElementSibling.style.display=state.streamAvailable?'':'none'}}
     const jobs = state.state.Jobs || [];
     el('edition').textContent = "";
-    el('version').textContent = state.version + ' · ' + state.platform;
+    el('version').textContent = state.version;
     el('count').textContent = SailLocale.entryCount(jobs.length);
     for(const [id,key] of [['startQueue','Start queue'],['pauseQueue','Hold after current']])el(id).textContent=st('Main queue')+': '+st(key);
-    el('queueState').textContent = st('Main queue')+': '+(state.state.QueuePaused ? st("Queue held. The current transfer can finish. Timed schedules remain armed.") : st("Main queue running. Each queue has its own concurrency limit."));
+    el('queueState').textContent = (state.state.QueuePaused ? st("Queue held. The current transfer can finish. Timed schedules remain armed.") : st("Main queue running. Each queue has its own concurrency limit."));
     el('add').disabled = false;
     el('startQueue').disabled = false;
     el('inspectVideo').disabled = false;for(const b of document.querySelectorAll('[data-toolbar-action]'))b.disabled=el(b.dataset.toolbarAction).disabled;
-    if(notificationsPending===null)el('showNotifications').checked=!state.state.HideNotifications;if(startDialogPending===null)el('startDialog').checked=!state.state.SkipStartDialog;if(dupPending===null)el('duplicateLinks').value=state.state.DuplicateLinks||'ask';
+    if(notificationsPending===null)el('showNotifications').checked=!state.state.HideNotifications;if(startDialogPending===null)el('startDialog').checked=!state.state.SkipStartDialog;if(autoToolsPending===null&&el('autoTools'))el('autoTools').checked=!state.state.NoAutoTools;if(dupPending===null)el('duplicateLinks').value=state.state.DuplicateLinks||'ask';
     if (!el('folder').dataset.loaded) {
  resetEditToken('settings');
       el('folder').value = state.state.Folder;
@@ -1302,6 +1302,8 @@ function renderQueues() {
     concurrency.max = 8;
     concurrency.value = qd.concurrent;
  const rememberQueue=()=>{qd.name=name.value;qd.folder=folder.value;qd.concurrent=concurrency.value;queueSettingsDrafts.set(q.ID,qd)};name.oninput=folder.oninput=concurrency.oninput=rememberQueue;
+    const runRow = text('div', 'actions', ''), schedRow = text('div', 'actions', '');
+    card.append(runRow);
     for (const [label, input] of [[st("Name"), name], [st("Default destination for new jobs"), folder], [st("Simultaneous files"), concurrency]]) {
       card.append(text('label', '', label), input);
     }
@@ -1309,18 +1311,19 @@ function renderQueues() {
     const row = text('div', 'actions', '');
     button(row,st('Apply'),()=>jobSettingsTransaction('queue-'+q.ID,card,async()=>{const r=await action('managed-queue',{ExpectedSettingsToken:editToken('managed-queue:'+q.ID),Action:'save',ID:q.ID,Name:q.ID==='main'&&name.value===queueName(q)?q.Name:name.value,Folder:folder.value,Concurrent:Number(concurrency.value)});if(r){resetEditToken('managed-queue:'+q.ID);queueSettingsDrafts.delete(q.ID);await refresh()}}));
  button(row,st('Default'),()=>{folder.value=state.state.Folder;concurrency.value='1';rememberQueue()});button(row,st('Cancel'),()=>{resetEditToken('managed-queue:'+q.ID);const saved=state.state.Queues.find(x=>x.ID===q.ID);name.value=queueName(saved);folder.value=saved.Folder;concurrency.value=saved.Concurrent;rememberQueue()});
+    card.append(row);
     {const sl=document.createElement('input');sl.type='number';sl.min=0;sl.max=1048576;sl.step=1;sl.value=String(Math.round((q.SpeedLimit||0)/1024));
-     const sr=text('div','actions','');button(sr,st('Apply'),async()=>{try{await api('queue-speed',{ID:q.ID,QueueSpeedLimit:Math.round(Number(sl.value)*1024)});await refresh()}catch(e){toast(SailLocale.errorText(e.message),true)}});
+     const sr=text('div','actions','');button(sr,st('Apply speed limit'),async()=>{try{await api('queue-speed',{ID:q.ID,QueueSpeedLimit:Math.round(Number(sl.value)*1024)});await refresh()}catch(e){toast(SailLocale.errorText(e.message),true)}});
      card.append(text('label','',st('Queue speed limit in KB/s, 0 for no limit')),sl,sr)}
-    button(row, st("Start queue"), () => action('managed-queue', {
+    button(runRow, st("Start queue"), () => action('managed-queue', {
       Action: 'start',
       ID: q.ID
     }), 'primary');
-    button(row, st("Hold after active files"), () => action('managed-queue', {
+    button(runRow, st("Hold after active files"), () => action('managed-queue', {
       Action: 'hold',
       ID: q.ID
     }));
-    button(row, st("Stop active files"), () => {
+    button(runRow, st("Stop active files"), () => {
       if (confirm(st("Pause active files in this queue and hold it? Partial data will be kept."))) action('managed-queue', {
         Action: 'stop',
         ID: q.ID
@@ -1328,8 +1331,8 @@ function renderQueues() {
     });
     const time = document.createElement('input');
     time.type = 'datetime-local';
-    card.append(text('label', '', st("Scheduled start, local time")), time);
-    button(row, st("Schedule queue"), () => {
+    card.append(text('label', '', st("Scheduled start, local time")), time, schedRow);
+    button(schedRow, st("Schedule queue"), () => {
       const at = Math.floor(new Date(time.value).getTime() / 1000);
       if (!Number.isFinite(at)) {
         toast(st("Choose a future date and time"), true);
@@ -1341,13 +1344,12 @@ function renderQueues() {
         ScheduledAt: at
       });
     });
-    if (q.ID !== 'main') button(row, st("Delete empty queue"), () => {
+    if (q.ID !== 'main') button(runRow, st("Delete empty queue"), () => {
       if (confirm(st("Delete this empty queue? Files are never deleted."))) action('managed-queue', {
         Action: 'delete',
         ID: q.ID
       });
     }, 'danger');
-    card.append(row);
     const recurring=text('details','panel','');recurring.open=!!recurringOpen.get(q.ID);recurring.addEventListener('toggle',()=>recurringOpen.set(q.ID,recurring.open));recurring.append(text('summary','',st('Repeating queue schedule')));
     const policy=q.Recurring,config=policy?.Schedule||{};
     const enabled=document.createElement('input');enabled.type='checkbox';enabled.style.width='18px';enabled.checked=!!policy?.Enabled;
@@ -1436,6 +1438,8 @@ let compactPending=null,compactSeq=0,compactChain=Promise.resolve();
 let startDialogChain=Promise.resolve(),startDialogSeq=0,startDialogPending=null;
 let dupChain=Promise.resolve(),dupSeq=0,dupPending=null;
 el('duplicateLinks').onchange=()=>{const v=el('duplicateLinks').value,seq=++dupSeq;dupPending=v;dupChain=dupChain.then(()=>api('duplicate-links',{DuplicateLinks:v})).then(()=>{if(state.state)state.state.DuplicateLinks=v;if(seq===dupSeq)dupPending=null},e=>{if(seq===dupSeq){dupPending=null;toast(SailLocale.errorText(e.message),true);el('duplicateLinks').value=(state.state&&state.state.DuplicateLinks)||'ask'}})};
+let autoToolsPending=null;
+if (el('autoTools')) el('autoTools').onchange = async () => { const on = el('autoTools').checked; autoToolsPending = on; try { await api('auto-tools', { NoAutoTools: !on }); if (state.state) state.state.NoAutoTools = !on; } catch (e) { toast(SailLocale.errorText(e.message), true); el('autoTools').checked = !(state.state && state.state.NoAutoTools); } finally { autoToolsPending = null; } };
 let notificationsPending=null;
 el('showNotifications').onchange=async()=>{const show=el('showNotifications').checked;notificationsPending=show;try{await api('notifications',{HideNotifications:!show});if(state.state)state.state.HideNotifications=!show}catch(e){toast(SailLocale.errorText(e.message),true);el('showNotifications').checked=!(state.state&&state.state.HideNotifications)}finally{notificationsPending=null}};
 el('startDialog').onchange=()=>{const show=el('startDialog').checked,seq=++startDialogSeq;startDialogPending=show;startDialogChain=startDialogChain.then(()=>api('start-dialog',{SkipStartDialog:!show})).then(()=>{if(state.state)state.state.SkipStartDialog=!show;if(seq===startDialogSeq)startDialogPending=null},e=>{if(seq===startDialogSeq){startDialogPending=null;toast(SailLocale.errorText(e.message),true);el('startDialog').checked=!(state.state&&state.state.SkipStartDialog)}})};

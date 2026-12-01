@@ -48,7 +48,7 @@ func downloadToolAsset(ctx context.Context, id string, r ToolRelease, destinatio
 	if enc := resp.Header.Get("Content-Encoding"); enc != "" && enc != "identity" {
 		return errors.New("Unexpected external tool content encoding")
 	}
-	return saveToolDownload(resp.Body, destination, r.Size)
+	return saveToolDownload(toolProgressReader{resp.Body, id}, destination, r.Size)
 }
 func saveToolDownload(reader io.Reader, destination string, size int64) error {
 	if size <= 0 || size > 512<<20 {

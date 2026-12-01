@@ -4,11 +4,13 @@ import (
 	"debug/pe"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
 type ManagedToolSelection map[string]string
@@ -251,4 +253,39 @@ func validateManagedToolDirectory(group, dir string) error {
 		}
 	}
 	return nil
+}
+
+// openToolRegistryRepairable opens the registry even when a selected package is missing or damaged, so the tools check
+// can say which tool is damaged and the repair can install a fresh copy. Launching a tool still uses acquireVerified,
+// which checks every package before use. Metadata that cannot be read at all is moved aside (never deleted) and the
+// registry starts empty, which is the same outcome as "Restore bundled tools".
+func openToolRegistryRepairable(root string) (*ToolRegistry, error) {
+	if r, e := openToolRegistry(root); e == nil {
+		return r, nil
+	} else {
+		sailLogC("TOOLS", "tools registry did not open strictly: %v", e)
+	}
+	path := filepath.Join(root, "active.json")
+	r := &ToolRegistry{root: root, selected: ManagedToolSelection{}}
+	b, e := os.ReadFile(path)
+	valid := e == nil && len(b) <= 8192 && json.Unmarshal(b, &r.selected) == nil && r.selected != nil
+	if valid {
+		for group, id := range r.selected {
+			if toolProviders[group] == "" || !validManagedPackageID(id) {
+				valid = false
+			}
+		}
+	}
+	if valid {
+		return r, nil
+	}
+	if e := rejectToolReparse(root); e != nil {
+		return nil, e
+	}
+	backup := filepath.Join(root, fmt.Sprintf("quarantined-active-%d.json", time.Now().UnixNano()))
+	if e := os.Rename(path, backup); e != nil {
+		return nil, e
+	}
+	sailLogC("TOOLS", "unreadable tools metadata moved aside to %s", filepath.Base(backup))
+	return &ToolRegistry{root: root, selected: ManagedToolSelection{}}, nil
 }

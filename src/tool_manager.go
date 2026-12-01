@@ -244,9 +244,10 @@ func (a *App) toolsAPI(w http.ResponseWriter, r *http.Request) {
 	case "status":
 		statusStarted := time.Now()
 		defer func() { sailLogC("TOOLS", "tools: status answered in %d ms", time.Since(statusStarted).Milliseconds()) }()
-		rt, e := a.videoToolRuntime()
+		rt, snap, damaged, e := a.videoToolRuntimeForStatus()
 		if e != nil {
-			http.Error(w, "Managed video tools could not be verified. Existing downloads are unchanged.", 400)
+			sailLogC("TOOLS", "tools status: could not open the tools registry: %v", e)
+			http.Error(w, "Sail could not open its tools folder. Press Check tools again.", 400)
 			return
 		}
 		defer rt.release()
@@ -261,28 +262,30 @@ func (a *App) toolsAPI(w http.ResponseWriter, r *http.Request) {
 			for _, group := range []string{"yt-dlp", "deno", "ffmpeg", "m3u8dl"} {
 				retained[group] = reg.retained(group)
 			}
-			s, release := reg.acquire()
-			defer release()
-			for group, id := range s {
-				b, e := os.ReadFile(filepath.Join(reg.root, "packages", group, id, "receipt.dpapi"))
-				if e != nil {
-					http.Error(w, "Managed tool receipt unavailable", 400)
-					return
-				}
-				b, e = unprotectLocal(b)
-				if e != nil {
-					http.Error(w, "Managed tool receipt unavailable", 400)
-					return
+			for group, id := range snap {
+				if damaged[group] {
+					continue
 				}
 				var receipt ToolPackageReceipt
-				if json.Unmarshal(b, &receipt) != nil {
-					http.Error(w, "Invalid managed tool receipt", 400)
-					return
+				b, e := os.ReadFile(filepath.Join(reg.root, "packages", group, id, "receipt.dpapi"))
+				if e == nil {
+					b, e = unprotectLocal(b)
+				}
+				if e == nil {
+					e = json.Unmarshal(b, &receipt)
+				}
+				if e != nil {
+					damaged[group] = true
+					continue
 				}
 				selection[group] = receipt.Version
 			}
 		}
-		jsonOut(w, map[string]interface{}{"tools": localToolStatusesFor(r.Context(), rt), "platform": runtime.GOOS + "/" + runtime.GOARCH, "retained": retained, "selection": selection, "selectionToken": settingsToken(selection), "supported": runtime.GOOS == "windows" && runtime.GOARCH == "amd64"})
+		statuses := localToolStatusesFor(r.Context(), rt)
+		markDamagedToolStatuses(statuses, damaged)
+		jsonOut(w, map[string]interface{}{"tools": statuses, "platform": runtime.GOOS + "/" + runtime.GOARCH, "retained": retained, "selection": selection, "selectionToken": settingsToken(selection), "supported": runtime.GOOS == "windows" && runtime.GOARCH == "amd64"})
+	case "progress":
+		jsonOut(w, toolProgressSnapshot())
 	case "reset-bundled":
 		if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
 			http.Error(w, "Managed releases currently target Windows x64", 400)
@@ -344,10 +347,48 @@ func (a *App) toolsAPI(w http.ResponseWriter, r *http.Request) {
 		// While the stream tool is hidden (stream downloads off) the request cannot name it. A profile that already
 		// holds one keeps that entry unchanged instead of silently losing it.
 		if !streamBoundaryEnforced {
-			if id := current["m3u8dl"]; id != "" {
+			if id := current["m3u8dl"]; id != "" && !damagedManagedGroups(reg, ManagedToolSelection{"m3u8dl": id})["m3u8dl"] {
 				next["m3u8dl"] = id
 			}
 		}
+		// List what must be downloaded, with sizes, so the progress view is complete from the start.
+		fetched := map[string][]ToolRelease{}
+		var planGroups []string
+		planSizes := map[string]int64{}
+		for _, group := range []string{"yt-dlp", "deno", "ffmpeg", "m3u8dl"} {
+			version := q.Selection[group]
+			if version == "" {
+				continue
+			}
+			have := false
+			for _, local := range reg.retained(group) {
+				if local.Version == version {
+					have = true
+					break
+				}
+			}
+			if have {
+				continue
+			}
+			if rels, fe := fetchToolReleases(r.Context(), group); fe == nil {
+				fetched[group] = rels
+				for _, rel := range rels {
+					if rel.Version == version {
+						planGroups = append(planGroups, group)
+						planSizes[group] = rel.Size
+					}
+				}
+			}
+		}
+		toolProgressBegin(planGroups, planSizes)
+		progressErr := "Tools could not be installed"
+		defer func() {
+			if progressErr == "" {
+				toolProgressEnd("")
+			} else {
+				toolProgressEnd(progressErr)
+			}
+		}()
 		for _, group := range []string{"yt-dlp", "deno", "ffmpeg", "m3u8dl"} {
 			version := q.Selection[group]
 			if version == "" {
@@ -364,20 +405,26 @@ func (a *App) toolsAPI(w http.ResponseWriter, r *http.Request) {
 			if localFound {
 				continue
 			}
-			releases, e := fetchToolReleases(r.Context(), group)
-			if e != nil {
-				http.Error(w, e.Error(), 400)
-				return
+			releases, cached := fetched[group]
+			if !cached {
+				var e error
+				releases, e = fetchToolReleases(r.Context(), group)
+				if e != nil {
+					http.Error(w, e.Error(), 400)
+					return
+				}
 			}
 			found := false
 			for _, release := range releases {
 				if release.Version == version {
 					found = true
+					toolProgressSet(group, "downloading")
 					id, e := reg.installPackage(r.Context(), group, release)
 					if e != nil {
 						http.Error(w, e.Error(), 400)
 						return
 					}
+					toolProgressSet(group, "done")
 					next[group] = id
 					break
 				}
@@ -391,6 +438,7 @@ func (a *App) toolsAPI(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Verified packages were kept, but the profile was not changed. "+e.Error(), 409)
 			return
 		}
+		progressErr = ""
 		jsonOut(w, map[string]interface{}{"ok": true})
 	case "releases":
 		if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
@@ -425,4 +473,18 @@ func validateManagedToolSelection(sel map[string]string, streamEnabled bool) err
 		}
 	}
 	return nil
+}
+
+// markDamagedToolStatuses reports every tool of a damaged group as missing so the start check can repair it.
+func markDamagedToolStatuses(statuses []ToolStatus, damaged map[string]bool) {
+	for i := range statuses {
+		group := statuses[i].ID
+		if group == "ffprobe" {
+			group = "ffmpeg"
+		}
+		if damaged[group] {
+			statuses[i].Version = ""
+			statuses[i].Error = "Missing or damaged"
+		}
+	}
 }

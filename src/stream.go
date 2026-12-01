@@ -138,7 +138,7 @@ func (a *App) streamAdd(w http.ResponseWriter, rawURL, name string) {
 	}
 	rt, e := a.videoToolRuntime()
 	if e != nil {
-		http.Error(w, "Managed video tools could not be verified. Existing downloads are unchanged.", 400)
+		http.Error(w, "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.", 400)
 		return
 	}
 	defer rt.release()
@@ -173,7 +173,7 @@ func (a *App) streamDownload(ctx context.Context, j *Job) error {
 	}
 	rt, e := a.videoToolRuntime()
 	if e != nil {
-		return errors.New("Managed video tools could not be verified. Existing downloads are unchanged.")
+		return errors.New("Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.")
 	}
 	defer rt.release()
 	if _, e := os.Stat(rt.M3U8); e != nil {

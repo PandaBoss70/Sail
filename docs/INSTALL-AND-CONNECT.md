@@ -69,8 +69,8 @@ Sail keeps the link between restarts. You only need to copy and paste it again i
 
 - Click a download link in the browser. If Sail is running and connected, the extension hands it to Sail and cancels the browser's own copy. Sail opens a review window where you choose where to save it and press **Start now** or **Schedule**. Nothing is downloaded by Sail before you confirm.
 - If Sail is closed or not connected, the browser downloads the file normally.
-- A link that needs your sign-in (for example a private download): the extension gives Sail your browser's cookies for that site, Sail asks the site with them and downloads the file itself, following redirects. This works for links sent to Sail for review (build 6 and later) and for downloads the extension captured (build 3 and later). It was tested with local test servers on Linux, not with a real signed-in site on Windows.
-- If the website still refuses Sail's request (HTTP 401, 403, 404 or 410), Sail hands the file back to the browser automatically (links sent for review: build 5 and later; captured downloads: build 3 and later).
+- A link that needs your sign-in (for example a private download): the extension gives Sail your browser's cookies for that site, Sail asks the site with them and downloads the file itself, following redirects. This works for links sent to Sail for review and for downloads the extension captured. It was tested with local test servers on Linux, not with a real signed-in site on Windows.
+- If the website still refuses Sail's request (HTTP 401, 403, 404 or 410), Sail hands the file back to the browser automatically.
 - Removing downloads (**Remove entry**, **Remove selected entries**, **Clear list**) asks you to choose: remove only the list entries, which keeps every file, or remove the entries and delete files. Deleting asks you to confirm. Sail deletes only the finished file it saved for that download (and only if the file is still the same size) and its own partial and temporary files, and only in the download's own folders. A file that was already there, a file that changed, files Sail kept for review, folders and links are never deleted. Deleted files go straight away and Sail cannot restore them. Running, queued and waiting downloads must be paused or cancelled first. This is in build 6, tested on Linux only.
 - **Return to browser** in Sail sends a waiting download back to the browser by hand.
 - If your browser shows a Save As window for every download, turn off "Ask where to save each file" in the browser's download settings. A Save As window can still appear for a moment.
@@ -86,7 +86,7 @@ Sail keeps the link between restarts. You only need to copy and paste it again i
 | The extension disappeared or shows an error | The `Browser-Extension` folder was moved or deleted. Put it back, or load it again (step 3). |
 | Downloads still open in the browser | Make sure **Send new browser downloads to Sail** is ticked and you pressed **Apply**, and that the site is not on the extension's exclusion list. |
 | You installed a newer Sail build | Replace the contents of your `Browser-Extension` folder with the new one, then press the reload icon on the extension card in the extensions page. |
-| A download fails in Sail | Open the **Developer** page in Sail and choose **Copy log** (private links, tokens and passwords are hidden). |
+| A download fails in Sail | Open the **Developer Log** page in Sail and choose **Copy log** (private links, tokens, passwords and your user name in folder paths are hidden; file, folder and site names are not, so review it before sharing and send it privately). |
 
 ## 6. Update and remove
 
@@ -96,4 +96,4 @@ Sail keeps the link between restarts. You only need to copy and paste it again i
 
 ## 7. Report a problem
 
-Open an issue on the repository. Include a screenshot, your Windows version (10 or 11), what you were doing just before, and the log from **Developer**, **Copy log**. Do not post personal files or links that contain passwords.
+Open an issue on the repository. Include a screenshot, your Windows version (10 or 11), what you were doing just before, and the log from **Developer Log**, **Copy log**. Do not post personal files or links that contain passwords.

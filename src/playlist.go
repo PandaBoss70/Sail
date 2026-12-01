@@ -251,7 +251,7 @@ func (a *App) playlistInfo(w http.ResponseWriter, r *http.Request) {
 	defer func() { a.mu.Lock(); a.quotaExternalOperations--; a.mu.Unlock() }()
 	rt, e := a.videoToolRuntime()
 	if e != nil {
-		http.Error(w, "Managed video tools could not be verified. Existing downloads are unchanged.", 400)
+		http.Error(w, "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.", 400)
 		return
 	}
 	defer rt.release()
@@ -421,7 +421,7 @@ func (a *App) playlistWorker(ctx context.Context, run *PlaylistRun, ins playlist
 	rt, e := a.videoToolRuntime()
 	if e != nil {
 		for _, it := range items {
-			fail(ins.Entries[it.Index].Title, "Managed video tools could not be verified. Existing downloads are unchanged.")
+			fail(ins.Entries[it.Index].Title, "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.")
 		}
 		return
 	}

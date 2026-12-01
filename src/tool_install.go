@@ -5,7 +5,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // installPackage adds immutable verified files only. It never changes active.json.
@@ -64,13 +66,15 @@ func (r *ToolRegistry) installPackageWith(ctx context.Context, group string, rel
 		if e = r.validatePackagePath(group, rel.SHA256); e != nil {
 			return "", e
 		}
-		if e = verifyToolPackageReceipt(group, rel.SHA256, dest); e != nil {
-			return "", e
+		if verifyToolPackageReceipt(group, rel.SHA256, dest) == nil && validateManagedToolDirectory(group, dest) == nil {
+			return rel.SHA256, nil
 		}
-		if e = validateManagedToolDirectory(group, dest); e != nil {
-			return "", e
+		// The folder exists but a file is missing or changed. Move it aside (nothing is deleted) and install a fresh verified copy.
+		aside := filepath.Join(parent, ".damaged-"+strconv.FormatInt(time.Now().UnixNano(), 10))
+		if e = os.Rename(dest, aside); e != nil {
+			return "", errors.New("A damaged tool folder could not be replaced. Close other programs that use it and try again")
 		}
-		return rel.SHA256, nil
+		sailLogC("TOOLS", "damaged %s package moved aside before a fresh install", group)
 	} else if !os.IsNotExist(e) {
 		return "", e
 	}

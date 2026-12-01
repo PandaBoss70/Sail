@@ -139,7 +139,7 @@ func runSailCLI(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(out, "--sail-control start-queue [--queue ID]")
 		fmt.Fprintln(out, say("Review is the default and starts no download. A refused command may leave a pending review entry. No automatic app launch, shutdown or network disconnect."))
 		fmt.Fprintln(out, say("Queue mode holds only the new entry and preserves queue running state. Start-queue mode starts the selected queue and can launch its other files. Inspect pending entries before retrying an uncertain command. URL arguments may remain in shell history; SAIL_ENDPOINT is inherited by child processes."))
-		fmt.Fprintln(out, "SAIL_CLI_LANGUAGE: ar en zh-CN es fr pt hi ru la es-419")
+		fmt.Fprintln(out, "SAIL_CLI_LANGUAGE: ar en zh-CN es fr pt hi ru la es-419 de")
 		return 0
 	}
 	c, e := parseSailCLI(args)

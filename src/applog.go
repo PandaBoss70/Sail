@@ -24,7 +24,34 @@ var (
 	maskQuery = regexp.MustCompile(`(https?://[^\s?"'<>]+)\?[^\s"'<>]*`)
 	maskUser  = regexp.MustCompile(`(://)[^/\s@:]+(:[^/\s@]*)?@`)
 	maskKV    = regexp.MustCompile(`(?i)\b(password|passwd|token|secret|cookie|authorization|apikey|api_key|key)(=|:\s*)[^\s,;&"']+`)
+	// Extra masking (only ever hides more): quoted values, auth headers, whole cookie headers, spaced passwords and user names in paths.
+	maskQuotedD  = regexp.MustCompile(`(?i)(["']?\b(?:password|passwd|token|secret|cookie|authorization|apikey|api_key|key|access_token|refresh_token|client_secret)["']?\s*[:=]\s*)"(?:[^"\\]|\\.)*"`)
+	maskQuotedS  = regexp.MustCompile(`(?i)(["']?\b(?:password|passwd|token|secret|cookie|authorization|apikey|api_key|key|access_token|refresh_token|client_secret)["']?\s*[:=]\s*)'[^']*'`)
+	maskAuth     = regexp.MustCompile(`(?i)\b((?:proxy-)?auth(?:orization)?\s*[:=]\s*)(?:(?:bearer|basic|digest|negotiate)\s+)?[^\s,;"']+`)
+	maskBearer   = regexp.MustCompile(`(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]{16,}`)
+	maskCookieHd = regexp.MustCompile(`(?i)\b((?:set-)?cookie\s*:\s*)[^\r\n]+`)
+	maskPassRest = regexp.MustCompile(`(?i)\b(password|passwd)(\s*[:=]\s*)[^\r\n"']+`)
+	maskWinUser  = regexp.MustCompile(`(?i)\b([A-Z]:[\\/]+Users[\\/]+)[^\\/"'<>|:*?\r\n]+`)
+	maskUnixUser = regexp.MustCompile(`(/(?:home|Users)/)[^/\s"'<>:]+`)
+	osUserOnce   sync.Once
+	osUserMask   *regexp.Regexp
 )
+
+// osUserRegexp matches the signed-in account name anywhere in a line, so it is hidden even outside a Users or home path.
+func osUserRegexp() *regexp.Regexp {
+	osUserOnce.Do(func() {
+		name := os.Getenv("USERNAME")
+		if name == "" {
+			name = os.Getenv("USER")
+		}
+		low := strings.ToLower(name)
+		if len(name) < 3 || low == "root" || low == "admin" || low == "administrator" || low == "user" {
+			return
+		}
+		osUserMask = regexp.MustCompile(`(?i)\b` + regexp.QuoteMeta(name) + `\b`)
+	})
+	return osUserMask
+}
 
 func setAppLogDir(dir string) {
 	appLogMu.Lock()
@@ -32,9 +59,20 @@ func setAppLogDir(dir string) {
 	appLogMu.Unlock()
 }
 
-// maskSecrets removes private links, tokens and credentials from a log line.
+// maskSecrets removes private links, tokens, credentials and account names in paths from a log line. File names, folder names, host names and e-mail addresses are kept.
 func maskSecrets(s string) string {
 	s = maskUser.ReplaceAllString(s, "${1}***@")
+	s = maskQuotedD.ReplaceAllString(s, `${1}"***"`)
+	s = maskQuotedS.ReplaceAllString(s, `${1}'***'`)
+	s = maskCookieHd.ReplaceAllString(s, "${1}***")
+	s = maskAuth.ReplaceAllString(s, "${1}***")
+	s = maskBearer.ReplaceAllString(s, "${1} ***")
+	s = maskPassRest.ReplaceAllString(s, "${1}${2}***")
+	s = maskWinUser.ReplaceAllString(s, "${1}<user>")
+	s = maskUnixUser.ReplaceAllString(s, "${1}<user>")
+	if re := osUserRegexp(); re != nil {
+		s = re.ReplaceAllString(s, "<user>")
+	}
 	s = maskQuery.ReplaceAllString(s, "${1}?(query hidden)")
 	s = maskKV.ReplaceAllString(s, "${1}${2}***")
 	s = maskHex.ReplaceAllString(s, "(hidden)")

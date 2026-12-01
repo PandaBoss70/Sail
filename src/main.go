@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -121,6 +122,9 @@ var categoriesUIJS []byte
 
 //go:embed dynamic_ui.js
 var dynamicUIJS []byte
+
+//go:embed settings_layout_ui.js
+var settingsLayoutUIJS []byte
 
 //go:embed app.js
 var appJS []byte
@@ -274,6 +278,8 @@ type State struct {
 	// SkipStartDialog: when true, a download captured from the browser is queued and started without opening the review dialog.
 	// A name or destination conflict, or any refusal, still opens the dialog. Default false (the dialog is shown).
 	SkipStartDialog bool
+	// NoAutoTools: when true Sail does not download the video and audio tools by itself when they are missing. Default false (it does).
+	NoAutoTools bool
 	// DuplicateLinks: how a batch handles a link already in the list. "" or "ask" refuses and asks you to edit; "skip" leaves those links out; "rename" adds them under a new unused file name.
 	DuplicateLinks      string
 	ListAppearance      *DownloadListAppearance
@@ -1189,8 +1195,13 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		a.mu.Lock()
 		language := a.state.Language
+		theme := a.state.Theme
 		a.mu.Unlock()
-		w.Write(localizedHelp(helpPage, language))
+		page := localizedHelp(helpPage, language)
+		if theme == "light" || theme == "system" {
+			page = bytes.Replace(page, []byte("<html "), []byte("<html data-theme=\""+theme+"\" "), 1)
+		}
+		w.Write(page)
 		return
 	}
 	if route == "batch_ui.js" && r.Method == "GET" {
@@ -1321,6 +1332,11 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 	if route == "categories_ui.js" && r.Method == "GET" {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Write(categoriesUIJS)
+		return
+	}
+	if route == "settings_layout_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(settingsLayoutUIJS)
 		return
 	}
 	if route == "dynamic_ui.js" && r.Method == "GET" {
@@ -1820,6 +1836,7 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		Theme                                                         string
 		CompactReview                                                 *bool
 		SkipStartDialog                                               *bool
+		NoAutoTools                                                   *bool
 		HideNotifications                                             *bool
 		NoAutoUpdateCheck                                             *bool
 		DuplicateLinks                                                *string
@@ -2201,6 +2218,20 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		notificationsHidden.Store(a.state.HideNotifications)
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "auto-tools":
+		if q.NoAutoTools == nil {
+			fail(errors.New("Choose whether Sail downloads the tools by itself"))
+			return
+		}
+		old := a.state.NoAutoTools
+		a.state.NoAutoTools = *q.NoAutoTools
+		if e := a.save(); e != nil {
+			a.state.NoAutoTools = old
+			fail(e)
+			return
+		}
 		jsonOut(w, map[string]bool{"ok": true})
 		return
 	case "start-dialog":

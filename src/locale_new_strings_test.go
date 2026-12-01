@@ -36,7 +36,7 @@ func TestNewStringsAreTranslatedInEveryLocale(t *testing.T) {
 		"Enter the proxy as http://, socks5:// or socks5h:// with a host name and port, without login details",
 	}
 	for _, dir := range []string{"locales", "extension/locales"} {
-		for _, loc := range []string{"ar", "es", "es-419", "fr", "hi", "la", "pt", "ru", "zh-CN"} {
+		for _, loc := range []string{"ar", "es", "es-419", "fr", "hi", "la", "pt", "ru", "zh-CN", "de"} {
 			raw, e := os.ReadFile(filepath.Join(dir, loc+".json"))
 			if e != nil {
 				t.Fatal(e)
@@ -77,7 +77,7 @@ func TestTranslatedKeyListStaysTranslated(t *testing.T) {
 		t.Fatal("key list missing or too short")
 	}
 	for _, dir := range []string{"locales", "extension/locales"} {
-		for _, loc := range []string{"ar", "es", "es-419", "fr", "hi", "la", "pt", "ru", "zh-CN"} {
+		for _, loc := range []string{"ar", "es", "es-419", "fr", "hi", "la", "pt", "ru", "zh-CN", "de"} {
 			b, _ := os.ReadFile(filepath.Join(dir, loc+".json"))
 			m := map[string]string{}
 			if json.Unmarshal(b, &m) != nil {

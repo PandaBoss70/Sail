@@ -19,7 +19,7 @@ func TestNoGuestInvitationWording(t *testing.T) {
 	}
 	for _, dir := range []string{"locales", "extension/locales"} {
 		files, _ := filepath.Glob(filepath.Join(dir, "*.json"))
-		if len(files) != 10 {
+		if len(files) != 11 {
 			t.Fatal("locale files missing in", dir)
 		}
 		for _, f := range files {

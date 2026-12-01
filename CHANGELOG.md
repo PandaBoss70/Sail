@@ -2,6 +2,25 @@
 
 Version numbers only.
 
+## 0.8.2 Beta build 2
+
+### Highlights
+- Settings is regrouped: the options you use most are first and the rest are folded under "More details". Apply, Default and Cancel stay in view at the bottom of the page.
+- The video and audio tools show a progress bar while they download, and a switch in Settings (Download the video and audio tools automatically when they are missing) lets you turn the automatic download off. It is on by default. With it off, the Download tools button in the banner and the External tools tab still work.
+- The Download video button in the browser can be closed with the x: for this video, for this site, or everywhere. Hidden sites are listed in the extension popup with Show again.
+
+### Also
+- The last tab is now called Developer Log. It starts with a note to review the log before sharing it, and the log text is shown on request. The log hides more private data: Authorization and cookie headers, passwords, tokens in quoted values and your user name in folder paths. File, folder and site names are not hidden.
+- Help follows the dark theme and its text is updated in all ten languages.
+- Queues: the run controls (start, hold, stop, schedule) are separated from the speed limit, whose button now reads Apply speed limit.
+- Batch links and Browser connection fold their long text; the manual link history starts closed; the version is shown once at the end of the page.
+- About: new tagline, in all ten languages.
+
+### Also fixed and added
+- Fixed: if a video tool file or folder (even the whole tools folder) is deleted or damaged, Sail now says so, recreates the folders and downloads the tools again by itself (when the automatic download switch is on). Check tools again repairs it.
+- Added German (Deutsch) as a full language, in the app and in the browser extension.
+- The language picker is ordered by how widely each language is spoken, with Arabic first.
+
 ## 0.8.2 Beta build 1
 
 ### Highlights

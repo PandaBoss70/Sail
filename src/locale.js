@@ -1,6 +1,7 @@
 /* Explicit catalog localization. Never translates user-supplied text. */
 (function(g){'use strict';if(g.SailLocale)return;
-const names={ar:'العربية',en:'English','zh-CN':'简体中文',es:'Español',fr:'Français',pt:'Português',hi:'हिन्दी',ru:'Русский',la:'Latina','es-419':'Español (Latinoamérica)'};
+// Language picker order: Arabic first, then by how widely the language is spoken.
+const names={ar:'العربية',en:'English','zh-CN':'简体中文',hi:'हिन्दी',es:'Español','es-419':'Español (Latinoamérica)',fr:'Français',pt:'Português',ru:'Русский',de:'Deutsch',la:'Latina'};
 const extension=typeof chrome!=='undefined'&&chrome.runtime&&chrome.storage;
 let lang='en',dict={},base='',ready=false,loading=null;
 

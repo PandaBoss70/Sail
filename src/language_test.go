@@ -19,7 +19,7 @@ func TestLanguagePersistenceAndIsolation(t *testing.T) {
 	a.host = "127.0.0.1:1234"
 	folder := a.state.Folder
 	key := append([]byte{}, a.private...)
-	for _, code := range []string{"ar", "en", "zh-CN", "es", "fr", "pt", "hi", "ru", "la", "es-419"} {
+	for _, code := range []string{"ar", "en", "zh-CN", "es", "fr", "pt", "hi", "ru", "la", "de", "es-419"} {
 		body, _ := json.Marshal(map[string]string{"Language": code})
 		r := httptest.NewRequest("POST", "http://127.0.0.1:1234/"+a.token+"/language", bytes.NewReader(body))
 		r.Header.Set("X-Sail", "1")

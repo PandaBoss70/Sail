@@ -113,7 +113,7 @@ The full guide is [docs/INSTALL-AND-CONNECT.md](docs/INSTALL-AND-CONNECT.md). Th
 
 ## Reporting a problem
 
-Open an issue and include: a screenshot, your Windows version (10 or 11), what you were doing just before, and when it happened if the program closed or stopped responding. Do not post personal files or links that contain passwords. In Sail, open the **Developer** page and choose **Copy log**. Private links, tokens and passwords are hidden in it.
+Open an issue and include: a screenshot, your Windows version (10 or 11), what you were doing just before, and when it happened if the program closed or stopped responding. Do not post personal files or links that contain passwords. In Sail, open the **Developer Log** page and choose **Copy log**. Private links, tokens, passwords and your user name in folder paths are hidden in it. File names, folder names and site names are not, so read it before you share it and send it privately, not in a public channel.
 
 ## We need developers
 
