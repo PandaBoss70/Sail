@@ -1108,9 +1108,10 @@ el('updateCheck').onclick=async()=>{
   el('updateStatus').textContent=st('Checking for updates...');updateButtons(true,false);updateShowVersion();
   try{
     const r=await api('sail-update',{Action:'check'});
-    updateLatest=r.outcome==='newer'?r:null;
+    updateLatest=r.outcome==='newer'&&!r.releaseOnly?r:null;
+    el('updateRelease').hidden=!(r.outcome==='newer'&&r.releaseOnly);
     const t=el('updateStatus');
-    if(r.outcome==='newer')updateShowDialog(r);
+    if(r.outcome==='newer'&&!r.releaseOnly)updateShowDialog(r);
     if(r.outcome==='newer')t.textContent=st('A newer version is available: {latest}. This version: {version}.').replace('{latest}',r.latest.version).replace('{version}',r.current)+(r.latest.size?' ('+size(r.latest.size)+')':'');
     else if(r.outcome==='pending')t.textContent=st('Version {v0} is published, but its package is not ready or cannot be verified yet. Nothing to download. Try again later.',{v0:r.pendingVersion});
     else if(r.outcome==='nopackage')t.textContent=st('Version {v0} is published, but it has no package Sail can verify yet. Try again later.',{v0:r.pendingVersion});
@@ -1168,9 +1169,9 @@ async function updateAutoCheck(){
   try{
     const r=await api('sail-update',{Action:'check',Auto:true});
     if(r.skipped||r.outcome!=='newer')return;
-    updateLatest=r;updateShowVersion();updateButtons(false,false);
+    updateLatest=r.releaseOnly?null:r;el('updateRelease').hidden=!r.releaseOnly;updateShowVersion();updateButtons(false,false);
     el('updateStatus').textContent=st('A newer version is available: {latest}. This version: {version}.').replace('{latest}',r.latest.version).replace('{version}',r.current)+(r.latest.size?' ('+size(r.latest.size)+')':'');
-    if(r.latest.tag!==updateDismissed&&!document.querySelector('dialog[open]'))updateShowDialog(r);
+    if(!r.releaseOnly&&r.latest.tag!==updateDismissed&&!document.querySelector('dialog[open]'))updateShowDialog(r);
   }catch(e){}
 }
 setTimeout(updateAutoCheck,6000);setInterval(updateAutoSync,1500);
@@ -1208,6 +1209,7 @@ async function updateNotice(){
   else if(n.kind==='rolledback')toast(st('The update to {to} did not work and was undone. You are using {from} again. Reason: {reason}',{to:n.to,from:n.from,reason:SailLocale.errorText(n.reason)}),true);
 }
 setTimeout(updateNotice,2500);
+el('updateRelease').onclick=async()=>{try{await api('sail-update',{Action:'open-release'})}catch(e){toast(SailLocale.errorText(e.message),true)}};
 el('updateOpen').onclick=async()=>{try{await api('sail-update',{Action:'open-folder'})}catch(e){toast(SailLocale.errorText(e.message),true)}};
 for(const b of document.querySelectorAll('[data-tab="about"]'))b.addEventListener('click',updateShowVersion);
 

@@ -2714,7 +2714,15 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, map[string]bool{"ok": true})
 		return
 	case "browser-help":
-		if e := openFolder(filepath.Join(executableDir(), "Browser-Extension")); e != nil {
+		ext := filepath.Join(executableDir(), "Browser-Extension")
+		if runtime.GOOS == "darwin" {
+			var e error
+			if ext, e = extensionFolderForUser(a.dir); e != nil {
+				fail(e)
+				return
+			}
+		}
+		if e := openFolder(ext); e != nil {
 			fail(e)
 			return
 		}
@@ -2739,6 +2747,13 @@ func openBrowser(s string) error {
 		quietProcess(cmd)
 		return cmd.Start()
 	}
+	if runtime.GOOS == "darwin" {
+		cmd := exec.Command("/usr/bin/open", s)
+		if e := cmd.Start(); e != nil {
+			return e
+		}
+		go cmd.Wait()
+	}
 	return nil
 }
 func openFolder(s string) error {
@@ -2753,6 +2768,16 @@ func openFolder(s string) error {
 		}
 		go cmd.Wait()
 		return nil
+	}
+	if runtime.GOOS == "darwin" {
+		if st, e := os.Stat(s); e != nil || !st.IsDir() {
+			return errors.New("The folder was not found.")
+		}
+		cmd := exec.Command("/usr/bin/open", s)
+		if e := cmd.Start(); e != nil {
+			return e
+		}
+		go cmd.Wait()
 	}
 	return nil
 }

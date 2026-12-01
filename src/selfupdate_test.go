@@ -25,17 +25,17 @@ func TestSelectSailRelease(t *testing.T) {
 		relFor("nightly", "Sail-x-Portable.zip", d),
 	}
 	raw[1].Assets[0].URL = "https://evil.example/Sail-0.8.2-Beta-Build9-Portable.zip"
-	rel, newer, ok := selectSailRelease(raw)
+	rel, newer, ok := selectSailReleaseFor(raw, "windows")
 	if !ok || rel.Tag != "v0.8.0-beta.6" || newer {
 		t.Fatal("untrusted or unverifiable releases must be skipped", rel.Tag, newer, ok)
 	}
 	raw[1].Assets[0].URL = "https://github.com/" + sailRepo + "/releases/download/v0.8.2-beta.9/Sail-0.8.2-Beta-Build9-Portable.zip"
-	rel, newer, ok = selectSailRelease(raw)
+	rel, newer, ok = selectSailReleaseFor(raw, "windows")
 	if !ok || rel.Tag != "v0.8.2-beta.9" || !newer || rel.SumsURL == "" {
 		t.Fatal(rel.Tag, newer, ok)
 	}
 	raw[1].Draft = true
-	if rel, _, _ = selectSailRelease(raw); rel.Tag != "v0.8.0-beta.6" {
+	if rel, _, _ = selectSailReleaseFor(raw, "windows"); rel.Tag != "v0.8.0-beta.6" {
 		t.Fatal("draft used")
 	}
 	// Final release beats betas; a lower build is not newer.
@@ -108,5 +108,26 @@ func TestFirstBetaTagWithoutBuildNumberIsRecognized(t *testing.T) {
 	}
 	if w, _ := sailTagParts("v0.8.1-beta.2"); !sailPartsNewer(w, v) {
 		t.Fatal("build 2 must be newer than the first package")
+	}
+}
+
+func TestSailAssetPatternDarwin(t *testing.T) {
+	d := "sha256:" + strings.Repeat("ab", 32)
+	tag := "v0.9.0"
+	base := "https://github.com/" + sailRepo + "/releases/download/" + tag + "/"
+	r := sailProviderRelease{Tag: tag, Page: "https://github.com/" + sailRepo + "/releases/tag/" + tag, Assets: []toolReleaseAsset{
+		{Name: "Sail-0.9.0-Portable.zip", URL: base + "Sail-0.9.0-Portable.zip", Digest: d, Size: 1000},
+		{Name: "Sail-0.9.0-mac.dmg", URL: base + "Sail-0.9.0-mac.dmg", Digest: d, Size: 1000},
+	}}
+	rel, _, ok := selectSailReleaseFor([]sailProviderRelease{r}, "darwin")
+	if !ok || rel.Asset != "Sail-0.9.0-mac.dmg" {
+		t.Fatal(rel.Asset, ok)
+	}
+	rel, _, ok = selectSailReleaseFor([]sailProviderRelease{r}, "windows")
+	if !ok || rel.Asset != "Sail-0.9.0-Portable.zip" {
+		t.Fatal(rel.Asset, ok)
+	}
+	if sailAssetPatternFor("darwin").MatchString("Sail-0.9.0-Portable.zip") || sailAssetPatternFor("windows").MatchString("Sail-0.9.0-mac.dmg") {
+		t.Fatal("patterns must not cross")
 	}
 }

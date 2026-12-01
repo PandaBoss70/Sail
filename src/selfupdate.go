@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,7 +31,20 @@ const sailRepo = "PandaBoss70/Sail"
 const maxUpdateSize = 1 << 30
 
 var sailTagPattern = regexp.MustCompile(`^v([0-9]+)\.([0-9]+)\.([0-9]+)(-beta(?:\.([0-9]+))?)?$`)
-var sailAssetPattern = regexp.MustCompile(`^Sail-[0-9A-Za-z.\-]+-Portable\.zip$`)
+var sailZipAssetPattern = regexp.MustCompile(`^Sail-[0-9A-Za-z.\-]+-Portable\.zip$`)
+var sailDmgAssetPattern = regexp.MustCompile(`^Sail-[0-9A-Za-z.\-]+-mac\.dmg$`)
+
+// sailAssetPatternFor names the package a release carries for an operating system: the portable ZIP, or the DMG on macOS.
+func sailAssetPatternFor(goos string) *regexp.Regexp {
+	if goos == "darwin" {
+		return sailDmgAssetPattern
+	}
+	return sailZipAssetPattern
+}
+
+// sailCanInstallUpdate is false on macOS: the app is replaced by the user from the DMG, so the update check offers the
+// release page only and Sail never downloads or installs a package there.
+func sailCanInstallUpdate(goos string) bool { return goos != "darwin" }
 
 type SailRelease struct {
 	Tag     string `json:"tag"`
@@ -103,6 +117,11 @@ func trustedSailAssetURL(raw, tag string) bool {
 // selectSailRelease returns the newest published release (draft releases are ignored) that carries a portable ZIP
 // whose SHA-256 GitHub records, and whether it is newer than this build.
 func selectSailRelease(raw []sailProviderRelease) (SailRelease, bool, bool) {
+	return selectSailReleaseFor(raw, runtime.GOOS)
+}
+
+func selectSailReleaseFor(raw []sailProviderRelease, goos string) (SailRelease, bool, bool) {
+	pattern := sailAssetPatternFor(goos)
 	var best SailRelease
 	var bestParts [4]int
 	found := false
@@ -118,7 +137,7 @@ func selectSailRelease(raw []sailProviderRelease) (SailRelease, bool, bool) {
 			}
 			digest := strings.TrimPrefix(a.Digest, "sha256:")
 			b, e := hex.DecodeString(digest)
-			if sailAssetPattern.MatchString(a.Name) && trustedSailAssetURL(a.URL, r.Tag) && strings.HasPrefix(a.Digest, "sha256:") && e == nil && len(b) == 32 && a.Size > 0 && a.Size <= maxUpdateSize {
+			if pattern.MatchString(a.Name) && trustedSailAssetURL(a.URL, r.Tag) && strings.HasPrefix(a.Digest, "sha256:") && e == nil && len(b) == 32 && a.Size > 0 && a.Size <= maxUpdateSize {
 				rel.Asset, rel.URL, rel.SHA256, rel.Size = a.Name, a.URL, digest, a.Size
 			}
 		}
@@ -333,8 +352,25 @@ func (a *App) sailUpdateAPI(w http.ResponseWriter, r *http.Request) {
 			// A newer release exists, but its package is missing or cannot be verified yet.
 			outcome = "pending"
 		}
-		jsonOut(w, map[string]interface{}{"current": fullVersion(), "latest": rel, "newer": newer, "outcome": outcome, "pendingVersion": strings.TrimPrefix(newestTag, "v")})
+		jsonOut(w, map[string]interface{}{"current": fullVersion(), "latest": rel, "newer": newer, "outcome": outcome, "pendingVersion": strings.TrimPrefix(newestTag, "v"), "releaseOnly": !sailCanInstallUpdate(runtime.GOOS)})
+	case "open-release":
+		sailUpdate.Lock()
+		page := sailUpdate.Checked.Page
+		sailUpdate.Unlock()
+		if !strings.HasPrefix(page, "https://github.com/"+sailRepo+"/releases/") {
+			http.Error(w, "Check for updates first.", 400)
+			return
+		}
+		if e := openBrowser(page); e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
 	case "download":
+		if !sailCanInstallUpdate(runtime.GOOS) {
+			http.Error(w, "Sail updates on this Mac from the release page.", 400)
+			return
+		}
 		sailUpdate.Lock()
 		rel := sailUpdate.Checked
 		fresh := time.Since(sailUpdate.CheckedAt) < 30*time.Minute
@@ -369,6 +405,10 @@ func (a *App) sailUpdateAPI(w http.ResponseWriter, r *http.Request) {
 	case "notice":
 		jsonOut(w, map[string]interface{}{"notice": updaterNotice})
 	case "install":
+		if !sailCanInstallUpdate(runtime.GOOS) {
+			http.Error(w, "Sail updates on this Mac from the release page.", 400)
+			return
+		}
 		token, e := a.updaterInstall(q.Tag)
 		if e != nil {
 			http.Error(w, e.Error(), 400)
