@@ -2821,6 +2821,20 @@ func main() {
 	if e != nil {
 		log.Fatal(e)
 	}
+	// macOS: the single-instance lock is in the data folder (a no-op elsewhere; Windows took its mutex above).
+	releaseDir, e := singleInstanceIn(base)
+	if e != nil {
+		if errors.Is(e, errAlreadyRunning) {
+			desktopMessage(e.Error())
+			fmt.Println(e)
+			if macHost() {
+				os.Exit(hostExitAlreadyRunning)
+			}
+			return
+		}
+		log.Fatal(e)
+	}
+	defer releaseDir()
 	setAppLogDir(base)
 	sailLogC("APP", "Sail %s starting. %s/%s, data folder %s, program folder %s", fullVersion(), runtime.GOOS, runtime.GOARCH, base, executableDir())
 	a, e := newApp(base)

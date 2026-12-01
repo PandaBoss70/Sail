@@ -23,9 +23,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Startup
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // The same app opened from a second place (the DMG and Applications) is a second process. Hand over to the copy
+        // that is already running and leave quietly, before a second engine is started.
+        if let other = Self.otherRunningSail() {
+            quitQuietly(showing: other)
+            return
+        }
         NSApp.mainMenu = buildMainMenu()
         setUpStatusItem()
         startEngine()
+    }
+
+    // Another running process with this app's bundle identifier, if any. A development run of the bare host binary has
+    // no bundle identifier and skips this; the engine's data-folder lock still stops a second engine.
+    private static func otherRunningSail() -> NSRunningApplication? {
+        guard let id = Bundle.main.bundleIdentifier else { return nil }
+        let me = ProcessInfo.processInfo.processIdentifier
+        return NSRunningApplication.runningApplications(withBundleIdentifier: id)
+            .first { $0.processIdentifier != me && !$0.isTerminated }
+    }
+
+    // Brings the running Sail forward and ends this process without an alert. Opening the running app's own bundle asks
+    // Launch Services to reopen it (its applicationShouldHandleReopen shows the main window, even when that was closed to
+    // the menu bar); it sends no Apple Event of ours, so no Automation permission is involved.
+    private func quitQuietly(showing other: NSRunningApplication?) {
+        quitting = true
+        if let other {
+            if let url = other.bundleURL {
+                let config = NSWorkspace.OpenConfiguration()
+                config.activates = true
+                NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
+                    if let error { NSLog("Sail: could not bring the running Sail forward: %@", String(describing: error)) }
+                    onMainRunLoop { NSApp.terminate(nil) }
+                }
+                return
+            }
+            if #available(macOS 14, *) {
+                other.activate()
+            } else {
+                other.activate(options: [.activateIgnoringOtherApps])
+            }
+        }
+        onMainRunLoop { NSApp.terminate(nil) }
     }
 
     // SAIL_DATA_DIR from the environment is kept (development and tests); the app's own folder otherwise.
@@ -98,6 +137,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func engineExited(_ status: Int32) {
         guard !quitting else { return }
+        if status == EngineProcess.alreadyRunningExitCode {
+            NSLog("Sail: another Sail is already using the data folder; quitting quietly")
+            quitQuietly(showing: Self.otherRunningSail())
+            return
+        }
         NSLog("Sail: the engine ended on its own (status %d)", status)
         failAndQuit()
     }

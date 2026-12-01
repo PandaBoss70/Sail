@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -17,6 +18,16 @@ import (
 // one line per message on stdout, "@sail-host " followed by JSON. The host ends the program by writing "quit" on stdin.
 
 const hostPrefix = "@sail-host "
+
+// hostExitAlreadyRunning is the exit status of an engine started by the host while another engine holds the same data
+// folder (see singleInstanceIn in instance_darwin.go). It is sent before "ready", so the host never shows a window. The
+// host (EngineProcess.alreadyRunningExitCode in src/mac/Sources/EngineProcess.swift) treats it as a quiet quit, not as
+// "Sail stopped unexpectedly". Any other non-zero status (1 from log.Fatal, 2 from a panic) is a failure.
+const hostExitAlreadyRunning = 64
+
+// errAlreadyRunning is what singleInstanceIn returns when another engine holds the data folder; the text is the one the
+// Windows mutex reports.
+var errAlreadyRunning = errors.New("Sail is already running. Use its existing window, or close it before restarting.")
 
 // macHost reports whether the macOS host app started this process.
 func macHost() bool { return runtime.GOOS == "darwin" && os.Getenv("SAIL_HOST") == "mac" }

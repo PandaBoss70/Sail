@@ -4,6 +4,10 @@ import Foundation
 // under a lock and would block on a full pipe); lines with the host prefix go to onMessage on the main queue. Its
 // stdin stays open: writing "quit" ends it cleanly, and closing stdin (the host going away) ends it too.
 final class EngineProcess: @unchecked Sendable {
+    // The engine exits with this status, before it reports ready, when another engine already holds the same data folder
+    // (hostExitAlreadyRunning in src/host_channel.go). It is a quiet quit, not a failure.
+    static let alreadyRunningExitCode: Int32 = 64
+
     let executable: URL
     let dataDir: URL
     var onMessage: (@MainActor (HostMessage) -> Void)?

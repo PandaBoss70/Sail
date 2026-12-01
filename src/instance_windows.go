@@ -23,3 +23,6 @@ func singleInstance() (func(), error) {
 	}
 	return func() { closeH.Call(h) }, nil
 }
+
+// singleInstanceIn is the data-folder lock macOS takes (see instance_darwin.go); Windows relies on the mutex above.
+func singleInstanceIn(dir string) (func(), error) { return func() {}, nil }
