@@ -19,8 +19,13 @@ import (
 // publish here asks the kernel for the handle's current path (fcntl F_GETPATH), links that path, and then proves the new
 // name is the same inode as the handle (device and inode number). The guarantee gap against Linux is the window between
 // F_GETPATH and the link: a process that can rename inside the stage folder could swap another file in at that path in
-// between. That swap is caught after the link (the inode check fails and the new name is removed again), so the wrong
-// bytes are never left published, but for that instant the final name exists for a file that is not ours.
+// between. That swap is caught after the link: the inode check fails, the call returns an error and removes the new
+// name again (only that name, by its directory entry). What is guaranteed is that a publish never reports success for an
+// inode other than the handle's, and never replaces an existing file; what is not guaranteed is that the final name never
+// points at a foreign file at all: for that instant it does, and if the process dies inside the window the name stays.
+//
+// Every publish here also marks the file as downloaded (com.apple.quarantine, see quarantine_darwin.go) through the
+// handle before it gets its final name, so Gatekeeper checks a downloaded app, installer or script when it is opened.
 
 // darwinLinkat and darwinRenameatx are unix.Linkat and unix.RenameatxNp; variables only so a test can simulate a volume
 // without hard links or without RENAME_EXCL (exFAT and FAT on macOS support neither).
@@ -97,6 +102,8 @@ func linkStageNoReplace(f *os.File, final string) error {
 	if e != nil {
 		return e
 	}
+	// Set on the inode, so the linked or renamed name has it too. The copy below marks its own new file.
+	quarantineFile(int(f.Fd()), p)
 	// Flags 0: a symlink at p is linked as itself, never followed, so the inode check below catches it.
 	e = darwinLinkat(unix.AT_FDCWD, p, dirfd, name, 0)
 	if e == nil {
@@ -110,7 +117,7 @@ func linkStageNoReplace(f *os.File, final string) error {
 		}
 		return nil
 	}
-	if !errors.Is(e, unix.ENOTSUP) && !errors.Is(e, unix.EPERM) && !errors.Is(e, unix.EXDEV) {
+	if !notSupportedHere(e) && !errors.Is(e, unix.EPERM) && !errors.Is(e, unix.EXDEV) {
 		return e // EEXIST passes through unchanged so the existing clash handling runs
 	}
 	// No hard links on this volume (or across volumes, where the rename fails with EXDEV as well). The same swap window
@@ -133,7 +140,11 @@ func linkStageNoReplace(f *os.File, final string) error {
 // bytes from the handle f (never from a name), syncs, and checks the copy by hash through its own handle against the
 // bytes that were read. The access and modification times of f are carried over, so a server date set on the stage
 // survives. On any failure the new name is removed again, but only while it is still the file this call created.
-// Guarantee gap against a link: final is visible while the copy is being written, and it is a new inode.
+// Guarantee gap against a link: final is visible while the copy is being written, and it is a new inode. If the process
+// dies (crash, power loss, kill -9) in the middle of the copy, a truncated file stays under the final name; nothing
+// removes it on the next start. The verified bytes are still at the stage, and the publish recovery checks the final's
+// hash before accepting it, so it refuses that residue (it reports that the file at the destination does not match the
+// finished download and keeps both) rather than taking it as finished.
 func copyNoReplace(f *os.File, dirfd int, name string) error {
 	src, e := fstatFile(f)
 	if e != nil {
@@ -145,6 +156,7 @@ func copyNoReplace(f *os.File, dirfd int, name string) error {
 	}
 	out := os.NewFile(uintptr(fd), name)
 	defer out.Close()
+	quarantineFile(fd, name)
 	fail := func(e error) error {
 		if mine, se := fstatFile(out); se == nil {
 			got := &unix.Stat_t{}
@@ -178,22 +190,24 @@ func copyNoReplace(f *os.File, dirfd int, name string) error {
 	return nil
 }
 
-// linkPathNoReplace gives the file at stage the extra name final without replacing anything. Where the volume has no
-// hard links it opens stage without following a link (regular files only) and publishes that handle with
+// linkPathNoReplace gives the file at stage the extra name final without replacing anything. It opens stage without
+// following a link (regular files only) and marks that handle as downloaded first. Where the volume has no hard links
+// (ENOTSUP/EOPNOTSUPP, or EPERM, which some volumes return for link(2) instead) it publishes that handle with
 // linkStageNoReplace, which renames with RENAME_EXCL or copies; then stage may be gone (rename) or kept (copy).
 func linkPathNoReplace(stage, final string) error {
-	e := darwinLinkat(unix.AT_FDCWD, stage, unix.AT_FDCWD, final, 0)
+	f, e := openPartForPublish(stage, os.O_RDONLY)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	quarantineFile(int(f.Fd()), stage)
+	e = darwinLinkat(unix.AT_FDCWD, stage, unix.AT_FDCWD, final, 0)
 	if e == nil {
 		return nil
 	}
 	if !notSupportedHere(e) && !errors.Is(e, unix.EPERM) {
 		return &os.LinkError{Op: "link", Old: stage, New: final, Err: e}
 	}
-	f, e := openPartForPublish(stage, os.O_RDONLY)
-	if e != nil {
-		return e
-	}
-	defer f.Close()
 	return linkStageNoReplace(f, final)
 }
 

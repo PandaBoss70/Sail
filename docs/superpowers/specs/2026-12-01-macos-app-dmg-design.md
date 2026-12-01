@@ -149,6 +149,12 @@ macOS tools: `O_NOFOLLOW`/`O_EXCL` opens, `renamex_np(..., RENAME_EXCL)` or `lin
 `fcntl(F_GETPATH)` and `fstat` device/inode comparison in place of `/proc/self/fd` re-opens. Where macOS cannot give
 an identical guarantee, the gap is written down in the code and in this document, never silently dropped.
 
+Written-down gap: on a volume with neither hard links nor `RENAME_EXCL` (exFAT, FAT) the publish copies into a final
+created exclusively, so a crash in the middle of that copy leaves a truncated file under the final name; the verified
+bytes stay at the stage and the publish recovery's hash check refuses that file instead of accepting it as finished.
+Every darwin publish also sets `com.apple.quarantine` on the file through its handle, so Gatekeeper checks downloaded
+apps, installers and scripts as it does for a browser's downloads.
+
 The same goes for the other darwin stubs that matter for direct downloads:
 - `move_aside_rename_other.go` → darwin version with `renamex_np(RENAME_EXCL)` (moving an existing file aside on a
   name clash).
