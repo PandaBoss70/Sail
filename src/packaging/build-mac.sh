@@ -53,15 +53,19 @@ echo "== dmg"
 command -v create-dmg >/dev/null || { echo "create-dmg not found (brew install create-dmg)" >&2; exit 1; }
 DMG="$OUT/Sail-$VERSION-beta.$BUILD-mac.dmg"
 STAGE="$OUT/stage"
-rm -rf "$STAGE" "$DMG" "$DMG.sha256" "$OUT/dmg-background.tiff"
+TIFF="$OUT/dmg-background.tiff"
+trap 'rm -rf "$STAGE" "$TIFF"' EXIT
+rm -rf "$STAGE" "$DMG" "$DMG.sha256" "$TIFF"
 mkdir -p "$STAGE"
-cp -R "$APP" "$STAGE/"
-tiffutil -cathidpicheck packaging/mac/dmg-background.png "packaging/mac/dmg-background@2x.png" -out "$OUT/dmg-background.tiff"
+ditto "$APP" "$STAGE/Sail.app"
+# A volume left mounted from an earlier build makes create-dmg fail or rename the new one.
+hdiutil detach "/Volumes/Sail $VERSION" >/dev/null 2>&1 || true
+tiffutil -cathidpicheck packaging/mac/dmg-background.png "packaging/mac/dmg-background@2x.png" -out "$TIFF"
 # create-dmg drives Finder over AppleScript to lay out the window (macOS may ask for Automation permission).
 create-dmg \
   --volname "Sail $VERSION" \
   --volicon "$APP/Contents/Resources/Sail.icns" \
-  --background "$OUT/dmg-background.tiff" \
+  --background "$TIFF" \
   --window-size 660 420 \
   --icon-size 128 \
   --icon "Sail.app" 170 190 \
@@ -69,7 +73,6 @@ create-dmg \
   --hide-extension "Sail.app" \
   --no-internet-enable \
   "$DMG" "$STAGE/"
-rm -rf "$STAGE" "$OUT/dmg-background.tiff"
 ( cd "$OUT" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256" )
 cat "$DMG.sha256"
 echo "built $DMG"
