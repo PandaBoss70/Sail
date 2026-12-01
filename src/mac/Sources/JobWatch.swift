@@ -1,9 +1,9 @@
 import Foundation
 
 // Watches the job behind a preflight or progress window and says when the window has done its job, like the poll in
-// src/desktop_windows.go: every 3 s GET <base>state; a preflight window ends once its job is no longer pending, a
-// progress window once its job is complete, and either ends after 3 failed polls in a row. Runs on its own queue;
-// only onDone runs on the main thread.
+// src/desktop_windows.go: every 3 s GET <base>state ({"state":{"Jobs":[{"ID","Status"}]}}); a preflight window
+// ends once its job is no longer pending, a progress window once its job is complete, and either ends after 3 failed
+// polls in a row. Runs on its own queue; only onDone runs on the main thread.
 final class JobWatch: @unchecked Sendable {
     struct StateReply: Decodable {
         struct Inner: Decodable {
@@ -11,7 +11,9 @@ final class JobWatch: @unchecked Sendable {
             enum CodingKeys: String, CodingKey { case jobs = "Jobs" }
         }
         let state: Inner
-        enum CodingKeys: String, CodingKey { case state = "State" }
+        // The engine's reply map uses "state" (lowercase) at the top; the job list and job fields keep Go's
+        // field names. Decodable matches keys exactly, unlike Go's decoder on Windows.
+        enum CodingKeys: String, CodingKey { case state }
     }
 
     struct JobStatus: Decodable {

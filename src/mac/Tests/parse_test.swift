@@ -46,7 +46,11 @@ struct ParseTest {
         check(buffer.finish() == nil, "buffer empty after finish")
 
         // JobWatch: the engine's /state reply and when a preflight or progress window is done.
-        let reply = #"{"State":{"Jobs":[{"ID":"a","Status":"pending","Name":"x"},{"ID":"b","Status":"complete"},{"ID":"c","Status":"running"}]},"Other":1}"#
+        // Trimmed from a real GET <base>state reply of the engine (captured 2026-12-02), with two jobs added in the
+        // same shape: lowercase "state" at the top, Go field names below it.
+        let reply = #"{"desktop":true,"state":{"Jobs":[{"ID":"a","Name":"big.bin","Status":"pending","URL":"http://127.0.0.1:47993/big.bin"},{"ID":"b","Name":"b.bin","Status":"complete"},{"ID":"c","Name":"c.bin","Status":"running"}]},"version":"0.8.2 Beta build 2"}"#
+        check((try? JSONDecoder().decode(JobWatch.StateReply.self, from: Data(#"{"State":{"Jobs":[]}}"#.utf8))) == nil,
+              "the capitalised key is not the engine's")
         let jobs = (try? JSONDecoder().decode(JobWatch.StateReply.self, from: Data(reply.utf8)))?.state.jobs ?? []
         check(jobs.count == 3, "state reply decoded")
         check(!JobWatch.shouldClose(kind: "preflight", jobID: "a", jobs: jobs), "preflight stays while pending")
