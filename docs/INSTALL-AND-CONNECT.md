@@ -1,6 +1,6 @@
 # Sail: install it and connect your browser
 
-For Sail 0.8.2 Beta, Windows 10 and 11, 64-bit. This guide is in English.
+For Sail 0.8.2 Beta, Windows 10 and 11, 64-bit. Mac users: see section 8. This guide is in English.
 
 > **Beta, tested on Windows, still waiting for feedback.** Expect some rough edges and please report them (see the end).
 
@@ -8,7 +8,7 @@ For Sail 0.8.2 Beta, Windows 10 and 11, 64-bit. This guide is in English.
 
 1. Open the **Releases** page of the Sail repository and open the newest release.
 2. Scroll to **Assets** and click the file ending in `-Portable.zip`.
-3. Optional: `SHA256SUMS.txt` in the same release lists the expected SHA-256 of the ZIP. The Windows command `certutil -hashfile <file> SHA256` prints the value of your file so you can compare.
+3. Optional: `SHA256SUMS.txt` in the same release lists the expected SHA-256 of the ZIP. The Windows command `certutil -hashfile <file> SHA256` prints the value of your file so you can compare. For the Mac DMG, the same file is listed in `SHA256SUMS.txt`, and `shasum -a 256 <file>` prints its value.
 
 ## 2. Install (there is no installer)
 
@@ -97,3 +97,26 @@ Sail keeps the link between restarts. You only need to copy and paste it again i
 ## 7. Report a problem
 
 Open an issue on the repository. Include a screenshot, your Windows version (10 or 11), what you were doing just before, and the log from **Developer Log**, **Copy log**. Do not post personal files or links that contain passwords.
+
+## 8. Sail on a Mac (Beta)
+
+For macOS 13 Ventura or newer, Apple Silicon and Intel. The file is `Sail-<version>-beta.<build>-mac.dmg` in the same release as the Windows ZIP.
+
+**Install and first start**
+
+1. Open the DMG and drag Sail onto Applications.
+2. Open Sail from Applications.
+3. macOS will say it cannot verify the developer. Open **System Settings**, then **Privacy & Security**, scroll down, select **Open Anyway** and confirm. This is needed because Sail is not yet signed with a paid Apple certificate. On macOS 15 and later, Control-click then **Open** no longer skips this.
+
+**What is not in the Mac Beta yet:** video and audio downloads, saved logins, clipboard watch, completion sounds, start at login, and in-app **Download and install**. **Check for updates** opens the release page.
+
+**Connect your browser.** The steps in section 3 are the same, except for the extension folder:
+
+1. In Sail, open **Browser connection** and select **Show extension folder**. Sail copies the extension to `~/Library/Application Support/Sail/Browser-Extension` and opens it.
+2. On your browser's extensions page, turn on Developer mode, select **Load unpacked** and choose that folder.
+3. Copy the private connection link in Sail, paste it into the extension and press **Apply** (steps 5 to 8 above).
+
+**Your data** is in `~/Library/Application Support/Sail`.
+
+**Remove Sail.** Quit Sail from the menu-bar icon, then drag Sail from Applications to the Bin. You can delete the data folder too, and remove the extension from the extensions page. Downloaded files stay where they are.
+

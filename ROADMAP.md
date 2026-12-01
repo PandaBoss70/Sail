@@ -27,7 +27,7 @@ A short look at the direction. These are goals, not promised dates, and they can
 
 | Item | Progress | Status |
 |---|---|---|
-| macOS and Linux versions | ![0%](assets/progress/mac-linux.svg) | Not started. Help wanted. |
+| macOS and Linux versions | ![0%](assets/progress/mac-linux.svg) | macOS Beta is out (direct downloads; video tools, saved logins and Apple signing are still missing). Linux not started. Help wanted. |
 | Windows 32-bit and ARM64 builds | ![0%](assets/progress/x86-arm.svg) | Not started. |
 | In-app updates | ![0%](assets/progress/updates.svg) | Not started. |
 | Optional sign-in features for proxies and sites | ![50%](assets/progress/proxy-login.svg) | Code exists, switched off until tested. |

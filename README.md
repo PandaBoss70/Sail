@@ -5,12 +5,13 @@
 <h1 align="center">Sail</h1>
 
 <p align="center">
-  <b>A free download manager for Windows, built by people who think good tools should not cost money.</b>
+  <b>A free download manager for Windows and Mac, built by people who think good tools should not cost money.</b>
 </p>
 
 <p align="center">
   <img alt="License GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-2ec4b6?style=flat-square">
   <img alt="Platform Windows x64" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-1b2a41?style=flat-square">
+  <img alt="Platform macOS 13 or newer (Beta)" src="https://img.shields.io/badge/macOS-13%2B%20(Beta)-1b2a41?style=flat-square">
   <img alt="Status Beta" src="https://img.shields.io/badge/status-Beta-f4a261?style=flat-square">
 </p>
 
@@ -75,16 +76,16 @@ Screenshots are from a Linux test copy of Sail 0.8.1 Beta (build 2) and show tes
 
 Get the latest file from the **Releases** page of this repository.
 
-New to GitHub? Click the Windows link below to open the Releases page, open the newest release, scroll to **Assets**, and click the `.zip` file to download it.
+New to GitHub? Click the Windows link below to open the Releases page, open the newest release, scroll to **Assets**, and click the `.zip` file (Windows) or the `.dmg` file (Mac) to download it.
 
 | System | Status |
 |---|---|
 | [Windows 10 and 11, 64-bit](https://github.com/PandaBoss70/Sail/releases) | [Available (portable ZIP): open the Releases page](https://github.com/PandaBoss70/Sail/releases) |
 | Windows 32-bit and ARM64 | Coming later |
-| macOS | Coming later. We need developers, see below. |
+| [macOS 13 Ventura or newer](https://github.com/PandaBoss70/Sail/releases) | [Available (DMG, Beta): Apple Silicon and Intel](https://github.com/PandaBoss70/Sail/releases). Some features are missing, see below. |
 | Linux | Coming later. We need developers, see below. |
 
-Check your download against `SHA256SUMS.txt` from the same release.
+Check your download against `SHA256SUMS.txt` from the same release. For the Mac, the release also has a `.sha256` file next to the DMG.
 
 **First start**
 
@@ -100,13 +101,23 @@ A step-by-step guide with pictures is in [docs/INSTALL-AND-CONNECT.md](docs/INST
 
 The full user guide, including how the video tools are downloaded and what the right-click menus offer, is [docs/USER-GUIDE.md](docs/USER-GUIDE.md).
 
+**First start on a Mac (Beta)**
+
+1. Open the DMG and drag Sail onto Applications.
+2. Open Sail from Applications.
+3. macOS will say it cannot verify the developer. Open **System Settings**, then **Privacy & Security**, scroll down, select **Open Anyway** and confirm. This is needed because Sail is not yet signed with a paid Apple certificate. On macOS 15 and later, Control-click then **Open** no longer skips this.
+
+The Mac version is a Beta. It supports direct downloads, queues, schedules, categories, batch links, checksums, the browser extension and a menu-bar icon. It does not have these yet: video and audio downloads, saved logins, clipboard watch, completion sounds, start at login, and in-app **Download and install** (**Check for updates** opens the release page instead).
+
+Sail keeps its data in `~/Library/Application Support/Sail`. To remove Sail, quit it from the menu-bar icon and drag Sail from Applications to the Bin. You can delete the data folder too. Downloaded files stay where they are.
+
 ## Browser extension
 
 The extension sends your browser downloads to Sail. Until it is available in the browser stores, you load it by hand once:
 
 1. Open the extensions page (`chrome://extensions`, `edge://extensions` or `brave://extensions`).
 2. Turn on **Developer mode**.
-3. Select **Load unpacked** and choose the `Browser-Extension` folder next to `Sail.exe`. Keep that folder in a permanent place.
+3. Select **Load unpacked** and choose the `Browser-Extension` folder next to `Sail.exe`. Keep that folder in a permanent place. On a Mac, in Sail open **Browser connection** and select **Show extension folder**, then choose that folder.
 4. In Sail, open **Browser connection** and select **Copy private connection link**. Click the Sail icon in the browser toolbar, paste the link and select **Save connection**.
 
 The full guide is [docs/INSTALL-AND-CONNECT.md](docs/INSTALL-AND-CONNECT.md). The same steps, with pictures, are inside Sail in the **Browser connection** tab. The extension sends cookies to Sail in memory only, to download pages that need your sign-in. They are never saved or logged.
@@ -121,7 +132,7 @@ Sail is built for free, for people. We want it to be a community and, if you lik
 
 We have been working on Sail since the start of November. Sail is an independent passion project, and we're looking for developers to help it grow. Sail still has a lot of work ahead, and we say so openly. Here is where help matters most:
 
-- **macOS version.** We need developers who know macOS to bring Sail there.
+- **Finish the macOS version.** The Beta is out. We need developers who know macOS to add the video tools, saved logins in the Keychain and Apple signing.
 - **Linux version.**
 - **Windows 32-bit and ARM64 builds**, and testing on real machines.
 - **Torrent support**, and **faster video downloads**.
