@@ -22,13 +22,13 @@ A short look at the direction. These are goals, not promised dates, and they can
 
 | Item | Progress | Status |
 |---|---|---|
-| Torrents | ![25%](assets/progress/torrent.svg) | Being built now. |
 | Mac version | ![25%](assets/progress/mac.svg) | Being built now, a developer is joining. |
 
-## Code exists, switched off (50%)
+## Built, not yet confirmed (50%)
 
 | Item | Progress | Status |
 |---|---|---|
+| Torrents | ![50%](assets/progress/torrent.svg) | Built, with a test build for Windows. Not yet confirmed on Windows. Some player features, such as online subtitle search and a next-episode button, are still being built. |
 | FTP downloads | ![50%](assets/progress/ftp.svg) | Code exists, switched off until confirmed. |
 | Optional proxy and site sign-in | ![50%](assets/progress/proxy-login.svg) | Code exists, switched off until confirmed. |
 

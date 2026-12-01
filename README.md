@@ -124,7 +124,7 @@ We have been working on Sail since the start of November. Sail is an independent
 - **macOS version.** We need developers who know macOS to bring Sail there.
 - **Linux version.**
 - **Windows 32-bit and ARM64 builds**, and testing on real machines.
-- **Torrent support** (being built now) and **faster video downloads**.
+- **Torrent support** (built, waiting for confirmation on Windows) and **faster video downloads**.
 - **Translations.** Our Arabic and other languages deserve a second pair of eyes.
 - **Tests on Windows.** Every report helps.
 
