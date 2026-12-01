@@ -4,7 +4,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -20,8 +22,18 @@ import (
 // between. That swap is caught after the link (the inode check fails and the new name is removed again), so the wrong
 // bytes are never left published, but for that instant the final name exists for a file that is not ours.
 
-// darwinLinkat is unix.Linkat; a variable only so a test can simulate a volume without hard links.
-var darwinLinkat = unix.Linkat
+// darwinLinkat and darwinRenameatx are unix.Linkat and unix.RenameatxNp; variables only so a test can simulate a volume
+// without hard links or without RENAME_EXCL (exFAT and FAT on macOS support neither).
+var (
+	darwinLinkat    = unix.Linkat
+	darwinRenameatx = unix.RenameatxNp
+)
+
+// notSupportedHere reports the errors macOS returns when a volume cannot do the operation at all (ENOTSUP and
+// EOPNOTSUPP are different values on darwin).
+func notSupportedHere(e error) bool {
+	return errors.Is(e, unix.ENOTSUP) || errors.Is(e, unix.EOPNOTSUPP)
+}
 
 // openExclusiveStage creates dir/name with O_EXCL through a handle on dir. It fails if anything already has that name.
 func openExclusiveStage(dir, name string) (*os.File, error) {
@@ -62,7 +74,9 @@ func fstatFile(f *os.File) (*unix.Stat_t, error) {
 // linkStageNoReplace gives the file behind f the name final, inside the folder of final, without ever replacing anything:
 // link(2) fails with EEXIST when final exists, symlinks included, since the new name is never followed. The stage name,
 // if it still exists, stays as another hard link to the same inode. On a volume without hard links the stage is renamed
-// to final with renameatx_np(RENAME_EXCL) instead, which also never replaces; then the stage name is gone.
+// to final with renameatx_np(RENAME_EXCL) instead, which also never replaces; then the stage name is gone. On a volume
+// with neither (exFAT, FAT) the bytes are copied from f into final created exclusively (copyNoReplace); the stage name
+// stays, as with a link.
 func linkStageNoReplace(f *os.File, final string) error {
 	want, e := fstatFile(f)
 	if e != nil {
@@ -108,7 +122,79 @@ func linkStageNoReplace(f *os.File, final string) error {
 	if !sameInode(got, want) {
 		return errors.New("the temporary data changed while it was being published")
 	}
-	return unix.RenameatxNp(unix.AT_FDCWD, p, dirfd, name, unix.RENAME_EXCL)
+	if e = darwinRenameatx(unix.AT_FDCWD, p, dirfd, name, unix.RENAME_EXCL); notSupportedHere(e) {
+		return copyNoReplace(f, dirfd, name)
+	}
+	return e
+}
+
+// copyNoReplace is the publish for volumes with neither hard links nor RENAME_EXCL. It creates name in dirfd with
+// O_CREAT|O_EXCL|O_NOFOLLOW (EEXIST if anything, a symlink included, has that name; nothing is ever replaced), copies the
+// bytes from the handle f (never from a name), syncs, and checks the copy by hash through its own handle against the
+// bytes that were read. The access and modification times of f are carried over, so a server date set on the stage
+// survives. On any failure the new name is removed again, but only while it is still the file this call created.
+// Guarantee gap against a link: final is visible while the copy is being written, and it is a new inode.
+func copyNoReplace(f *os.File, dirfd int, name string) error {
+	src, e := fstatFile(f)
+	if e != nil {
+		return e
+	}
+	fd, e := unix.Openat(dirfd, name, unix.O_RDWR|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, uint32(src.Mode&0777))
+	if e != nil {
+		return e // EEXIST passes through unchanged so the existing clash handling runs
+	}
+	out := os.NewFile(uintptr(fd), name)
+	defer out.Close()
+	fail := func(e error) error {
+		if mine, se := fstatFile(out); se == nil {
+			got := &unix.Stat_t{}
+			if unix.Fstatat(dirfd, name, got, unix.AT_SYMLINK_NOFOLLOW) == nil && sameInode(got, mine) {
+				unix.Unlinkat(dirfd, name, 0)
+			}
+		}
+		return e
+	}
+	read := sha256.New()
+	n, e := io.Copy(io.MultiWriter(out, read), io.NewSectionReader(f, 0, src.Size))
+	if e == nil && n != src.Size {
+		e = io.ErrUnexpectedEOF
+	}
+	if e == nil {
+		e = out.Sync()
+	}
+	if e != nil {
+		return fail(e)
+	}
+	written := sha256.New()
+	if _, e = io.Copy(written, io.NewSectionReader(out, 0, n+1)); e != nil {
+		return fail(e)
+	}
+	if !bytes.Equal(read.Sum(nil), written.Sum(nil)) {
+		return fail(errors.New("the copy did not match the temporary data"))
+	}
+	if e = unix.Futimes(fd, []unix.Timeval{unix.NsecToTimeval(src.Atim.Nano()), unix.NsecToTimeval(src.Mtim.Nano())}); e != nil {
+		return fail(e)
+	}
+	return nil
+}
+
+// linkPathNoReplace gives the file at stage the extra name final without replacing anything. Where the volume has no
+// hard links it opens stage without following a link (regular files only) and publishes that handle with
+// linkStageNoReplace, which renames with RENAME_EXCL or copies; then stage may be gone (rename) or kept (copy).
+func linkPathNoReplace(stage, final string) error {
+	e := darwinLinkat(unix.AT_FDCWD, stage, unix.AT_FDCWD, final, 0)
+	if e == nil {
+		return nil
+	}
+	if !notSupportedHere(e) && !errors.Is(e, unix.EPERM) {
+		return &os.LinkError{Op: "link", Old: stage, New: final, Err: e}
+	}
+	f, e := openPartForPublish(stage, os.O_RDONLY)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	return linkStageNoReplace(f, final)
 }
 
 func isCrossDevice(e error) bool { return errors.Is(e, syscall.EXDEV) }

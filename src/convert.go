@@ -160,7 +160,7 @@ func (a *App) runConvert(id, src, target string) {
 	}
 	for tries := 0; tries < 5; tries++ {
 		final := freeConvertName(dir, base, target)
-		if e := os.Link(tmp, filepath.Join(dir, final)); e == nil {
+		if e := linkPathNoReplace(tmp, filepath.Join(dir, final)); e == nil {
 			os.Remove(tmp)
 			result, name = "done", final
 			sailLogC("CONVERT", "convert: finished %s", final)

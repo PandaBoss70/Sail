@@ -78,3 +78,6 @@ func openOutputForCheck(path string) (*os.File, error) { return openPartForPubli
 func openExclusiveVerifyCopy(dir, name string) (*os.File, error) {
 	return os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 }
+
+// linkPathNoReplace gives the file at stage the extra name final with a hard link; it never replaces final.
+func linkPathNoReplace(stage, final string) error { return os.Link(stage, final) }

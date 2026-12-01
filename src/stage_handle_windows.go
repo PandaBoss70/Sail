@@ -127,3 +127,6 @@ func openExclusiveVerifyCopy(dir, name string) (*os.File, error) {
 	}
 	return os.NewFile(uintptr(h), filepath.Join(dir, name)), nil
 }
+
+// linkPathNoReplace gives the file at stage the extra name final with a hard link; it never replaces final.
+func linkPathNoReplace(stage, final string) error { return os.Link(stage, final) }

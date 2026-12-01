@@ -289,7 +289,7 @@ func (a *App) runShrink(id, src, kind string, limit int64) {
 	}
 	for tries := 0; tries < 5; tries++ {
 		final := freeConvertName(dir, base, strings.TrimPrefix(outExt, "."))
-		if os.Link(tmp, filepath.Join(dir, final)) == nil {
+		if linkPathNoReplace(tmp, filepath.Join(dir, final)) == nil {
 			result, name = "done", final
 			sailLogC("SHRINK", "shrink: finished %s", final)
 			return

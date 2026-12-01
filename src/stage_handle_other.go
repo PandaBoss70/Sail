@@ -32,3 +32,6 @@ func reopenReadOnly(f *os.File) (*os.File, error) { return nil, errors.ErrUnsupp
 func openOutputForCheck(path string) (*os.File, error) { return nil, errors.ErrUnsupported }
 
 func openExclusiveVerifyCopy(dir, name string) (*os.File, error) { return nil, errors.ErrUnsupported }
+
+// linkPathNoReplace gives the file at stage the extra name final with a hard link; it never replaces final.
+func linkPathNoReplace(stage, final string) error { return os.Link(stage, final) }

@@ -118,7 +118,7 @@ func installDateStage(f *os.File, stage, final string) error {
 		}
 		return nil
 	}
-	return os.Link(stage, final)
+	return linkPathNoReplace(stage, final)
 }
 
 func stageHandleDigest(ctx context.Context, f *os.File) (string, int64, error) {
