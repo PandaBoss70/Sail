@@ -16,6 +16,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var engine: EngineProcess?
     private var statusItem: NSStatusItem?
     private var ready = false
+    // "open" and "notify" lines that arrive before "ready" (the engine's scheduler starts before it reports ready);
+    // replayed in order once the main window is set up.
+    private var pendingBeforeReady: [HostMessage] = []
     private var quitting = false
     private var waitingForEngine = false
     private var dataDir = URL(fileURLWithPath: NSHomeDirectory())
@@ -122,12 +125,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let first = !ready
             ready = true
             registry.setMainAddress(url)
-            if first { registry.showMain() }
-        case "open":
-            guard ready, let kind = m.kind, let s = m.url, let url = URL(string: s) else { return }
+            if first {
+                registry.showMain()
+                let pending = pendingBeforeReady
+                pendingBeforeReady = []
+                pending.forEach(handle)
+            }
+        case "open", "notify":
+            guard ready else {
+                pendingBeforeReady.append(m)
+                return
+            }
+            if m.op == "notify" {
+                notifier.post(title: m.title ?? "Sail", body: m.body ?? "")
+                return
+            }
+            guard let kind = m.kind, let s = m.url, let url = URL(string: s) else { return }
             registry.open(kind: kind, url: url, title: m.title ?? "Sail")
-        case "notify":
-            notifier.post(title: m.title ?? "Sail", body: m.body ?? "")
         case "raise":
             registry.showMain()
         default:
