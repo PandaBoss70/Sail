@@ -20,12 +20,14 @@ var runOsascript = func(args ...string) ([]byte, error) {
 }
 
 // chooseFolderScript is fixed text. The start folder is passed as a trailing argument and read with "on run argv",
-// so a folder name can never become part of the script.
+// so a folder name can never become part of the script. "activate" with no target brings osascript itself to the front
+// so the dialog opens above other windows; it sends no Apple Event to another app, so macOS never asks for Automation
+// permission (telling System Events to activate did, and once that was denied the picker could not open at all).
 func chooseFolderScript() string {
 	return `on run argv
 	set startPath to ""
 	if (count of argv) > 0 then set startPath to item 1 of argv
-	tell application "System Events" to activate
+	activate
 	if startPath is not "" then
 		try
 			return POSIX path of (choose folder with prompt "Choose a folder" default location (POSIX file startPath))
@@ -41,7 +43,7 @@ func chooseFolder(initial string) (string, error) {
 	// A start folder that does not exist makes the script fall back to the default location.
 	out, e := runOsascript("-e", chooseFolderScript(), initial)
 	if e != nil {
-		if bytes.Contains(out, []byte("-128")) {
+		if bytes.Contains(out, []byte("(-128)")) { // "User canceled. (-128)"
 			return "", nil
 		}
 		return "", fmt.Errorf("The folder browser could not open: %v", e)

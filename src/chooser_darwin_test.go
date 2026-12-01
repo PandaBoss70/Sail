@@ -47,6 +47,26 @@ func TestChooseFolderCancelReturnsEmpty(t *testing.T) {
 	}
 }
 
+func TestChooseFolderScriptSendsNoAppleEventToOtherApps(t *testing.T) {
+	s := chooseFolderScript()
+	if strings.Contains(s, "tell application") || strings.Contains(s, "System Events") {
+		t.Fatalf("the script must not address another app (Automation consent): %s", s)
+	}
+	if !strings.Contains(s, "\n\tactivate\n") {
+		t.Fatal("the script must bring osascript itself to the front")
+	}
+}
+
+func TestChooseFolderOnlyUserCancelIsCancel(t *testing.T) {
+	// An error that merely starts with -128 is a failure, not a cancel.
+	stubOsascript(t, func(args ...string) ([]byte, error) {
+		return []byte("execution error: Some other failure. (-1280)\n"), &exec.ExitError{}
+	})
+	if p, e := chooseFolder("/tmp"); p != "" || e == nil {
+		t.Fatalf("want an error, got %q %v", p, e)
+	}
+}
+
 func TestChooseFolderOtherErrorIsReported(t *testing.T) {
 	stubOsascript(t, func(args ...string) ([]byte, error) { return []byte("boom"), errors.New("exit 1") })
 	if _, e := chooseFolder("/tmp"); e == nil {
