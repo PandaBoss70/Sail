@@ -2,7 +2,7 @@
 
 For Sail 0.8.1 Beta, Windows 10 and 11, 64-bit. This guide is in English.
 
-> **Beta, tested on Linux only.** Sail has not been run on Windows by its author yet. The steps below follow what the program and its files do, but expect rough edges and please report them (see the end).
+> **Beta, tested on Windows, still waiting for feedback.** Expect some rough edges and please report them (see the end).
 
 ## 1. Get Sail
 

@@ -10,7 +10,7 @@ A short look at the direction. These are goals, not promised dates, and they can
 
 | Item | Progress | Status |
 |---|---|---|
-| Windows 10/11 64-bit portable build | ![50%](assets/progress/windows-x64.svg) | Built and tested on Linux. Not yet checked on real Windows. |
+| Windows 10/11 64-bit portable build | ![50%](assets/progress/windows-x64.svg) | Tested on Windows. Beta, still waiting for feedback. |
 
 ## Next
 

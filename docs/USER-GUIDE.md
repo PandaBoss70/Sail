@@ -2,7 +2,7 @@
 
 For Sail 0.8.1 Beta build 2, Windows 10 and 11, 64-bit.
 
-> **Beta, tested on Linux only.** Sail has not been run on Windows by its author yet. This guide follows what the program does. Please report anything that behaves differently (see the end).
+> **Beta, tested on Windows, still waiting for feedback.** Please report anything that behaves differently (see the end).
 
 ## 1. What Sail is
 
