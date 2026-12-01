@@ -31,6 +31,8 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDel
     let window: NSWindow
     let webView: WKWebView
     weak var owner: WebWindowOwner?
+    // Hidden by its close button or the page (not minimized, not ⌘H); the status menu lists these.
+    private(set) var hiddenByClose = false
     private let closeProxy = CloseMessageProxy()
 
     init(key: String, kind: String, url: URL, title: String, size: NSSize, owner: WebWindowOwner) {
@@ -63,6 +65,7 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDel
     }
 
     func show() {
+        hiddenByClose = false
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -77,6 +80,7 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDel
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if owner?.webWindowShouldHide(self) ?? false {
+            hiddenByClose = true
             window.orderOut(nil)
             return false
         }
@@ -102,16 +106,19 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDel
             decisionHandler(.cancel)
             return
         }
-        // about:, data: and blob: hold content the page made itself; they never leave the machine.
-        if isEngineURL(target) || ["about", "data", "blob"].contains(target.scheme ?? "") {
+        let mainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+        // The window itself shows only the engine's pages. A frame inside a page may also hold about:, data: or
+        // blob: content the page made itself.
+        let allowed = mainFrame
+            ? isEngineURL(target) || target.absoluteString == "about:blank"
+            : isEngineURL(target) || ["about", "data", "blob"].contains(target.scheme ?? "")
+        if allowed {
             decisionHandler(.allow)
             return
         }
         decisionHandler(.cancel)
         // A frame inside the page never sends the user to the browser; a link the page follows does.
-        if navigationAction.targetFrame?.isMainFrame ?? true {
-            NSWorkspace.shared.open(target)
-        }
+        if mainFrame { Self.openExternally(target) }
     }
 
     // target=_blank and window.open: an engine page with a window kind opens as a Sail window, anything else in the
@@ -120,10 +127,19 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDel
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let target = navigationAction.request.url {
             if !(isEngineURL(target) && (owner?.openInternal(url: target) ?? false)) {
-                NSWorkspace.shared.open(target)
+                Self.openExternally(target)
             }
         }
         return nil
+    }
+
+    // Only web and mail links leave the app; anything else (file:, custom app schemes) is dropped.
+    static func openExternally(_ url: URL) {
+        guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else {
+            NSLog("Sail: dropped a link with an unsupported scheme: %@", url.scheme ?? "(none)")
+            return
+        }
+        NSWorkspace.shared.open(url)
     }
 
     // The engine stays up when the page's web content process dies; load the page again.

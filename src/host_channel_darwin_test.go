@@ -31,6 +31,39 @@ func TestOpenAuxWindowEmitsOnMacHost(t *testing.T) {
 	}
 }
 
+// The host's status menu lists hidden progress windows by title, so a progress title names the job's file.
+func TestOpenAuxWindowProgressTitleNamesFileOnMacHost(t *testing.T) {
+	t.Setenv("SAIL_HOST", "mac")
+	var buf bytes.Buffer
+	old := hostOut
+	hostOut = &buf
+	defer func() { hostOut = old }()
+	a := testApp(t)
+	a.desktop = true
+	a.state.Jobs = []*Job{{ID: "id1", Name: "report.pdf"}}
+	if e := a.openAuxWindow("progress", "id1"); e != nil {
+		t.Fatal(e)
+	}
+	want := `"title":"` + auxWindowTitle(a.dir, "progress") + ` — report.pdf"`
+	if !strings.Contains(buf.String(), want) {
+		t.Fatalf("got %q, want title %q", buf.String(), want)
+	}
+	buf.Reset()
+	if e := a.openAuxWindow("progress", "missing"); e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(buf.String(), `"title":"`+auxWindowTitle(a.dir, "progress")+`"`) {
+		t.Fatalf("job without a name: got %q", buf.String())
+	}
+	buf.Reset()
+	if e := a.openAuxWindow("complete", "id1"); e != nil {
+		t.Fatal(e)
+	}
+	if strings.Contains(buf.String(), "report.pdf") {
+		t.Fatalf("only progress titles name the file: got %q", buf.String())
+	}
+}
+
 func TestMacHostQuitOnStdinEOF(t *testing.T) {
 	var buf bytes.Buffer
 	old := hostOut

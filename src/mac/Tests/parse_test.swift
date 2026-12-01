@@ -1,5 +1,6 @@
-// Checks the host line parser in src/mac/Sources/HostMessage.swift. Run from the repository root:
-//   swiftc -parse-as-library src/mac/Sources/HostMessage.swift src/mac/Tests/parse_test.swift -o /tmp/sail-parse-test && /tmp/sail-parse-test
+// Checks the host line parser (src/mac/Sources/HostMessage.swift) and the window-closing rules of JobWatch.swift.
+// Run from the repository root:
+//   swiftc -parse-as-library src/mac/Sources/HostMessage.swift src/mac/Sources/JobWatch.swift src/mac/Tests/parse_test.swift -o /tmp/sail-parse-test && /tmp/sail-parse-test
 // Prints OK, or the failed checks and exits 1.
 import Foundation
 
@@ -43,6 +44,20 @@ struct ParseTest {
         check(rest.map { HostLine.parse($0) } == .message(HostMessage(op: "raise", url: nil, kind: nil, title: nil, body: nil)),
               "unterminated last line")
         check(buffer.finish() == nil, "buffer empty after finish")
+
+        // JobWatch: the engine's /state reply and when a preflight or progress window is done.
+        let reply = #"{"State":{"Jobs":[{"ID":"a","Status":"pending","Name":"x"},{"ID":"b","Status":"complete"},{"ID":"c","Status":"running"}]},"Other":1}"#
+        let jobs = (try? JSONDecoder().decode(JobWatch.StateReply.self, from: Data(reply.utf8)))?.state.jobs ?? []
+        check(jobs.count == 3, "state reply decoded")
+        check(!JobWatch.shouldClose(kind: "preflight", jobID: "a", jobs: jobs), "preflight stays while pending")
+        check(JobWatch.shouldClose(kind: "preflight", jobID: "c", jobs: jobs), "preflight closes once not pending")
+        check(JobWatch.shouldClose(kind: "progress", jobID: "b", jobs: jobs), "progress closes when complete")
+        check(!JobWatch.shouldClose(kind: "progress", jobID: "c", jobs: jobs), "progress stays while running")
+        check(!JobWatch.shouldClose(kind: "progress", jobID: "gone", jobs: jobs), "unknown job keeps the window")
+        let watched = URL(string: "http://127.0.0.1:5000/tok/#progress=a+b%2Fc")!
+        check(JobWatch.fragmentValue(watched, kind: "progress") == "a b/c", "fragment id decoded like url.QueryEscape")
+        check(JobWatch.base(of: watched) == "http://127.0.0.1:5000/tok/", "base address")
+        check(JobWatch(windowURL: watched, kind: "quality", onDone: {}) == nil, "only preflight and progress are watched")
 
         if failures.isEmpty {
             print("OK")

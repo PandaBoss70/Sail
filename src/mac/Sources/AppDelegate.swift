@@ -220,7 +220,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let open = menu.addItem(withTitle: "Open Sail", action: #selector(openSail(_:)), keyEquivalent: "")
         open.target = self
         for w in registry.hiddenProgressWindows {
-            let item = menu.addItem(withTitle: "Download progress — \(w.window.title)",
+            // The engine's title already reads "Sail · Download progress — <file name>".
+            let item = menu.addItem(withTitle: w.window.title,
                                     action: #selector(showHiddenWindow(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = w.key

@@ -37,7 +37,16 @@ func (a *App) openAuxWindow(kind, id string) error {
 	}
 	address := "http://" + a.host + "/" + a.token + "/#" + kind + "=" + url.QueryEscape(id)
 	if macHost() {
-		return hostEmit(hostOut, hostMessage{Op: "open", Kind: kind, URL: address, Title: auxWindowTitle(a.dir, kind)})
+		title := auxWindowTitle(a.dir, kind)
+		// The host lists hidden progress windows by title, so a progress title names its file. The caller holds a.mu.
+		if kind == "progress" {
+			for _, j := range a.state.Jobs {
+				if j.ID == id && j.Name != "" {
+					title += " — " + j.Name
+				}
+			}
+		}
+		return hostEmit(hostOut, hostMessage{Op: "open", Kind: kind, URL: address, Title: title})
 	}
 	// The window opens inside this process, on its own thread, like the main window. A separate program per window
 	// could stay blank on some machines.

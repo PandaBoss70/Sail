@@ -11,6 +11,7 @@ final class WindowRegistry: WebWindowOwner {
     private(set) var enginePort: Int?
     private var windows: [String: WebWindow] = [:]
     private var order: [String] = [] // creation order, for a stable status menu
+    private var watches: [String: JobWatch] = [:]
 
     func setMainAddress(_ url: URL) {
         mainAddress = url
@@ -35,14 +36,24 @@ final class WindowRegistry: WebWindowOwner {
 
     // MARK: Separate windows
 
-    static func size(for kind: String) -> NSSize {
+    // The sizes the pages were laid out for: fitWindow in src/window_policy.go (points here, 96-dpi pixels there),
+    // kept inside the screen's visible area with the same 12-point margin.
+    static func size(for kind: String, visible: NSRect?) -> NSSize {
+        var size: NSSize
         switch kind {
-        case "preflight": return NSSize(width: 560, height: 520)
-        case "progress": return NSSize(width: 520, height: 360)
-        case "quality": return NSSize(width: 560, height: 560)
-        case "complete", "playlistdone": return NSSize(width: 480, height: 300)
-        default: return NSSize(width: 560, height: 520)
+        case "preflight": size = NSSize(width: 700, height: 700)
+        case "progress": size = NSSize(width: 780, height: 720)
+        case "quality": size = NSSize(width: 780, height: 760)
+        case "complete": size = NSSize(width: 700, height: 560)
+        case "playlistdone": size = NSSize(width: 700, height: 620)
+        default: size = NSSize(width: 700, height: 700)
         }
+        if let visible {
+            let titleBar: CGFloat = 32
+            size.width = min(size.width, max(visible.width - 24, 320))
+            size.height = min(size.height, max(visible.height - 24 - titleBar, 240))
+        }
+        return size
     }
 
     // The text after "#" in an engine address, or "" when there is none.
@@ -65,10 +76,21 @@ final class WindowRegistry: WebWindowOwner {
             w.show()
             return
         }
-        let w = WebWindow(key: key, kind: kind, url: url, title: title, size: Self.size(for: kind), owner: self)
+        let screen = NSScreen.screens.first { NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.main
+        let w = WebWindow(key: key, kind: kind, url: url, title: title,
+                          size: Self.size(for: kind, visible: screen?.visibleFrame), owner: self)
         w.window.center()
         add(w)
+        if let watch = JobWatch(windowURL: url, kind: kind, onDone: { [weak self] in self?.close(key: key) }) {
+            watches[key] = watch
+            watch.start()
+        }
         w.show()
+    }
+
+    // Closes a window for good, whatever its kind (a finished preflight or progress window).
+    func close(key: String) {
+        windows[key]?.window.close()
     }
 
     // A page link to an engine address with a window kind (window.open of #progress=…) becomes a Sail window.
@@ -85,7 +107,7 @@ final class WindowRegistry: WebWindowOwner {
 
     // Progress windows hidden by their close button, for the status menu.
     var hiddenProgressWindows: [WebWindow] {
-        order.compactMap { windows[$0] }.filter { $0.kind == "progress" && !$0.window.isVisible }
+        order.compactMap { windows[$0] }.filter { $0.kind == "progress" && $0.hiddenByClose }
     }
 
     func show(key: String) {
@@ -101,18 +123,16 @@ final class WindowRegistry: WebWindowOwner {
     func webWindowDidClose(_ window: WebWindow) {
         windows[window.key] = nil
         order.removeAll { $0 == window.key }
+        watches.removeValue(forKey: window.key)?.stop()
         if window.kind == "quality" { clearVideoView(window.url) }
     }
 
     // A closed quality window must release its video view in the engine, or the next video request is refused.
     // Mirrors the kind == "quality" defer in src/desktop_windows.go.
     private func clearVideoView(_ url: URL) {
-        let s = url.absoluteString
-        guard let marker = s.range(of: "#quality=") else { return }
-        var raw = String(s[marker.upperBound...])
-        if raw.hasPrefix("#") { raw.removeFirst() }
-        let id = raw.removingPercentEncoding ?? raw
-        guard let base = URL(string: String(s[..<marker.lowerBound]) + "desktop-video"),
+        guard var id = JobWatch.fragmentValue(url, kind: "quality") else { return }
+        if id.hasPrefix("#") { id.removeFirst() }
+        guard let base = URL(string: JobWatch.base(of: url) + "desktop-video"),
               let body = try? JSONSerialization.data(withJSONObject: ["Action": "clear-view", "ID": id]) else { return }
         var req = URLRequest(url: base, timeoutInterval: 2)
         req.httpMethod = "POST"
