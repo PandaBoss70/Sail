@@ -1,6 +1,7 @@
 #!/bin/sh
-# Builds the universal (arm64 + x86_64), ad-hoc signed Sail.app on macOS. Run from src/; output: dist/mac/Sail.app
-# Needs: go, swiftc (Command Line Tools), lipo, rsvg-convert, sips, iconutil, codesign.
+# Builds the universal (arm64 + x86_64), ad-hoc signed Sail.app on macOS and its DMG. Run from src/;
+# output: dist/mac/Sail.app, dist/mac/Sail-<version>-beta.<build>-mac.dmg (+ .sha256)
+# Needs: go, swiftc (Command Line Tools), lipo, rsvg-convert, sips, iconutil, codesign, tiffutil, create-dmg.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
@@ -46,4 +47,29 @@ codesign --verify --deep --strict --verbose=2 "$APP"
 
 sh packaging/check-package-mac.sh "$APP"
 echo "built $APP"
-# The DMG step (a later task) goes here: it takes $APP and $VERSION.
+
+echo "== dmg"
+# Window design: packaging/mac/dmg-background.svg (rendered to the committed 1x/2x PNGs).
+command -v create-dmg >/dev/null || { echo "create-dmg not found (brew install create-dmg)" >&2; exit 1; }
+DMG="$OUT/Sail-$VERSION-beta.$BUILD-mac.dmg"
+STAGE="$OUT/stage"
+rm -rf "$STAGE" "$DMG" "$DMG.sha256" "$OUT/dmg-background.tiff"
+mkdir -p "$STAGE"
+cp -R "$APP" "$STAGE/"
+tiffutil -cathidpicheck packaging/mac/dmg-background.png "packaging/mac/dmg-background@2x.png" -out "$OUT/dmg-background.tiff"
+# create-dmg drives Finder over AppleScript to lay out the window (macOS may ask for Automation permission).
+create-dmg \
+  --volname "Sail $VERSION" \
+  --volicon "$APP/Contents/Resources/Sail.icns" \
+  --background "$OUT/dmg-background.tiff" \
+  --window-size 660 420 \
+  --icon-size 128 \
+  --icon "Sail.app" 170 190 \
+  --app-drop-link 490 190 \
+  --hide-extension "Sail.app" \
+  --no-internet-enable \
+  "$DMG" "$STAGE/"
+rm -rf "$STAGE" "$OUT/dmg-background.tiff"
+( cd "$OUT" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256" )
+cat "$DMG.sha256"
+echo "built $DMG"
