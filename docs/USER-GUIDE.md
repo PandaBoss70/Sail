@@ -127,7 +127,7 @@ Right-click works across the program. The Actions button on a row opens the same
 
 ![The Settings side list](images/guide-settings-nav.png)
 
-The program is available in ten languages: Arabic (right-to-left), English, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese. Choose it in **Settings**.
+The program is available in eleven languages: Arabic (right-to-left), English, German, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese. Choose it in **Settings**.
 
 ## 9. Updates
 

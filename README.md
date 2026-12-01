@@ -37,7 +37,7 @@ Good download managers are often paid, closed, or both. We think a tool that mil
 
 We have been working on Sail since the start of November. Sail is an independent passion project, and we're looking for developers to help it grow.
 
-Sail is inspired by well-known download managers. It is built with the help of AI. The app is available in ten languages: Arabic, English, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese.
+Sail is inspired by well-known download managers. It is built with the help of AI. The app is available in eleven languages: Arabic, English, German, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese.
 
 ## What it does
 
@@ -53,7 +53,7 @@ Sail is inspired by well-known download managers. It is built with the help of A
 | Batch | Add many links at once, including numbered ranges. |
 | Checksums | Verify a finished file against a SHA-256 or other checksum. |
 | Separate windows | Quality choice, progress and completion open in their own small windows, like the download managers you know. |
-| Your language | Arabic, English, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese. Arabic is fully right-to-left. |
+| Your language | Arabic, English, German, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese. Arabic is fully right-to-left. |
 | Updates | Check for updates in About, an automatic check when Sail starts (you can turn it off), and Download and install to update from inside the program. After an update, reload the browser extension. |
 | Start with Windows | An optional switch in Settings. It is off by default. |
 | Portable | Extract and run. Your data stays in the `SailData` folder next to `Sail.exe`. By default nothing is written to the registry or startup entries; only if you turn on Start with Windows, one startup entry is added for your Windows account. |
@@ -124,7 +124,7 @@ We have been working on Sail since the start of November. Sail is an independent
 - **macOS version.** We need developers who know macOS to bring Sail there.
 - **Linux version.**
 - **Windows 32-bit and ARM64 builds**, and testing on real machines.
-- **Torrent support**, and **faster video downloads**.
+- **Torrent support** (being built now) and **faster video downloads**.
 - **Translations.** Our Arabic and other languages deserve a second pair of eyes.
 - **Tests on Windows.** Every report helps.
 
