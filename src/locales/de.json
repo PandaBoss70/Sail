@@ -2186,5 +2186,10 @@
   "Turn this off if you prefer to download them yourself. The Download tools button in the banner and the External tools tab still work.": "Schalte dies aus, wenn du sie lieber selbst herunterlädst. Die Schaltfläche „Tools herunterladen“ im Banner und der Tab „Externe Tools“ funktionieren weiterhin.",
   "Missing or damaged": "Fehlt oder beschädigt",
   "Sail could not open its tools folder. Press Check tools again.": "Sail konnte seinen Tools-Ordner nicht öffnen. Drücke „Tools erneut prüfen“.",
-  "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.": "Einige Video-Tools fehlen oder sind beschädigt. Drücke „Tools herunterladen“ im Banner oder unter „Externe Tools“, um sie zu reparieren."
+  "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.": "Einige Video-Tools fehlen oder sind beschädigt. Drücke „Tools herunterladen“ im Banner oder unter „Externe Tools“, um sie zu reparieren.",
+  "Not available on macOS yet.": "Auf macOS noch nicht verfügbar.",
+  "Video and audio downloads are coming to macOS in a later version.": "Video- und Audio-Downloads kommen in einer späteren Version auf macOS.",
+  "Show extension folder": "Erweiterungsordner anzeigen",
+  "Select Load unpacked, then choose the Browser-Extension folder (Show extension folder). Keep that folder in a permanent place.": "Wähle „Entpackte Erweiterung laden“ und dann den Ordner Browser-Extension (Erweiterungsordner anzeigen). Lass diesen Ordner an einem festen Ort.",
+  "Open release page": "Release-Seite öffnen"
 }

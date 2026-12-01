@@ -89,6 +89,8 @@ async function toolsLaunchCheck(manual){
   if(manual)toast(m,true);
   else toolsBannerShow([m],[[st('Check tools again'),()=>toolsLaunchCheck(true)],[st('Open External tools'),()=>{el('toolsBanner').hidden=true;tab('tools')}],[st('Not now'),()=>{el('toolsBanner').hidden=true}]]);
   return}
+ // The video tools are not ported to macOS yet: no banner there; the External tools page says so instead.
+ if(String(s.platform||'').startsWith('darwin/')){el('toolsBanner').hidden=true;return}
  const bad=(s.tools||[]).filter(t=>toolRequired.includes(t.ID)&&t.Error);
  const open=()=>{el('toolsBanner').hidden=true;tab('tools')};
  const later=()=>{el('toolsBanner').hidden=true};

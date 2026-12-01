@@ -2186,5 +2186,10 @@
   "Turn this off if you prefer to download them yourself. The Download tools button in the banner and the External tools tab still work.": "Отключите, если хотите скачивать их сами. Кнопка «Скачать инструменты» в баннере и вкладка «Внешние инструменты» продолжают работать.",
   "Missing or damaged": "Отсутствует или повреждён",
   "Sail could not open its tools folder. Press Check tools again.": "Sail не смог открыть папку с инструментами. Нажмите «Проверить инструменты снова».",
-  "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.": "Некоторые видеоинструменты отсутствуют или повреждены. Нажмите «Скачать инструменты» в баннере или во «Внешних инструментах», чтобы восстановить их."
+  "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.": "Некоторые видеоинструменты отсутствуют или повреждены. Нажмите «Скачать инструменты» в баннере или во «Внешних инструментах», чтобы восстановить их.",
+  "Not available on macOS yet.": "Пока недоступно в macOS.",
+  "Video and audio downloads are coming to macOS in a later version.": "Скачивание видео и аудио появится в macOS в одной из следующих версий.",
+  "Show extension folder": "Показать папку расширения",
+  "Select Load unpacked, then choose the Browser-Extension folder (Show extension folder). Keep that folder in a permanent place.": "Нажмите Load unpacked и выберите папку Browser-Extension (Показать папку расширения). Храните эту папку в постоянном месте.",
+  "Open release page": "Открыть страницу релиза"
 }

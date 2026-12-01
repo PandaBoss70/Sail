@@ -224,6 +224,7 @@
   function redownload(j) {
     if (j.IsVideo) {
       tab('media');
+      if (typeof isMacOS === 'function' && isMacOS()) return;
       el('videoURL').value = j.URL;
       el('videoName').value = j.VideoName || '';
       el('videoURL').dispatchEvent(new Event('input', { bubbles: true }));
@@ -278,8 +279,11 @@
       const more = [];
       if (done) more.push({ label: st('Verify checksum'), run: () => viaCard(id, 'Verify checksum', 'click') });
       if (done && !j.IsVideo) {
-        more.push({ label: st('Convert'), run: () => viaCard(id, 'Convert', 'focus') });
-        more.push({ label: st('Make smaller'), run: () => viaCard(id, 'Make smaller', 'focus') });
+        // Converting and shrinking need FFmpeg from the video tools, which are not on macOS yet.
+        if (!(typeof isMacOS === 'function' && isMacOS())) {
+          more.push({ label: st('Convert'), run: () => viaCard(id, 'Convert', 'focus') });
+          more.push({ label: st('Make smaller'), run: () => viaCard(id, 'Make smaller', 'focus') });
+        }
         more.push({ label: st('Pack into ZIP'), run: () => viaCard(id, 'Pack into ZIP', 'click') });
       }
       if (j.Referrer) more.push({ label: st('Open referring page'), run: () => viaCard(id, 'Open referring page', 'click') });

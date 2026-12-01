@@ -656,6 +656,32 @@ el('pauseSelected').onclick=()=>bulkDownloadAction('pause');
 el('resumeSelected').onclick=()=>bulkDownloadAction('resume');
 el('removeSelected').onclick=async()=>{const ids=[...selectedDownloads];if(await removeDownloads(ids,()=>bulkDownloadAction('remove'))){selectedDownloads.clear();downloadSelectionState()}};
 el('pauseAll').onclick=()=>{if(confirm(st('Pause all transfers and hold every queue? Partial files stay in place. Queue start timers are cleared.')))bulkDownloadAction('pause-all')};
+// macOS phase 1 ports direct downloads only. On macOS, features that are not ported yet are hidden or say so; every
+// change below runs only when the engine reports a darwin platform, so other systems are not affected.
+function isMacOS(){return !!(state&&typeof state.platform==='string'&&state.platform.startsWith('darwin/'))}
+function macHide(n){if(n&&n.style.display!=='none')n.style.display='none'}
+function macNote(host,id,key,before){let n=el(id);if(!n&&host){n=document.createElement('p');n.id=id;n.className='notice';n.dataset.i18n=key;n.textContent=st(key);host.insertBefore(n,before||null)}return n}
+function macRelabel(n,key){if(n&&n.dataset.i18n!==key){n.dataset.i18n=key;n.textContent=st(key)}}
+function applyMacAvailability(){
+  if(!isMacOS())return;
+  const VIDEO='Video and audio downloads are coming to macOS in a later version.',NA='Not available on macOS yet.';
+  // Video & audio and the tool part of External tools exist only for the video tools: one note replaces them. The
+  // retained synchronization panel on External tools is about direct files and stays.
+  for(const id of ['media','tools']){const s=el(id);if(!s)continue;const h=s.querySelector(':scope > h1');const n=macNote(s,id+'MacNote',VIDEO,h?h.nextSibling:s.firstChild);for(const c of s.children)if(c!==h&&c!==n&&c.id!=='syncRetainedPanel')macHide(c)}
+  macHide(el('toolsBanner'));
+  const auto=el('autoTools');if(auto){const l=auto.closest('label');macHide(l);if(l&&l.nextElementSibling&&l.nextElementSibling.tagName==='P')macHide(l.nextElementSibling)}
+  // Video options and file conversion need the video tools; Start with Windows has no macOS counterpart yet.
+  for(const id of ['videoOptionsPanel','convertPanel','startupPanel'])macHide(el(id));
+  // Saved logins are protected with Windows DPAPI only.
+  macHide(el('digestPanel'));
+  for(const id of ['dlLogin','advancedBatchLogin']){const sel=el(id);if(!sel)continue;macHide(sel);const l=document.querySelector('label[for="'+id+'"]')||sel.previousElementSibling;if(l&&l.tagName==='LABEL')macHide(l);const p=sel.nextElementSibling;if(p&&p.tagName==='P'&&/^Windows only/.test(p.dataset.i18n||''))macHide(p)}
+  macHide(el('grabberLoginLabel'));macHide(el('grabberLoginBox'));
+  // Completion sounds play only through Windows system sounds for now.
+  const snd=el('completionSoundPanel');if(snd){const n=macNote(snd,'completionSoundMacNote',NA);for(const c of snd.children)if(c.tagName!=='SUMMARY'&&c!==n)macHide(c)}
+  // Browser connection: the extension folder is copied out of the app by the Show extension folder button.
+  const help=el('browserHelp');if(help)macRelabel(help.querySelector('[data-i18n]')||help,'Show extension folder');
+  macRelabel(document.querySelector('[data-i18n="Select Load unpacked, then choose the Browser-Extension folder next to Sail.exe. Keep that folder in a permanent place."]'),'Select Load unpacked, then choose the Browser-Extension folder (Show extension folder). Keep that folder in a permanent place.');
+}
 async function refresh() {
   try {
     const savedFocus=document.activeElement?.dataset.downloadFocus;
@@ -684,7 +710,7 @@ async function refresh() {
       el('folder').dataset.loaded = '1';
     }
     if(!el('temporaryFolder').dataset.loaded){el('temporaryFolder').value=state.state.TemporaryFolder||'';el('temporaryFolder').dataset.loaded='1';resetEditToken('temporary-storage')}
-    refreshTheme();refreshToolbar();refreshUserAgent();refreshDownloadProxy();refreshServerDate();if(window.refreshScanSettings)window.refreshScanSettings();if(window.refreshCompletionSound)refreshCompletionSound();if(window.refreshQuotaWarn)refreshQuotaWarn();if(window.refreshVirusCheck)refreshVirusCheck();if(window.refreshClipboard)refreshClipboard();if(window.refreshWhenDone)refreshWhenDone();if(window.refreshStartup)refreshStartup();
+    refreshTheme();refreshToolbar();refreshUserAgent();refreshDownloadProxy();refreshServerDate();if(window.refreshScanSettings)window.refreshScanSettings();if(window.refreshCompletionSound)refreshCompletionSound();if(window.refreshQuotaWarn)refreshQuotaWarn();if(window.refreshVirusCheck)refreshVirusCheck();if(window.refreshClipboard)refreshClipboard();if(window.refreshWhenDone)refreshWhenDone();if(window.refreshStartup)refreshStartup();applyMacAvailability();
     refreshListAppearance();
     refreshCategoryUI();
  refreshDownloadQuota();
@@ -738,7 +764,8 @@ async function refresh() {
     }
     if (state.pendingVideoURL && state.pendingVideoURL !== lastVideo) {
       lastVideo = state.pendingVideoURL;
-      if (auxKind === 'quality' || !state.desktop) {
+      if (isMacOS()) tab('media');
+      else if (auxKind === 'quality' || !state.desktop) {
         el('videoURL').value = state.pendingVideoURL;
         el('videoName').value = state.pendingVideoTitle || '';
         if (auxKind === 'quality') {

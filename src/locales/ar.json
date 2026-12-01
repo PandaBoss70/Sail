@@ -2186,5 +2186,10 @@
   "Turn this off if you prefer to download them yourself. The Download tools button in the banner and the External tools tab still work.": "أوقف هذا الخيار إن كنت تفضّل تنزيلها بنفسك. يبقى زر «تنزيل الأدوات» في الشريط العلوي وتبويب «أدوات خارجية» يعملان.",
   "Missing or damaged": "مفقود أو تالف",
   "Sail could not open its tools folder. Press Check tools again.": "تعذر على سيل فتح مجلد الأدوات. اضغط «Check tools again».",
-  "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.": "بعض أدوات الفيديو مفقودة أو تالفة. اضغط «Download tools» في الشريط أو في الأدوات الخارجية لإصلاحها."
+  "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.": "بعض أدوات الفيديو مفقودة أو تالفة. اضغط «Download tools» في الشريط أو في الأدوات الخارجية لإصلاحها.",
+  "Not available on macOS yet.": "غير متاح على ⁦macOS⁩ بعد.",
+  "Video and audio downloads are coming to macOS in a later version.": "تنزيلات الفيديو والصوت قادمة إلى ⁦macOS⁩ في إصدار لاحق.",
+  "Show extension folder": "إظهار مجلد الامتداد",
+  "Select Load unpacked, then choose the Browser-Extension folder (Show extension folder). Keep that folder in a permanent place.": "اختر ⁦Load unpacked⁩ ثم اختر المجلد ⁦Browser-Extension⁩ (إظهار مجلد الامتداد). احتفظ بهذا المجلد في مكان دائم.",
+  "Open release page": "فتح صفحة الإصدار"
 }

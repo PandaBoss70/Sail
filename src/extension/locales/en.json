@@ -2186,5 +2186,10 @@
   "Turn this off if you prefer to download them yourself. The Download tools button in the banner and the External tools tab still work.": "Turn this off if you prefer to download them yourself. The Download tools button in the banner and the External tools tab still work.",
   "Missing or damaged": "Missing or damaged",
   "Sail could not open its tools folder. Press Check tools again.": "Sail could not open its tools folder. Press Check tools again.",
-  "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.": "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them."
+  "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.": "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.",
+  "Not available on macOS yet.": "Not available on macOS yet.",
+  "Video and audio downloads are coming to macOS in a later version.": "Video and audio downloads are coming to macOS in a later version.",
+  "Show extension folder": "Show extension folder",
+  "Select Load unpacked, then choose the Browser-Extension folder (Show extension folder). Keep that folder in a permanent place.": "Select Load unpacked, then choose the Browser-Extension folder (Show extension folder). Keep that folder in a permanent place.",
+  "Open release page": "Open release page"
 }

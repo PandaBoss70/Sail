@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -102,5 +103,51 @@ func TestAddressExceptionFolderEntries(t *testing.T) {
 	cwd, _ := os.Getwd()
 	if out, e := exec.Command(node, "testdata/host_path_test.js", cwd).CombinedOutput(); e != nil {
 		t.Fatal(string(out))
+	}
+}
+
+// Strings the macOS build shows for features that are not ported yet, and the release-page button, are translated in
+// every locale in both locale sets, and each one is still used by the UI.
+func TestMacStringsAreTranslatedInEveryLocale(t *testing.T) {
+	keys := map[string]string{
+		"Not available on macOS yet.":                                       "app.js",
+		"Video and audio downloads are coming to macOS in a later version.": "app.js",
+		"Show extension folder":                                             "app.js",
+		"Select Load unpacked, then choose the Browser-Extension folder (Show extension folder). Keep that folder in a permanent place.": "app.js",
+		"Open release page": "ui.html",
+	}
+	for k, file := range keys {
+		b, e := os.ReadFile(file)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if !strings.Contains(string(b), k) {
+			t.Errorf("%s no longer uses %q", file, k)
+		}
+	}
+	for _, dir := range []string{"locales", "extension/locales"} {
+		for _, loc := range []string{"en", "ar", "es", "es-419", "fr", "hi", "la", "pt", "ru", "zh-CN", "de"} {
+			raw, e := os.ReadFile(filepath.Join(dir, loc+".json"))
+			if e != nil {
+				t.Fatal(e)
+			}
+			m := map[string]string{}
+			if json.Unmarshal(raw, &m) != nil {
+				t.Fatal("bad json", dir, loc)
+			}
+			for k := range keys {
+				v, ok := m[k]
+				if loc == "en" {
+					if v != k {
+						t.Errorf("%s/en: %q must map to itself", dir, k)
+					}
+				} else if !ok || v == "" || v == k {
+					t.Errorf("%s/%s: %q not translated", dir, loc, k)
+				}
+				if loc != "en" && strings.Contains(k, "macOS") && !strings.Contains(v, "macOS") {
+					t.Errorf("%s/%s: %q must keep the name macOS", dir, loc, k)
+				}
+			}
+		}
 	}
 }

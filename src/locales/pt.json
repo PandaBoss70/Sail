@@ -2186,5 +2186,10 @@
   "Turn this off if you prefer to download them yourself. The Download tools button in the banner and the External tools tab still work.": "Desative se preferir transferi-las você mesmo. O botão Transferir ferramentas no aviso e o separador Ferramentas externas continuam a funcionar.",
   "Missing or damaged": "Ausente ou danificada",
   "Sail could not open its tools folder. Press Check tools again.": "O Sail não conseguiu abrir a pasta de ferramentas. Toque em Verificar ferramentas novamente.",
-  "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.": "Algumas ferramentas de vídeo estão ausentes ou danificadas. Toque em Baixar ferramentas no aviso ou em Ferramentas externas para repará-las."
+  "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.": "Algumas ferramentas de vídeo estão ausentes ou danificadas. Toque em Baixar ferramentas no aviso ou em Ferramentas externas para repará-las.",
+  "Not available on macOS yet.": "Ainda não disponível no macOS.",
+  "Video and audio downloads are coming to macOS in a later version.": "Os downloads de vídeo e áudio chegarão ao macOS em uma versão futura.",
+  "Show extension folder": "Mostrar pasta da extensão",
+  "Select Load unpacked, then choose the Browser-Extension folder (Show extension folder). Keep that folder in a permanent place.": "Selecione Load unpacked e escolha a pasta Browser-Extension (Mostrar pasta da extensão). Mantenha essa pasta em um local permanente.",
+  "Open release page": "Abrir página da versão"
 }

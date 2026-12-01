@@ -2186,5 +2186,10 @@
   "Turn this off if you prefer to download them yourself. The Download tools button in the banner and the External tools tab still work.": "Exstingue si ipse deponere mavis. Pulsatrum Instrumenta depone in vexillo et tabula Instrumenta externa adhuc operantur.",
   "Missing or damaged": "Deest vel laesum est",
   "Sail could not open its tools folder. Press Check tools again.": "Sail fasciculum instrumentorum aperire non potuit. Preme Instrumenta iterum inspice.",
-  "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.": "Quaedam instrumenta video desunt vel laesa sunt. Preme Instrumenta deporta in vexillo vel in Instrumentis externis ut reficiantur."
+  "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.": "Quaedam instrumenta video desunt vel laesa sunt. Preme Instrumenta deporta in vexillo vel in Instrumentis externis ut reficiantur.",
+  "Not available on macOS yet.": "In macOS nondum praesto est.",
+  "Video and audio downloads are coming to macOS in a later version.": "Onera video et audio in macOS in versione posteriore venient.",
+  "Show extension folder": "Plicam extensionis ostende",
+  "Select Load unpacked, then choose the Browser-Extension folder (Show extension folder). Keep that folder in a permanent place.": "Load unpacked elige, deinde plicam Browser-Extension selige (Plicam extensionis ostende). Hanc plicam in loco perpetuo serva.",
+  "Open release page": "Paginam emissionis aperi"
 }

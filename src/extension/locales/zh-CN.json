@@ -2186,5 +2186,10 @@
   "Turn this off if you prefer to download them yourself. The Download tools button in the banner and the External tools tab still work.": "如果你想自己下载，请关闭此项。横幅中的“下载工具”按钮和“外部工具”标签页仍然可用。",
   "Missing or damaged": "缺失或已损坏",
   "Sail could not open its tools folder. Press Check tools again.": "Sail 无法打开工具文件夹。请点击重新检查工具。",
-  "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.": "部分视频工具缺失或已损坏。请在横幅或外部工具中点击下载工具来修复。"
+  "Some video tools are missing or damaged. Press Download tools in the banner or in External tools to repair them.": "部分视频工具缺失或已损坏。请在横幅或外部工具中点击下载工具来修复。",
+  "Not available on macOS yet.": "macOS 上暂不可用。",
+  "Video and audio downloads are coming to macOS in a later version.": "视频和音频下载将在后续版本中支持 macOS。",
+  "Show extension folder": "显示扩展文件夹",
+  "Select Load unpacked, then choose the Browser-Extension folder (Show extension folder). Keep that folder in a permanent place.": "选择 Load unpacked，然后选择 Browser-Extension 文件夹（显示扩展文件夹）。请将该文件夹保存在固定位置。",
+  "Open release page": "打开发布页面"
 }
