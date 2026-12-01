@@ -9,7 +9,7 @@ Add `-buildvcs=false` if you want a byte-identical copy of a release build (othe
 
 On Windows, run the same `go build` without the GOOS and GOARCH lines. `src/packaging/build.sh` builds the x64 and x86 programs, and `src/packaging/make-portable.sh` packs a portable folder.
 
-Run the tests from `src/` with `go test ./...` (they run on Linux and Windows; features that need real Windows are not covered by them).
+Run the tests from `src/` with `go test ./...` (they run on Linux, Windows and macOS; features that need real Windows are not covered by them).
 
 The release package contains `Sail.exe` and a `Browser-Extension` folder (the `src/extension` folder). It does not contain yt-dlp, Deno or FFmpeg: Sail downloads them on first start (External tools). See SOURCE-OFFER.txt and THIRD_PARTY.md. Windows x64 is the main supported build; the Mac Beta is described below.
 

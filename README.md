@@ -85,7 +85,7 @@ New to GitHub? Click the Windows link below to open the Releases page, open the 
 | [macOS 13 Ventura or newer](https://github.com/PandaBoss70/Sail/releases) | [Available (DMG, Beta): Apple Silicon and Intel](https://github.com/PandaBoss70/Sail/releases). Some features are missing, see below. |
 | Linux | Coming later. We need developers, see below. |
 
-Check your download against `SHA256SUMS.txt` from the same release. For the Mac, the release also has a `.sha256` file next to the DMG.
+Check your download against `SHA256SUMS.txt` from the same release. The DMG's hash is listed there and also in the `.sha256` file next to the DMG.
 
 **First start**
 
@@ -124,7 +124,7 @@ The full guide is [docs/INSTALL-AND-CONNECT.md](docs/INSTALL-AND-CONNECT.md). Th
 
 ## Reporting a problem
 
-Open an issue and include: a screenshot, your Windows version (10 or 11), what you were doing just before, and when it happened if the program closed or stopped responding. Do not post personal files or links that contain passwords. In Sail, open the **Developer Log** page and choose **Copy log**. Private links, tokens, passwords and your user name in folder paths are hidden in it. File names, folder names and site names are not, so read it before you share it and send it privately, not in a public channel.
+Open an issue and include: a screenshot, your Windows version (10 or 11) or macOS version, what you were doing just before, and when it happened if the program closed or stopped responding. Do not post personal files or links that contain passwords. In Sail, open the **Developer Log** page and choose **Copy log**. Private links, tokens, passwords and your user name in folder paths are hidden in it. File names, folder names and site names are not, so read it before you share it and send it privately, not in a public channel.
 
 ## We need developers
 

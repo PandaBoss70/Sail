@@ -2,10 +2,14 @@
 
 Version numbers only.
 
-## 0.8.2 Beta build 2
+## Unreleased
 
 ### Highlights
 - macOS (Beta): Sail.app and a DMG for macOS 13 or newer, Apple Silicon and Intel. It supports direct downloads, queues, schedules, categories, batch links, checksums, the browser extension and a menu-bar icon. Video and audio downloads, saved logins, clipboard watch, completion sounds, start at login and in-app Download and install are not in the Mac Beta yet. The app is not signed with a paid Apple certificate, so the first start needs **Open Anyway** in System Settings, Privacy & Security.
+
+## 0.8.2 Beta build 2
+
+### Highlights
 - Settings is regrouped: the options you use most are first and the rest are folded under "More details". Apply, Default and Cancel stay in view at the bottom of the page.
 - The video and audio tools show a progress bar while they download, and a switch in Settings (Download the video and audio tools automatically when they are missing) lets you turn the automatic download off. It is on by default. With it off, the Download tools button in the banner and the External tools tab still work.
 - The Download video button in the browser can be closed with the x: for this video, for this site, or everywhere. Hidden sites are listed in the extension popup with Show again.

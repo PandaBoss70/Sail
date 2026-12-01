@@ -8,7 +8,7 @@ For Sail 0.8.2 Beta, Windows 10 and 11, 64-bit. Mac users: see section 8. This g
 
 1. Open the **Releases** page of the Sail repository and open the newest release.
 2. Scroll to **Assets** and click the file ending in `-Portable.zip`.
-3. Optional: `SHA256SUMS.txt` in the same release lists the expected SHA-256 of the ZIP. The Windows command `certutil -hashfile <file> SHA256` prints the value of your file so you can compare. For the Mac DMG, the same file is listed in `SHA256SUMS.txt`, and `shasum -a 256 <file>` prints its value.
+3. Optional: `SHA256SUMS.txt` in the same release lists the expected SHA-256 of the ZIP. The Windows command `certutil -hashfile <file> SHA256` prints the value of your file so you can compare. The DMG's hash is listed there and also in the `.sha256` file next to the DMG; on a Mac, `shasum -a 256 <file>` prints the value of your file.
 
 ## 2. Install (there is no installer)
 
@@ -96,7 +96,7 @@ Sail keeps the link between restarts. You only need to copy and paste it again i
 
 ## 7. Report a problem
 
-Open an issue on the repository. Include a screenshot, your Windows version (10 or 11), what you were doing just before, and the log from **Developer Log**, **Copy log**. Do not post personal files or links that contain passwords.
+Open an issue on the repository. Include a screenshot, your Windows version (10 or 11) or macOS version, what you were doing just before, and the log from **Developer Log**, **Copy log**. Do not post personal files or links that contain passwords.
 
 ## 8. Sail on a Mac (Beta)
 
