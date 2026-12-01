@@ -278,14 +278,14 @@ func (a *App) playlistInfo(w http.ResponseWriter, r *http.Request) {
 	configureVideoProcess(cmd)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
-	sailLog("tool yt-dlp: listing a playlist for %s", q.URL)
+	sailLogC("VIDEO", "tool yt-dlp: listing a playlist for %s", q.URL)
 	out, e := cmd.Output()
 	if e != nil {
 		msg := stderr.String()
 		if len(msg) > 1800 {
 			msg = msg[len(msg)-1800:]
 		}
-		sailLog("tool yt-dlp playlist listing failed: %v | %s", e, msg)
+		sailLogC("VIDEO", "tool yt-dlp playlist listing failed: %v | %s", e, msg)
 		http.Error(w, friendlyVideoError(msg), 400)
 		return
 	}

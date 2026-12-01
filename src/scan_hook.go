@@ -97,7 +97,7 @@ func (a *App) runScan(jobID, path, program, arguments string) {
 			break
 		}
 	}
-	sailLog("scan: %s finished with result %s (exit code %d)", filepath.Base(path), result, code)
+	sailLogC("SCAN", "scan: %s finished with result %s (exit code %d)", filepath.Base(path), result, code)
 	a.save()
 }
 
@@ -119,6 +119,6 @@ func scanProgram(program, arguments, path string) (string, int) {
 	if errors.As(err, &exit) {
 		return "problem", exit.ExitCode()
 	}
-	sailLog("scan: the program could not run: %s", strconv.Quote(err.Error()))
+	sailLogC("SCAN", "scan: the program could not run: %s", strconv.Quote(err.Error()))
 	return "error", -1
 }

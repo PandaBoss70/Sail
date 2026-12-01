@@ -1,4 +1,4 @@
-importScripts('locale.js', 'host-match.js', 'media.js','file-types.js');
+importScripts('locale.js', 'host-match.js', 'media.js','file-types.js','discover.js');
 self.addEventListener('unhandledrejection',e=>SailLocale.report('background rejection',e.reason));
 self.addEventListener('error',e=>SailLocale.report('background error',e.error||e.message));
 // Browser bytes stay paused as a fallback until Sail has finalized the whole file.
@@ -62,15 +62,19 @@ async function probeConnection() {
     const s = await chrome.storage.local.get('connection');
     if (!s.connection) return setConnected(false);
     const r = await fetch(s.connection + 'state', { headers: { 'X-Sail': '1' }, signal: AbortSignal.timeout(4000) });
-    setConnected(r.ok);
-  } catch (e) { setConnected(false); }
+    if (r.ok) return setConnected(true);
+    throw Error('Sail did not accept the saved link');
+  } catch (e) {
+    // The saved link may point to a port Sail has left. Look for Sail in its port block with the same private link.
+    try { setConnected(!!(await sailRediscover())); } catch (e2) { setConnected(false); }
+  }
 }
 SailLocale.log('startup', 'extension started, version ' + chrome.runtime.getManifest().version);
 probeConnection();
 chrome.storage.onChanged.addListener(c => { if (c.connection) probeConnection(); });
 chrome.alarms.create('sail-probe', { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener(a => { if (a.name === 'sail-probe') probeConnection(); });
-async function api(base, path, data) {
+async function api(base, path, data, retried) {
   let r;
   try {
     r = await fetch(base + path, {
@@ -85,6 +89,10 @@ async function api(base, path, data) {
   } catch (e) {
     setConnected(false);
     SailLocale.report('request ' + path + ' failed', e);
+    // One retry on the port where Sail answers now, if it moved inside its block.
+    let moved = '';
+    try { if (!retried) moved = await sailRediscover(); } catch (e2) {}
+    if (moved && typeof moved === 'string' && moved !== base) return api(moved, path, data, true);
     throw e;
   }
   setConnected(true);

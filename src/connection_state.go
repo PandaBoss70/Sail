@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"os"
@@ -44,8 +46,43 @@ func saveConnection(dir string, c savedConnection) {
 	}
 }
 
-// listenWithSavedConnection returns the listener and the token to use. It reuses the saved token and port when it can.
-func listenWithSavedConnection(dir string, newToken func() string) (net.Listener, string, error) {
+// Sail looks for a free port in this small block when its saved port is busy (or on the first run). The browser extension
+// looks in the same block when its saved link stops answering, so a port change does not need a new link. The block has no
+// IANA assignment (47806 and 47808 to 47812, which BACnet uses, are left outside) and lies below the operating system's own
+// dynamic ports.
+const (
+	portRangeFirst = 47720
+	portRangeLast  = 47739
+)
+
+// connectionInfo says how the port was chosen, so the app can tell the user when the extension may need a new link.
+type connectionInfo struct {
+	Port       int
+	SavedPort  int
+	Moved      bool // a saved port existed but could not be used
+	OutOfRange bool // the port lies outside the block the extension searches
+}
+
+// portNotice is what the Browser connection tab shows after a start that changed the port; nil when nothing needs saying.
+func (c connectionInfo) portNotice() map[string]interface{} {
+	switch {
+	case c.OutOfRange && (c.Moved || c.SavedPort == 0):
+		return map[string]interface{}{"kind": "outside", "port": c.Port, "old": c.SavedPort}
+	case c.Moved:
+		return map[string]interface{}{"kind": "moved", "port": c.Port, "old": c.SavedPort}
+	}
+	return nil
+}
+
+// linkFingerprint lets the extension recognise Sail on a port without sending the private token to whatever answers there.
+func linkFingerprint(token string) string {
+	h := sha256.Sum256([]byte("sail-link-v1:" + token))
+	return hex.EncodeToString(h[:16])
+}
+
+// listenWithSavedConnection returns the listener and the token to use. It reuses the saved token and port when it can. If
+// the saved port is busy it takes the first free port of the block, and only then any free port.
+func listenWithSavedConnection(dir string, newToken func() string) (net.Listener, string, connectionInfo, error) {
 	saved := loadSavedConnection(dir)
 	token := saved.Token
 	if token == "" {
@@ -55,17 +92,29 @@ func listenWithSavedConnection(dir string, newToken func() string) (net.Listener
 	var e error
 	if saved.Port != 0 {
 		ln, e = net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(saved.Port))
+		if e != nil {
+			ln = nil
+		}
+	}
+	if ln == nil {
+		for p := portRangeFirst; p <= portRangeLast && ln == nil; p++ {
+			if l, e := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(p)); e == nil {
+				ln = l
+			}
+		}
 	}
 	if ln == nil {
 		ln, e = net.Listen("tcp4", "127.0.0.1:0")
 		if e != nil {
-			return nil, "", e
+			return nil, "", connectionInfo{}, e
 		}
 	}
-	if port := ln.Addr().(*net.TCPAddr).Port; port != saved.Port || token != saved.Token {
+	port := ln.Addr().(*net.TCPAddr).Port
+	info := connectionInfo{Port: port, SavedPort: saved.Port, Moved: saved.Port != 0 && port != saved.Port, OutOfRange: port < portRangeFirst || port > portRangeLast}
+	if port != saved.Port || token != saved.Token {
 		saveConnection(dir, savedConnection{Token: token, Port: port})
 	}
-	return ln, token, nil
+	return ln, token, info, nil
 }
 
 // extensionActivity records what the browser extension did, so the Browser connection tab can show where a connection breaks.
@@ -78,6 +127,9 @@ type extensionActivity struct {
 }
 
 var extActivity extensionActivity
+
+// connPortNotice is set once at start, before the server runs.
+var connPortNotice map[string]interface{}
 
 func (x *extensionActivity) seen(route string) {
 	x.mu.Lock()
@@ -94,6 +146,9 @@ func (x *extensionActivity) view() map[string]interface{} {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	v := map[string]interface{}{"lastRoute": x.lastRoute, "staleCount": x.staleTry}
+	if connPortNotice != nil {
+		v["portNotice"] = connPortNotice
+	}
 	if !x.lastSeen.IsZero() {
 		v["lastSeen"] = x.lastSeen.UnixMilli()
 	}

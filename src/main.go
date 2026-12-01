@@ -269,6 +269,8 @@ type State struct {
 	CompactReview           bool
 	// HideNotifications: when true Sail shows no desktop notification balloons (download complete, playlist finished).
 	HideNotifications bool
+	// NoAutoUpdateCheck: when true Sail does not look for a newer version by itself when it starts. Default (false) checks.
+	NoAutoUpdateCheck bool
 	// SkipStartDialog: when true, a download captured from the browser is queued and started without opening the review dialog.
 	// A name or destination conflict, or any refusal, still opens the dialog. Default false (the dialog is shown).
 	SkipStartDialog bool
@@ -500,7 +502,7 @@ func (a *App) download(ctx context.Context, j *Job) {
 	var err error
 	a.mu.Lock()
 	if !j.startRequested.IsZero() {
-		sailLog("download: the transfer began %d ms after Start was pressed", time.Since(j.startRequested).Milliseconds())
+		sailLogC("DOWNLOAD", "download: the transfer began %d ms after Start was pressed", time.Since(j.startRequested).Milliseconds())
 		j.startRequested = time.Time{}
 	}
 	j.ResumeEvidence = "unknown"
@@ -528,10 +530,10 @@ func (a *App) download(ctx context.Context, j *Job) {
 		}
 		if j.Status == "paused" || j.Status == "canceled" || gateStopped {
 		} else if err != nil && browserRefused && !browserFallbackEligible(j) {
-			sailLog("handoff: not handed back (request %q, video %t, credential %t, decision %q); error stays", j.RequestID[:min(len(j.RequestID), 8)], j.IsVideo, j.CredentialID != "", j.Decision)
+			sailLogC("BROWSER", "handoff: not handed back (request %q, video %t, credential %t, decision %q); error stays", j.RequestID[:min(len(j.RequestID), 8)], j.IsVideo, j.CredentialID != "", j.Decision)
 			j.Status = "error"
 			j.Error = err.Error()
-			sailLog("download failed: %s (%s) %v", j.Name, j.Source, err)
+			sailLogC("DOWNLOAD", "download failed: %s (%s) %v", j.Name, j.Source, err)
 			armDownloadRetry(j, err, time.Now())
 			a.maybePlayFailureSound(j)
 		} else if err != nil && browserRefused && browserFallbackEligible(j) {
@@ -541,11 +543,11 @@ func (a *App) download(ctx context.Context, j *Job) {
 			j.Decision = "browser"
 			j.AutoBrowserFallback = true
 			j.Error = ""
-			sailLog("handed back to the browser: %s (%s) %v", j.Name, j.Source, err)
+			sailLogC("BROWSER", "handed back to the browser: %s (%s) %v", j.Name, j.Source, err)
 		} else if err != nil {
 			j.Status = "error"
 			j.Error = err.Error()
-			sailLog("download failed: %s (%s) %v", j.Name, j.Source, err)
+			sailLogC("DOWNLOAD", "download failed: %s (%s) %v", j.Name, j.Source, err)
 			if j.PortablePublicOnly {
 				j.Error = portablePlanSafeError(err)
 			}
@@ -556,7 +558,7 @@ func (a *App) download(ctx context.Context, j *Job) {
 			a.maybePlayFailureSound(j)
 		} else {
 			j.Status = "complete"
-			sailLog("download complete: %s (%s)", j.Name, j.Source)
+			sailLogC("DOWNLOAD", "download complete: %s (%s)", j.Name, j.Source)
 			j.ResumeWarning, j.PartState, j.SegmentState = "", nil, nil
 			for i := range j.Segments {
 				j.Segments[i].Status = "complete"
@@ -790,7 +792,7 @@ func (a *App) download(ctx context.Context, j *Job) {
 	defer client.CloseIdleConnections()
 	resp, e := client.Do(req)
 	if e == nil && browserHandoffRequest(j) {
-		sailLog("handoff: %s asked %s, answered %d (final %s); original %s; sign-in cookies remembered for this host: %t", j.RequestID[:min(len(j.RequestID), 8)], handoffLogAddr(j.URL), resp.StatusCode, handoffLogAddr(resp.Request.URL.String()), handoffLogAddr(browserOriginalURL(j)), browserCookiesKnown(j.URL))
+		sailLogC("BROWSER", "handoff: %s asked %s, answered %d (final %s); original %s; sign-in cookies remembered for this host: %t", j.RequestID[:min(len(j.RequestID), 8)], handoffLogAddr(j.URL), resp.StatusCode, handoffLogAddr(resp.Request.URL.String()), handoffLogAddr(browserOriginalURL(j)), browserCookiesKnown(j.URL))
 	}
 	if e == nil && syncPlan == nil && browserServerRefused(resp.StatusCode) {
 		// A browser handoff carries the address after redirects. Such an address can be a short-lived signed link that
@@ -800,9 +802,9 @@ func (a *App) download(ctx context.Context, j *Job) {
 				resp.Body.Close()
 				resp, e = client.Do(req2)
 				if e == nil {
-					sailLog("handoff: asked again from the original address %s, answered %d", handoffLogAddr(orig), resp.StatusCode)
+					sailLogC("BROWSER", "handoff: asked again from the original address %s, answered %d", handoffLogAddr(orig), resp.StatusCode)
 				} else {
-					sailLog("handoff: asked again from the original address %s, failed", handoffLogAddr(orig))
+					sailLogC("BROWSER", "handoff: asked again from the original address %s, failed", handoffLogAddr(orig))
 				}
 			}
 		}
@@ -1109,6 +1111,12 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(204)
 		return
 	}
+	if r.URL.Path == "/sail-hello" && r.Method == "GET" && extensionOrigin && r.Header.Get("X-Sail") == "1" {
+		// The extension asks every port of the block who answers. The reply carries only a fingerprint of the private
+		// link, so the token is sent later, and only to the port whose fingerprint matches.
+		jsonOut(w, map[string]string{"app": "sail", "fp": linkFingerprint(a.token)})
+		return
+	}
 	prefix := "/" + a.token + "/"
 	if !strings.HasPrefix(r.URL.Path, prefix) {
 		if extensionOrigin {
@@ -1357,7 +1365,7 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 	if route == "extension-log" && r.Method == "POST" {
 		var q struct{ Message string }
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&q) == nil {
-			sailLog("extension %s", q.Message)
+			sailLogC("EXTENSION", "extension %s", q.Message)
 		}
 		jsonOut(w, map[string]bool{"ok": true})
 		return
@@ -1813,6 +1821,7 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		CompactReview                                                 *bool
 		SkipStartDialog                                               *bool
 		HideNotifications                                             *bool
+		NoAutoUpdateCheck                                             *bool
 		DuplicateLinks                                                *string
 		LoginRetryID                                                  string
 		MirrorList                                                    []string
@@ -2162,6 +2171,21 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 			fail(e)
 			return
 		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "auto-update-check":
+		if q.NoAutoUpdateCheck == nil {
+			fail(errors.New("Choose whether Sail checks for updates when it starts"))
+			return
+		}
+		old := a.state.NoAutoUpdateCheck
+		a.state.NoAutoUpdateCheck = *q.NoAutoUpdateCheck
+		if e := a.save(); e != nil {
+			a.state.NoAutoUpdateCheck = old
+			fail(e)
+			return
+		}
+		sailLogC("UPDATER", "automatic check at start: %t", !a.state.NoAutoUpdateCheck)
 		jsonOut(w, map[string]bool{"ok": true})
 		return
 	case "notifications":
@@ -2706,6 +2730,13 @@ func main() {
 		os.Exit(runSailCLI(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
+	if updaterHelperMain(os.Args) {
+		return
+	}
+	afterUpdateToken := ""
+	if len(os.Args) == 3 && os.Args[1] == updaterAfterFlag {
+		afterUpdateToken = os.Args[2]
+	}
 	hiddenStart := startHiddenRequested(os.Args)
 	if len(os.Args) == 4 && os.Args[1] == "--sail-window" {
 		u, err := url.Parse(os.Args[2])
@@ -2715,9 +2746,9 @@ func main() {
 		base, _ := sailDataDir(executableDir())
 		procTag = "window"
 		setAppLogDir(base)
-		sailLog("window process started: %s", os.Args[3])
+		sailLogC("WINDOW", "window process started: %s", os.Args[3])
 		if e := runDesktop(os.Args[2], base, false); e != nil {
-			sailLog("window process failed: %v", e)
+			sailLogC("WINDOW", "window process failed: %v", e)
 			desktopMessage(e.Error())
 		}
 		return
@@ -2735,19 +2766,33 @@ func main() {
 		log.Fatal(e)
 	}
 	setAppLogDir(base)
-	sailLog("Sail %s starting. %s/%s, data folder %s, program folder %s", fullVersion(), runtime.GOOS, runtime.GOARCH, base, executableDir())
+	sailLogC("APP", "Sail %s starting. %s/%s, data folder %s, program folder %s", fullVersion(), runtime.GOOS, runtime.GOARCH, base, executableDir())
 	a, e := newApp(base)
 	if e != nil {
-		sailLog("startup failed: %v", e)
+		sailLogC("APP", "startup failed: %v", e)
 		desktopMessage(e.Error())
 		log.Fatal(e)
 	}
-	ln, token, e := listenWithSavedConnection(a.dir, func() string { return randomID(24) })
+	ln, token, connInfo, e := listenWithSavedConnection(a.dir, func() string { return randomID(24) })
 	if e != nil {
 		log.Fatal(e)
 	}
 	a.token = token
-	sailLog("local server listening on %s (private link saved: yes)", ln.Addr().String())
+	connPortNotice = connInfo.portNotice()
+	sailLogC("PORT", "local server listening on %s (private link saved: yes)", ln.Addr().String())
+	switch {
+	case connInfo.Moved && connInfo.OutOfRange:
+		sailLogC("PORT", "saved port %d was busy and every port of the block %d-%d is busy; using port %d. The browser extension cannot find it by itself, the link must be copied again", connInfo.SavedPort, portRangeFirst, portRangeLast, connInfo.Port)
+	case connInfo.Moved:
+		sailLogC("PORT", "saved port %d was busy; using port %d from the block %d-%d. The browser extension looks for it there by itself", connInfo.SavedPort, connInfo.Port, portRangeFirst, portRangeLast)
+	case connInfo.SavedPort == 0 && connInfo.OutOfRange:
+		sailLogC("PORT", "first start: every port of the block %d-%d is busy; using port %d. The link must be copied into the extension", portRangeFirst, portRangeLast, connInfo.Port)
+	case connInfo.SavedPort == 0:
+		sailLogC("PORT", "first start: using port %d from the block %d-%d", connInfo.Port, portRangeFirst, portRangeLast)
+	default:
+		sailLogC("PORT", "saved port %d is free again and was reused", connInfo.Port)
+	}
+	a.updaterOnStart(afterUpdateToken)
 	go os.RemoveAll(filepath.Join(a.dir, "desktop-webview-aux")) // leftovers of window processes from an earlier run
 	a.host = ln.Addr().String()
 	address := "http://" + a.host + "/" + a.token + "/"

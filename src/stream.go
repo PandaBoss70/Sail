@@ -230,9 +230,9 @@ func (a *App) streamDownload(ctx context.Context, j *Job) error {
 	}
 	var tail bytes.Buffer
 	cmd.Stderr = &tail
-	sailLog("tool stream downloader: starting")
+	sailLogC("STREAM", "tool stream downloader: starting")
 	if e = cmd.Start(); e != nil {
-		sailLog("tool stream downloader could not start: %v", e)
+		sailLogC("STREAM", "tool stream downloader could not start: %v", e)
 		return e
 	}
 	sc := bufio.NewScanner(pipe)
@@ -257,7 +257,7 @@ func (a *App) streamDownload(ctx context.Context, j *Job) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		sailLog("tool stream downloader failed: %v | %s", e, redactStreamText(strings.Join(last, "\n")+tail.String()))
+		sailLogC("STREAM", "tool stream downloader failed: %v | %s", e, redactStreamText(strings.Join(last, "\n")+tail.String()))
 		return errors.New(friendlyStreamError(redactStreamText(strings.Join(last, "\n") + tail.String())))
 	}
 	return a.finishStreamOutput(ctx, rt, j, outDir, folder, finalFolder)
@@ -402,7 +402,7 @@ func verifyStreamInput(ctx context.Context, rt *VideoToolRuntime, input string, 
 		}
 	}
 	if d, e := strconv.ParseFloat(info.Format.Duration, 64); !playable || e != nil || d <= 0 {
-		sailLog("stream check: ffprobe found no playable stream (playable %v, duration %q)", playable, info.Format.Duration)
+		sailLogC("STREAM", "stream check: ffprobe found no playable stream (playable %v, duration %q)", playable, info.Format.Duration)
 		return bad
 	}
 	dec := exec.CommandContext(ctx, filepath.Join(rt.FFmpeg, "ffmpeg"+ext), "-v", "error", "-xerror", "-t", "10", "-i", input, "-f", "null", "-")

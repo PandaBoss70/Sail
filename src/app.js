@@ -727,6 +727,13 @@ async function refresh() {
         else if (x.lastSeen) line = st('Connected. Last request received at') + ' ' + new Date(x.lastSeen).toLocaleTimeString() + (x.lastRoute ? ' (' + x.lastRoute + ')' : '');
         else line = st('Not connected yet. Sail has not received any request from the extension.');
         box.textContent = st('Extension status') + ': ' + line;
+        const pn = x.portNotice;
+        if (pn && (pn.kind === 'outside' || !fresh)) {
+          const msg = pn.kind === 'outside'
+            ? st("All of Sail's usual local ports were busy, so Sail is using port {v0}. The browser extension cannot find it on its own. Copy the private connection link again and paste it into the extension.", {v0: pn.port})
+            : st("Sail started on port {v0} because port {v1} was busy. The browser extension looks for Sail on its own and should reconnect within a minute. If it does not, copy the private connection link again and paste it into the extension.", {v0: pn.port, v1: pn.old});
+          box.append(document.createElement('br'), document.createElement('br'), document.createTextNode(msg));
+        }
       }
     }
     if (state.pendingVideoURL && state.pendingVideoURL !== lastVideo) {
@@ -1094,8 +1101,8 @@ el('playlistStart').onclick=()=>plAdd(true);
 el('playlistQueue').onclick=()=>plAdd(false);
 
 // About > Updates: check, download and verify. Nothing is installed by Sail.
-let updateLatest=null,updateTimer=0;
-function updateButtons(running,done){el('updateCheck').disabled=running;el('updateCancel').hidden=!running;el('updateDownload').hidden=running||done||!updateLatest||!updateLatest.newer;el('updateOpen').hidden=!done}
+let updateLatest=null,updateTimer=0,updateReady='',updateWantInstall=false,updateWaitIdle=false,updateSkipWarn=false;
+function updateButtons(running,done){el('updateCheck').disabled=running;el('updateCancel').hidden=!running;el('updateDownload').hidden=running||done||!updateLatest||!updateLatest.newer;el('updateOpen').hidden=!done;el('updateInstall').hidden=!done||!updateReady}
 function updateShowVersion(){if(typeof state!=='undefined'&&state)el('updateVersion').textContent=state.version}
 el('updateCheck').onclick=async()=>{
   el('updateStatus').textContent=st('Checking for updates...');updateButtons(true,false);updateShowVersion();
@@ -1103,6 +1110,7 @@ el('updateCheck').onclick=async()=>{
     const r=await api('sail-update',{Action:'check'});
     updateLatest=r.outcome==='newer'?r:null;
     const t=el('updateStatus');
+    if(r.outcome==='newer')updateShowDialog(r);
     if(r.outcome==='newer')t.textContent=st('A newer version is available: {latest}. This version: {version}.').replace('{latest}',r.latest.version).replace('{version}',r.current)+(r.latest.size?' ('+size(r.latest.size)+')':'');
     else if(r.outcome==='pending')t.textContent=st('Version {v0} is published, but its package is not ready or cannot be verified yet. Nothing to download. Try again later.',{v0:r.pendingVersion});
     else if(r.outcome==='nopackage')t.textContent=st('Version {v0} is published, but it has no package Sail can verify yet. Try again later.',{v0:r.pendingVersion});
@@ -1116,17 +1124,90 @@ async function updatePoll(){
   let s;try{s=await api('sail-update',{Action:'status'})}catch(e){return}
   if(s.running){
     el('updateStatus').textContent=st('Downloading {done} of {total}').replace('{done}',size(s.done)).replace('{total}',size(s.total));
+    if(el('updateDialog').open&&updateDialogMode==='downloading'){el('updateDialogLine').textContent=el('updateStatus').textContent;el('updateDialogBar').max=s.total||1;el('updateDialogBar').value=s.done||0}
     updateButtons(true,false);updateTimer=setTimeout(updatePoll,800);return;
   }
-  if(s.error){el('updateStatus').textContent=SailLocale.errorText(s.error);updateButtons(false,false);return}
-  if(s.path){el('updateStatus').textContent=st('Downloaded and checked against its published checksum. Nothing was installed. To update: close Sail, then extract this ZIP over your Sail folder and replace the files. Your SailData folder is not in the ZIP, so your settings stay.')+' '+s.path;updateButtons(false,true)}
+  if(s.error){updateWantInstall=false;el('updateStatus').textContent=SailLocale.errorText(s.error);if(el('updateDialog').open&&updateDialogMode==='downloading')updateDialogSet('error',SailLocale.errorText(s.error));updateButtons(false,false);return}
+  if(s.path){updateReady=s.tag;if(updateWantInstall){if(updateWaitIdle&&updateRunningCount()>0){el('updateStatus').textContent=st('Downloaded and checked. Sail will update by itself when your running downloads finish.');updateButtons(true,false);updateTimer=setTimeout(updatePoll,1500);return}updateWaitIdle=false;updateWantInstall=false;el('updateStatus').textContent=st('Sail is closing to install the update and will start again by itself.');if(el('updateDialog').open)updateDialogSet('installing',st('Sail is closing to install the update and will start again by itself.'));updateDoInstall();return}el('updateStatus').textContent=st('Downloaded and checked against its published checksum. Press Install and restart to update. Your settings and downloads stay as they are.');if(el('updateDialog').open&&updateDialogMode==='downloading')updateDialogSet('ready',st('Sail will close and start again by itself. Running downloads ({n}) are paused and continue afterwards. Your settings and downloads stay as they are. Continue?',{n:updateRunningCount()}));updateButtons(false,true)}
 }
+// The dialog carries the whole flow: offer (notes) -> downloading (progress) -> ready (one confirmation) -> restart.
+let updateDialogMode='',updateWarned=false;
+const updateWarnText=()=>st('Running downloads: {n}. The restart pauses them, and they continue by themselves after Sail starts again.',{n:updateRunningCount()});
+function updateDialogSet(mode,line){
+  updateDialogMode=mode;
+  const offer=mode==='offer';
+  el('updateDialogNotes').hidden=!offer;el('updateDialogHead').hidden=!offer;el('updateDialogFoot').hidden=!(offer||mode==='warn');
+  el('updateDialogBar').hidden=mode!=='downloading';
+  el('updateDialogGo').hidden=!(offer||mode==='error'||mode==='warn');
+  el('updateDialogGo').textContent=st(mode==='error'?'Try again':mode==='warn'?'Pause downloads and update now':'Download and install');
+  el('updateDialogWait').hidden=mode!=='warn';
+  el('updateDialogInstall').hidden=mode!=='ready';
+  if(mode==='installing'){el('updateDialogGo').hidden=true;el('updateDialogCancel').hidden=true}else el('updateDialogCancel').hidden=false;
+  el('updateDialogCancel').textContent=st(mode==='ready'?'Not now':'Cancel');
+  if(line!==undefined)el('updateDialogLine').textContent=line;
+}
+function updateShowDialog(r){
+  updateDialogSet('offer',st('A newer version is available: {latest}. This version: {version}.').replace('{latest}',r.latest.version).replace('{version}',r.current)+(r.latest.size?' ('+size(r.latest.size)+')':''));
+  el('updateDialogHead').textContent=st("What's new in {v0}",{v0:r.latest.version});
+  el('updateDialogNotes').textContent=r.latest.notes||st('No release notes were published for this version.');
+  updateWarned=updateRunningCount()>0;
+  el('updateDialogFoot').textContent=updateWarned?updateWarnText():st('Release notes are shown as published, in English.');
+  try{el('updateDialog').showModal()}catch(e){}
+}
+let updateDismissed='',autoUpdateDone=false;
+el('updateDialogCancel').onclick=async()=>{
+  updateDismissed=updateLatest&&updateLatest.latest?updateLatest.latest.tag:'';
+  const wasDownloading=updateDialogMode==='downloading';
+  el('updateDialog').close();
+  if(wasDownloading){updateWantInstall=false;try{await api('sail-update',{Action:'cancel'})}catch(e){}}};
+el('autoUpdateCheck').onchange=async()=>{const on=el('autoUpdateCheck').checked;try{await api('auto-update-check',{NoAutoUpdateCheck:!on});if(state&&state.state)state.state.NoAutoUpdateCheck=!on}catch(e){toast(SailLocale.errorText(e.message),true);el('autoUpdateCheck').checked=!(state&&state.state&&state.state.NoAutoUpdateCheck)}};
+function updateAutoSync(){if(!state||!state.state||document.activeElement===el('autoUpdateCheck'))return;el('autoUpdateCheck').checked=!state.state.NoAutoUpdateCheck}
+// Automatic check once per window start: silent unless a newer version exists.
+async function updateAutoCheck(){
+  if(autoUpdateDone||!state||!state.state||state.state.NoAutoUpdateCheck)return;autoUpdateDone=true;
+  try{
+    const r=await api('sail-update',{Action:'check',Auto:true});
+    if(r.skipped||r.outcome!=='newer')return;
+    updateLatest=r;updateShowVersion();updateButtons(false,false);
+    el('updateStatus').textContent=st('A newer version is available: {latest}. This version: {version}.').replace('{latest}',r.latest.version).replace('{version}',r.current)+(r.latest.size?' ('+size(r.latest.size)+')':'');
+    if(r.latest.tag!==updateDismissed&&!document.querySelector('dialog[open]'))updateShowDialog(r);
+  }catch(e){}
+}
+setTimeout(updateAutoCheck,6000);setInterval(updateAutoSync,1500);
+el('updateDialogWait').onclick=()=>{
+  updateWaitIdle=true;updateSkipWarn=true;el('updateDialog').close();el('updateDownload').click()};
+el('updateDialogGo').onclick=()=>{
+  if(updateDialogMode==='offer'&&!updateWarned&&updateRunningCount()>0){updateWarned=true;updateDialogSet('warn',updateWarnText());el('updateDialogFoot').textContent=updateWarnText();return}
+  updateDialogSet('downloading',st('Downloading {done} of {total}').replace('{done}',size(0)).replace('{total}',size(updateLatest&&updateLatest.latest?updateLatest.latest.size:0)));el('updateDownload').click()};
 el('updateDownload').onclick=async()=>{
   if(!updateLatest||!updateLatest.newer)return;
+  // Both entry points use the dialog, so the flow is the same: progress, one confirmation, restart.
+  if(!el('updateDialog').open&&!updateSkipWarn&&updateRunningCount()>0){updateWarned=true;updateDialogSet('warn',updateWarnText());el('updateDialogFoot').textContent=updateWarnText();try{el('updateDialog').showModal()}catch(e){}return}
+  if(!el('updateDialog').open){updateDialogSet('downloading',st('Downloading {done} of {total}').replace('{done}',size(0)).replace('{total}',size(updateLatest.latest.size||0)));try{el('updateDialog').showModal()}catch(e){}}
+  updateWantInstall=true;updateSkipWarn=false;
   try{await api('sail-update',{Action:'download',Tag:updateLatest.latest.tag});updateButtons(true,false);updatePoll()}
-  catch(e){el('updateStatus').textContent=SailLocale.errorText(e.message)}
+  catch(e){updateWantInstall=false;const m=SailLocale.errorText(e.message);el('updateStatus').textContent=m;if(el('updateDialog').open)updateDialogSet('error',m)}
 };
-el('updateCancel').onclick=async()=>{try{await api('sail-update',{Action:'cancel'})}catch(e){}};
+el('updateCancel').onclick=async()=>{const waiting=updateWaitIdle;updateWantInstall=false;updateWaitIdle=false;try{await api('sail-update',{Action:'cancel'})}catch(e){}if(waiting){clearTimeout(updateTimer);el('updateStatus').textContent=st('Downloaded and checked against its published checksum. Press Install and restart to update. Your settings and downloads stay as they are.');updateButtons(false,true)}};
+async function updateDoInstall(){
+  if(!updateReady)return;
+  el('updateInstall').disabled=true;el('updateDialogInstall').disabled=true;
+  try{await api('sail-update',{Action:'install',Tag:updateReady});el('updateStatus').textContent=st('Sail is closing to install the update and will start again by itself.');if(el('updateDialog').open)el('updateDialogLine').textContent=st('Sail is closing to install the update and will start again by itself.')}
+  catch(e){el('updateInstall').disabled=false;el('updateDialogInstall').disabled=false;el('updateStatus').textContent=SailLocale.errorText(e.message);if(el('updateDialog').open)el('updateDialogLine').textContent=SailLocale.errorText(e.message)}
+}
+function updateRunningCount(){return((state&&state.state&&state.state.Jobs)||[]).filter(j=>j.Running&&j.Status!=='complete').length}
+el('updateInstall').onclick=async()=>{
+  if(!updateReady)return;
+  updateDoInstall();
+};
+el('updateDialogInstall').onclick=updateDoInstall;
+async function updateNotice(){
+  let r;try{r=await api('sail-update',{Action:'notice'})}catch(e){return}
+  const n=r&&r.notice;if(!n)return;
+  if(n.kind==='updated'){toast(st('Sail was updated from {from} to {to}.',{from:n.from,to:n.to}));if(n.extension)setTimeout(()=>toast(st("The browser extension files were updated. Reload the extension on your browser's extensions page, or restart the browser.")),4000)}
+  else if(n.kind==='rolledback')toast(st('The update to {to} did not work and was undone. You are using {from} again. Reason: {reason}',{to:n.to,from:n.from,reason:SailLocale.errorText(n.reason)}),true);
+}
+setTimeout(updateNotice,2500);
 el('updateOpen').onclick=async()=>{try{await api('sail-update',{Action:'open-folder'})}catch(e){toast(SailLocale.errorText(e.message),true)}};
 for(const b of document.querySelectorAll('[data-tab="about"]'))b.addEventListener('click',updateShowVersion);
 

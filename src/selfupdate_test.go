@@ -39,7 +39,7 @@ func TestSelectSailRelease(t *testing.T) {
 		t.Fatal("draft used")
 	}
 	// Final release beats betas; a lower build is not newer.
-	if !sailPartsNewer(func() [4]int { v, _ := sailTagParts("v0.8.1"); return v }(), currentSailParts()) {
+	if !sailPartsNewer(func() [4]int { v, _ := sailTagParts("v0.8.2"); return v }(), currentSailParts()) {
 		t.Fatal("final should be newer than a beta build")
 	}
 	v, _ := sailTagParts("v0.8.0-beta.1")

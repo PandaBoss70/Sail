@@ -144,7 +144,7 @@ func (a *App) tryMirrors(jobID string) {
 	for _, m := range list {
 		total, etag, e := a.addressIdentity(context.Background(), j, m)
 		if e != nil {
-			sailLog("mirror rejected: %v", e)
+			sailLogC("DOWNLOAD", "mirror rejected: %v", e)
 			continue
 		}
 		a.mu.Lock()
@@ -154,7 +154,7 @@ func (a *App) tryMirrors(jobID string) {
 		}
 		if e := sameFile(j, total, etag); e != nil {
 			a.mu.Unlock()
-			sailLog("mirror rejected: different size or version")
+			sailLogC("DOWNLOAD", "mirror rejected: different size or version")
 			continue
 		}
 		rest := []string{j.URL}
@@ -170,7 +170,7 @@ func (a *App) tryMirrors(jobID string) {
 			a.mu.Unlock()
 			return
 		}
-		sailLog("download: switched to a mirror for %s", j.Name)
+		sailLogC("DOWNLOAD", "download: switched to a mirror for %s", j.Name)
 		a.startReadyJobs()
 		a.mu.Unlock()
 		return

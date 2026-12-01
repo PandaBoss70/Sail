@@ -257,7 +257,7 @@ func (a *App) startReadyJobs() {
 			j.cancel = cancel
 			j.Running = true
 			j.Status = "downloading"
-			sailLog("download started: %s (%s)", j.Name, j.Source)
+			sailLogC("QUEUE", "download started: %s (%s)", j.Name, j.Source)
 			j.RetryAt = 0
 			running++
 			go a.download(ctx, j)

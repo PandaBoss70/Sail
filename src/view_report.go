@@ -18,7 +18,7 @@ var viewLoaded = struct {
 func viewKey(kind, id string) string { return kind + "=" + id }
 
 // appendWindowLog adds one line to the application log (kept for the window code).
-func appendWindowLog(dir, line string) { writeAppLog(dir, line) }
+func appendWindowLog(dir, line string) { writeAppLog(dir, "[WINDOW] "+line) }
 
 // viewReport receives the load confirmation and script errors from a separate Sail window.
 func (a *App) viewReport(w http.ResponseWriter, r *http.Request, route string) {
@@ -51,7 +51,7 @@ func (a *App) viewReport(w http.ResponseWriter, r *http.Request, route string) {
 		}
 		viewLoaded.m[viewKey(q.Kind, q.ID)] = true
 		viewLoaded.Unlock()
-		sailLog("%s window page loaded: %s", q.Kind, q.Details)
+		sailLogC("WINDOW", "%s window page loaded: %s", q.Kind, q.Details)
 	} else {
 		m := []rune(q.Message)
 		if len(m) > 500 {

@@ -91,7 +91,7 @@ func (a *App) parallel(ctx context.Context, j *Job) (bool, error) {
 		etag = ""
 	}
 	if resp.StatusCode != 200 || total < 1024*1024 || !strings.EqualFold(resp.Header.Get("Accept-Ranges"), "bytes") || (!strongETag && !useModified) {
-		sailLog("download: one connection only (status %d, size %d, ranges %q, strong ETag %t, Last-Modified %t)", resp.StatusCode, total, resp.Header.Get("Accept-Ranges"), strongETag, lastMod != "")
+		sailLogC("DOWNLOAD", "download: one connection only (status %d, size %d, ranges %q, strong ETag %t, Last-Modified %t)", resp.StatusCode, total, resp.Header.Get("Accept-Ranges"), strongETag, lastMod != "")
 		return false, nil
 	}
 	a.mu.Lock()
@@ -253,7 +253,7 @@ func (a *App) parallel(ctx context.Context, j *Job) (bool, error) {
 				if res.StatusCode != 206 {
 					if (res.StatusCode == 429 || res.StatusCode == 503) && count > 1 {
 						learnHostLimit(res.Request.URL.Hostname(), count/2, time.Now())
-						sailLog("download: the server refused %d connections (HTTP %d); fewer are used for this host for a while", count, res.StatusCode)
+						sailLogC("DOWNLOAD", "download: the server refused %d connections (HTTP %d); fewer are used for this host for a while", count, res.StatusCode)
 					}
 					return errRangeUnsupported
 				}

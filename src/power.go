@@ -55,9 +55,9 @@ func (a *App) powerStep(now time.Time) {
 	if at != a.armedWakeAt {
 		a.armedWakeAt = at
 		if err := platformArmWake(at); err != nil {
-			sailLog("power: could not set the wake timer: %v", err)
+			sailLogC("POWER", "power: could not set the wake timer: %v", err)
 		} else if at > 0 {
-			sailLog("power: wake timer set for %s", time.Unix(at, 0).Format("2006-01-02 15:04:05"))
+			sailLogC("POWER", "power: wake timer set for %s", time.Unix(at, 0).Format("2006-01-02 15:04:05"))
 		}
 	}
 }

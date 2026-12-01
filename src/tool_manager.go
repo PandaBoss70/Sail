@@ -182,7 +182,7 @@ func localToolStatusesFor(ctx context.Context, rt *VideoToolRuntime) []ToolStatu
 		fi, e := os.Stat(path)
 		if e != nil {
 			s.Error = "Not installed"
-			sailLog("tool %s: not installed (%s)", v.name, filepath.Base(path))
+			sailLogC("TOOLS", "tool %s: not installed (%s)", v.name, filepath.Base(path))
 			out = append(out, s)
 			continue
 		}
@@ -206,14 +206,14 @@ func localToolStatusesFor(ctx context.Context, rt *VideoToolRuntime) []ToolStatu
 		cancel()
 		if e != nil {
 			s.Error = "Version check failed"
-			sailLog("tool %s: version check failed at %s: %v", v.name, filepath.Base(path), e)
+			sailLogC("TOOLS", "tool %s: version check failed at %s: %v", v.name, filepath.Base(path), e)
 		} else {
 			line := strings.SplitN(string(b), "\n", 2)[0]
 			if len(line) > 250 {
 				line = line[:250]
 			}
 			s.Version = strings.TrimSpace(line)
-			sailLog("tool %s: %s", v.name, s.Version)
+			sailLogC("TOOLS", "tool %s: %s", v.name, s.Version)
 			toolVersionCache.Lock()
 			toolVersionCache.m[cacheKey] = s.Version
 			toolVersionCache.Unlock()
@@ -243,7 +243,7 @@ func (a *App) toolsAPI(w http.ResponseWriter, r *http.Request) {
 	switch q.Action {
 	case "status":
 		statusStarted := time.Now()
-		defer func() { sailLog("tools: status answered in %d ms", time.Since(statusStarted).Milliseconds()) }()
+		defer func() { sailLogC("TOOLS", "tools: status answered in %d ms", time.Since(statusStarted).Milliseconds()) }()
 		rt, e := a.videoToolRuntime()
 		if e != nil {
 			http.Error(w, "Managed video tools could not be verified. Existing downloads are unchanged.", 400)

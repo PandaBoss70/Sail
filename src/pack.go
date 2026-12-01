@@ -53,7 +53,7 @@ func (a *App) runPack(id, src string) {
 	}()
 	out, e := packFile(src)
 	if e != nil {
-		sailLog("pack: could not pack the file: %v", e)
+		sailLogC("PACK", "pack: could not pack the file: %v", e)
 		return
 	}
 	result, name = "done", filepath.Base(out)

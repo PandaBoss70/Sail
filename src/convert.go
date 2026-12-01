@@ -129,14 +129,14 @@ func (a *App) runConvert(id, src, target string) {
 	}()
 	rt, e := a.videoToolRuntime()
 	if e != nil {
-		sailLog("convert: tools could not be verified: %v", e)
+		sailLogC("CONVERT", "convert: tools could not be verified: %v", e)
 		return
 	}
 	defer rt.release()
 	bin := ffmpegBinary(rt.FFmpeg)
 	if _, e := os.Stat(bin); e != nil {
 		result = "missing"
-		sailLog("convert: FFmpeg is not installed")
+		sailLogC("CONVERT", "convert: FFmpeg is not installed")
 		return
 	}
 	dir := filepath.Dir(src)
@@ -148,14 +148,14 @@ func (a *App) runConvert(id, src, target string) {
 	configureVideoProcess(cmd)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
-	sailLog("convert: %s to %s", filepath.Base(src), target)
+	sailLogC("CONVERT", "convert: %s to %s", filepath.Base(src), target)
 	if e := cmd.Run(); e != nil {
 		os.Remove(tmp)
 		tail := stderr.String()
 		if len(tail) > 400 {
 			tail = tail[len(tail)-400:]
 		}
-		sailLog("convert failed: %v %s", e, tail)
+		sailLogC("CONVERT", "convert failed: %v %s", e, tail)
 		return
 	}
 	for tries := 0; tries < 5; tries++ {
@@ -163,12 +163,12 @@ func (a *App) runConvert(id, src, target string) {
 		if e := os.Link(tmp, filepath.Join(dir, final)); e == nil {
 			os.Remove(tmp)
 			result, name = "done", final
-			sailLog("convert: finished %s", final)
+			sailLogC("CONVERT", "convert: finished %s", final)
 			return
 		}
 	}
 	os.Remove(tmp)
-	sailLog("convert: the result could not be placed next to the file")
+	sailLogC("CONVERT", "convert: the result could not be placed next to the file")
 }
 
 func (a *App) saveConvertSettings(on bool) error {

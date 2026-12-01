@@ -36,13 +36,13 @@ func runDesktop(address, dir string, hidden bool) error {
 	if strings.Contains(address, "#") {
 		release, owned := ownAuxiliaryView(address)
 		if !owned {
-			sailLog("window process: the same window is already open, so it was brought to the front and this process exits")
+			sailLogC("WINDOW", "window process: the same window is already open, so it was brought to the front and this process exits")
 			return nil
 		}
 		defer release()
 	}
 
-	webview2.SetLog(func(format string, a ...interface{}) { sailLog("web view: "+format, a...) })
+	webview2.SetLog(func(format string, a ...interface{}) { sailLogC("WINDOW", "web view: "+format, a...) })
 	version, err := webviewloader.GetInstalledVersion()
 	if err != nil || version == "" {
 		return fmt.Errorf("Microsoft Edge WebView2 Runtime is missing or unavailable. Install the Evergreen Runtime from Microsoft: https://developer.microsoft.com/microsoft-edge/webview2/ . No automatic installation was attempted.")
@@ -57,7 +57,7 @@ func runDesktop(address, dir string, hidden bool) error {
 		// cannot be created on a thread that has not done it (only the main thread did, at program start).
 		ole := syscall.NewLazyDLL("ole32.dll")
 		hr, _, _ := ole.NewProc("CoInitializeEx").Call(0, 2)
-		sailLog("separate window thread: COM initialised (result %#x)", hr)
+		sailLogC("WINDOW", "separate window thread: COM initialised (result %#x)", hr)
 		// The thread is left locked, so it ends with this window and takes its COM state with it.
 	}
 	title := nativeText(dir, "Sail Downloads")
@@ -96,8 +96,8 @@ func runDesktop(address, dir string, hidden bool) error {
 			}
 		}()
 	}
-	sailLog("%s window: WebView2 runtime %s, creating the window", kind, version)
-	defer sailLog("%s window: closed", kind)
+	sailLogC("WINDOW", "%s window: WebView2 runtime %s, creating the window", kind, version)
+	defer sailLogC("WINDOW", "%s window: closed", kind)
 	bounds := nativeWindowBounds(kind)
 	dataPath := filepath.Join(dir, "desktop-webview")
 	// Startup safety for the main window: a marker file exists while the web view is being created. If it is still
@@ -106,23 +106,23 @@ func runDesktop(address, dir string, hidden bool) error {
 	startMarker := filepath.Join(dir, "webview-starting")
 	if kind == "main" {
 		if _, e := os.Stat(startMarker); e == nil {
-			sailLog("main window: the last web view creation did not finish; replacing the web view profile folder with a fresh one")
+			sailLogC("WINDOW", "main window: the last web view creation did not finish; replacing the web view profile folder with a fresh one")
 			os.RemoveAll(dataPath)
 			os.Remove(startMarker)
 		}
 		os.WriteFile(startMarker, []byte(time.Now().Format(time.RFC3339)), 0600)
 	}
-	sailLog("%s window: web view data folder %s", kind, dataPath)
+	sailLogC("WINDOW", "%s window: web view data folder %s", kind, dataPath)
 	var created int32
 	defer func() {
 		if r := recover(); r != nil {
 			atomic.StoreInt32(&created, 2)
-			sailLog("%s window: panic %v\n%s", kind, r, debug.Stack())
+			sailLogC("WINDOW", "%s window: panic %v\n%s", kind, r, debug.Stack())
 			if kind != "main" {
 				cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", address)
 				quietProcess(cmd)
 				cmd.Start()
-				sailLog("%s window: opened the page in the default browser instead", kind)
+				sailLogC("WINDOW", "%s window: opened the page in the default browser instead", kind)
 			} else {
 				panic(r)
 			}
@@ -131,7 +131,7 @@ func runDesktop(address, dir string, hidden bool) error {
 	go func() {
 		time.Sleep(20 * time.Second)
 		if atomic.LoadInt32(&created) == 0 {
-			sailLog("%s window: creating the web view did not finish in 20 seconds", kind)
+			sailLogC("WINDOW", "%s window: creating the web view did not finish in 20 seconds", kind)
 			if kind == "main" {
 				os.Exit(3)
 			}
@@ -142,15 +142,15 @@ func runDesktop(address, dir string, hidden bool) error {
 	if kind == "main" {
 		os.Remove(startMarker)
 	}
-	sailLog("%s window: web view created (%d ms after the request)", kind, time.Since(openedAt).Milliseconds())
+	sailLogC("WINDOW", "%s window: web view created (%d ms after the request)", kind, time.Since(openedAt).Milliseconds())
 	if w == nil {
-		sailLog("%s window: WebView2 creation FAILED (no window object)", kind)
+		sailLogC("WINDOW", "%s window: WebView2 creation FAILED (no window object)", kind)
 		if kind != "main" {
 			// Never leave the user with nothing: show the page in the browser instead.
 			cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", address)
 			quietProcess(cmd)
 			cmd.Start()
-			sailLog("%s window: opened the page in the default browser instead", kind)
+			sailLogC("WINDOW", "%s window: opened the page in the default browser instead", kind)
 			return nil
 		}
 		return fmt.Errorf("Sail could not open WebView2. Install Microsoft Edge WebView2 Evergreen Runtime from Microsoft, then try again. Existing downloads/settings are unchanged. https://developer.microsoft.com/microsoft-edge/webview2/")
@@ -158,7 +158,7 @@ func runDesktop(address, dir string, hidden bool) error {
 	defer w.Destroy()
 	if kind != "main" {
 		webview2.SetBackground(w, 0x0e, 0x18, 0x20)
-		sailLog("%s window: %s", kind, webview2.ControllerState(w))
+		sailLogC("WINDOW", "%s window: %s", kind, webview2.ControllerState(w))
 	}
 	w.SetSize(bounds.MinWidth, bounds.MinHeight, webview2.HintMin)
 	hwnd := uintptr(w.Window())
@@ -191,11 +191,11 @@ func runDesktop(address, dir string, hidden bool) error {
 			w.Dispatch(func() {
 				syscall.NewLazyDLL("user32.dll").NewProc("ShowWindow").Call(hwnd, 9)
 				forceForeground(hwnd)
-				sailLog("%s window: shown (%d ms after the request)", kind, time.Since(openedAt).Milliseconds())
+				sailLogC("WINDOW", "%s window: shown (%d ms after the request)", kind, time.Since(openedAt).Milliseconds())
 				// The web view was created while its window was hidden, so its own child windows can stay invisible and
 				// the page does not paint for seconds. Make it visible at show time, then once more shortly after.
 				webview2.Refresh(w)
-				sailLog("%s window: web view made visible at show time", kind)
+				sailLogC("WINDOW", "%s window: web view made visible at show time", kind)
 			})
 			go func() {
 				for _, d := range []time.Duration{250 * time.Millisecond, 900 * time.Millisecond} {
@@ -226,14 +226,14 @@ func runDesktop(address, dir string, hidden bool) error {
 			}
 		}
 	}
-	sailLog("%s window: created (handle %d), navigating (%d ms after the request)", kind, hwnd, time.Since(openedAt).Milliseconds())
+	sailLogC("WINDOW", "%s window: created (handle %d), navigating (%d ms after the request)", kind, hwnd, time.Since(openedAt).Milliseconds())
 	w.Navigate(address)
 	logWindowState(kind, "after navigate call", hwnd)
 	if kind != "main" {
 		watchWindowLoad(w, address, dir, kind, hwnd, showAux)
 	}
 	cleanupTray, trayOK := attachTray(uintptr(w.Window()), kind, dir, customIcon)
-	sailLog("%s window: tray icon available: %v", kind, trayOK)
+	sailLogC("WINDOW", "%s window: tray icon available: %v", kind, trayOK)
 	if kind == "main" && trayOK {
 		setMainTrayWindow(uintptr(w.Window()))
 		defer setMainTrayWindow(0)
@@ -421,7 +421,7 @@ func watchWindowLoad(w webview2.WebView, address, dir, kind string, hwnd uintptr
 				if e == nil {
 					served = st.Served
 					if st.Loaded {
-						sailLog("%s window: the page reported it was loaded (%d ms after navigating)", kind, time.Since(start).Milliseconds())
+						sailLogC("WINDOW", "%s window: the page reported it was loaded (%d ms after navigating)", kind, time.Since(start).Milliseconds())
 						showAux()
 						return
 					}

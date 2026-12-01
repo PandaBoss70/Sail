@@ -1,6 +1,6 @@
 # Sail user guide
 
-For Sail 0.8.1 Beta build 2, Windows 10 and 11, 64-bit.
+For Sail 0.8.2 Beta build 1, Windows 10 and 11, 64-bit.
 
 > **Beta, tested on Windows, still waiting for feedback.** Please report anything that behaves differently (see the end).
 
@@ -139,7 +139,19 @@ Open **About**, then **Check for updates**. Sail asks the Sail releases page on 
 - no release has been published yet;
 - GitHub could not be reached, is limiting checks right now, or its release list could not be read.
 
-Sail does not replace itself. To use a newer version, extract it to a new folder and run it there. To keep your settings, copy your `SailData` folder next to the new `Sail.exe` (not yet verified on Windows).
+Press **Download and install**. Sail downloads the update with a progress bar, checks it against its published SHA-256, closes, replaces its program files and the `Browser-Extension` folder, and starts the new version. Your `SailData` folder and your downloaded files are not touched. If the new version does not start, the old files are put back and Sail starts again and tells you the update was undone. If the browser extension changed, reload it on the extensions page of your browser (or restart the browser).
+
+If downloads are running, Sail warns first and offers two choices: pause them and update now (they continue by themselves after the restart), or wait until they finish and then update.
+
+Sail also checks for a newer version when it starts. If there is one, a dialog shows its version, size and release notes. Untick **Check for updates when Sail starts** in About to turn this off.
+
+You can still update by hand: extract the new ZIP to a new folder and copy your `SailData` folder next to the new `Sail.exe`.
+
+After each update Sail reminds you to reload the extension on the extensions page of your browser (or restart the browser), so the browser uses the new files, because the update replaces the `Browser-Extension` folder.
+
+### Start with Windows
+
+Sail can open by itself when you sign in to Windows. It is off by default. Turn it on in **Settings**. It works in the portable package, adds one startup entry for your Windows account only, and turning the option off removes that entry. Sail tells you if the folder was moved.
 
 ## 10. Remove Sail
 

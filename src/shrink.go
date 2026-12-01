@@ -177,7 +177,7 @@ func (a *App) runShrink(id, src, kind string, limit int64) {
 	}()
 	rt, e := a.videoToolRuntime()
 	if e != nil {
-		sailLog("shrink: tools could not be verified: %v", e)
+		sailLogC("SHRINK", "shrink: tools could not be verified: %v", e)
 		return
 	}
 	defer rt.release()
@@ -195,7 +195,7 @@ func (a *App) runShrink(id, src, kind string, limit int64) {
 	plan, e := planShrink(kind, dur, limit)
 	if e != nil {
 		result = "toosmall"
-		sailLog("shrink: %v", e)
+		sailLogC("SHRINK", "shrink: %v", e)
 		return
 	}
 	dir := filepath.Dir(src)
@@ -231,7 +231,7 @@ func (a *App) runShrink(id, src, kind string, limit int64) {
 			if len(t) > 400 {
 				t = t[len(t)-400:]
 			}
-			sailLog("shrink failed: %v %s", e, t)
+			sailLogC("SHRINK", "shrink failed: %v %s", e, t)
 			return e
 		}
 		return nil
@@ -240,7 +240,7 @@ func (a *App) runShrink(id, src, kind string, limit int64) {
 		st, e := os.Stat(tmp)
 		return e == nil && st.Size() > 0 && st.Size() <= limit
 	}
-	sailLog("shrink: %s under %d bytes (%s)", filepath.Base(src), limit, kind)
+	sailLogC("SHRINK", "shrink: %s under %d bytes (%s)", filepath.Base(src), limit, kind)
 	for attempt := 0; attempt < 2 && !fits(); attempt++ {
 		os.Remove(tmp)
 		switch kind {
@@ -284,14 +284,14 @@ func (a *App) runShrink(id, src, kind string, limit int64) {
 	}
 	if !fits() {
 		result = "toosmall"
-		sailLog("shrink: the result is still over the limit; nothing was kept")
+		sailLogC("SHRINK", "shrink: the result is still over the limit; nothing was kept")
 		return
 	}
 	for tries := 0; tries < 5; tries++ {
 		final := freeConvertName(dir, base, strings.TrimPrefix(outExt, "."))
 		if os.Link(tmp, filepath.Join(dir, final)) == nil {
 			result, name = "done", final
-			sailLog("shrink: finished %s", final)
+			sailLogC("SHRINK", "shrink: finished %s", final)
 			return
 		}
 	}

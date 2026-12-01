@@ -98,3 +98,18 @@ func isWindowsAbs(p string) bool {
 
 // portableMarker next to the program marks a portable copy: no registry writes.
 const portableMarker = "sail-portable.txt"
+
+// Windows records the Startup apps switch of Task Manager and Settings under
+// HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run, one binary value per Run entry (same name).
+// Not verified on a real Windows here. As far as known: 12 bytes; the first byte is 02 or 06 when the entry is enabled
+// and 03 or 07 (lowest bit set) when the user turned it off, followed by the time it was turned off. No value means enabled.
+const startupApprovedPath = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
+
+// startupApprovedDisabled reports whether a StartupApproved value says "disabled". Anything unreadable or empty counts as
+// enabled, so Sail never claims an entry is off because of data it does not understand.
+func startupApprovedDisabled(data []byte) bool {
+	return len(data) > 0 && data[0]&1 == 1
+}
+
+// startupApprovedEnabledValue is what Sail writes when the user turns the option on: the "enabled" flag, no time.
+func startupApprovedEnabledValue() []byte { return append([]byte{2, 0, 0, 0}, make([]byte, 8)...) }

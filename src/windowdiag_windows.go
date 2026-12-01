@@ -54,7 +54,7 @@ func describeWindow(hwnd uintptr) string {
 }
 
 func logWindowState(kind, tag string, hwnd uintptr) {
-	sailLog("%s window state (%s): %s", kind, tag, describeWindow(hwnd))
+	sailLogC("WINDOW", "%s window state (%s): %s", kind, tag, describeWindow(hwnd))
 }
 
 // samplePaint reads a grid of pixels from the screen inside the window's client area and counts how many are
@@ -101,16 +101,16 @@ func paintGuard(w webview2.WebView, address, dir, kind string, hwnd uintptr) {
 			w.Dispatch(func() {
 				defer close(done)
 				white, total := samplePaint(hwnd)
-				sailLog("%s window paint check %d: %d of %d sample points are white; %s", kind, i+1, white, total, webview2.ControllerState(w))
+				sailLogC("WINDOW", "%s window paint check %d: %d of %d sample points are white; %s", kind, i+1, white, total, webview2.ControllerState(w))
 				if total == 0 || white*100/total < 90 {
 					return
 				}
 				if i < 2 {
 					webview2.Refresh(w)
-					sailLog("%s window: the window looks blank, controller visibility and bounds were set again", kind)
+					sailLogC("WINDOW", "%s window: the window looks blank, controller visibility and bounds were set again", kind)
 					return
 				}
-				sailLog("%s window: still blank after repair; opening the page in the default browser and closing this window", kind)
+				sailLogC("WINDOW", "%s window: still blank after repair; opening the page in the default browser and closing this window", kind)
 				cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", address)
 				quietProcess(cmd)
 				cmd.Start()

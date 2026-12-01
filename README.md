@@ -54,7 +54,9 @@ Sail is inspired by well-known download managers. It is built with the help of A
 | Checksums | Verify a finished file against a SHA-256 or other checksum. |
 | Separate windows | Quality choice, progress and completion open in their own small windows, like the download managers you know. |
 | Your language | Arabic, English, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese. Arabic is fully right-to-left. |
-| Portable | Extract and run. Your data stays in the `SailData` folder next to `Sail.exe`. Nothing is written to the registry or startup entries. |
+| Updates | Check for updates in About, an automatic check when Sail starts (you can turn it off), and Download and install to update from inside the program. After an update, reload the browser extension. |
+| Start with Windows | An optional switch in Settings. It is off by default. |
+| Portable | Extract and run. Your data stays in the `SailData` folder next to `Sail.exe`. By default nothing is written to the registry or startup entries; only if you turn on Start with Windows, one startup entry is added for your Windows account. |
 
 <p align="center">
   <img src="docs/screenshots/downloads.png" width="820" alt="Sail downloads list">
@@ -158,7 +160,7 @@ In the `SailData` folder next to `Sail.exe`. Delete the folder and it is gone.
 No accounts and no analytics. The extension talks only to Sail on your own computer.
 
 **Some features are switched off. Why?**
-They are not ready yet (for example VirusTotal checks, proxy sign-in, closing or shutting down when finished, stream downloads, FTP and in-app updates). They are not faulty, and they will arrive when they are finished and tested.
+They are not ready yet (for example VirusTotal checks, proxy sign-in, closing or shutting down when finished, stream downloads, and FTP). They are not faulty, and they will arrive when they are finished and tested.
 
 ## Credits
 

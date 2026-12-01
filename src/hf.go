@@ -182,7 +182,7 @@ func (a *App) verifyExpectedHash(id, path, expected string) {
 		}
 	}
 	a.save()
-	sailLog("integrity check: %s", verdict)
+	sailLogC("DOWNLOAD", "integrity check: %s", verdict)
 }
 
 func (a *App) saveHFSettings(on bool) error {

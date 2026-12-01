@@ -2,6 +2,17 @@
 
 Version numbers only.
 
+## 0.8.2 Beta build 1
+
+### Highlights
+- Update Sail right from inside the program! In About, Updates, press Download and install. Sail downloads the new version with a progress bar, checks it against its published SHA-256, closes, replaces its program files and starts the new version by itself. Your SailData folder and your downloads are not touched. If the new version does not start, the old files are put back and Sail tells you so. If downloads are running, Sail warns first and lets you pause them and update now (they continue by themselves after the restart), or wait until they finish!
+- Check for updates, whenever you like! The Check for updates button in About tells you plainly whether you are up to date or a newer version is waiting. Sail also checks by itself when it starts, and if there is a newer version, a window shows its version, size and release notes with Download and install and Cancel. When there is nothing new, or GitHub cannot be reached, it stays silent. Prefer to do it yourself? Turn the automatic check off with Check for updates when Sail starts in About, Updates.
+- Start with Windows! Sail can open when you sign in to Windows, from Settings. It is off by default, it works in the portable package, it changes only your Windows account, and Sail tells you if the folder was moved.
+
+### Also
+- The browser extension finds Sail by itself after Sail restarts on another port. Sail prefers ports 47720 to 47739 and the extension looks for it there, so the connection link no longer has to be copied again after most restarts. If all those ports are busy, Sail says so and the link must be copied once.
+- The log names the part of the program on every line, such as [DOWNLOAD], [PORT], [UPDATER], [EXTENSION], [STREAM] and [UI], so a problem shows which part it came from.
+
 ## 0.8.1 Beta build 2
 - Right-click menus work across the whole program. Text fields and text areas get Undo, Cut, Copy, Paste and Select all (password fields never offer Cut or Copy). Selected text and links offer Copy. Downloads rows get Review, Open file, Open containing folder, Pause, Resume or retry, Redownload, Refresh address, Speed limit, Move to queue, Category, Move up, Move down, Copy (link, file name), Properties, More (Verify checksum, Convert, Make smaller, Pack into ZIP, Open referring page, Separate progress window, Mirrors, Hide details) and Remove from list. With several rows selected the menu acts on the whole selection. The empty area offers Select all and Clear selection, the table header opens Download list appearance, queue tabs offer Start queue, Hold after active files, Stop active files and Delete empty queue, queue rows use the downloads row menu, playlist rows offer select and copy items, External tools offers Check tools again, and category cards offer Remove.
 - The Actions button in the downloads list now opens the same menu. The large detail card opens only from Properties.

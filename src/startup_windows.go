@@ -35,7 +35,36 @@ func (runKeyStartup) Get() (string, error) {
 		}
 		return "", e
 	}
-	return startupStateOf(v, currentExecutable()), nil
+	st := startupStateOf(v, currentExecutable())
+	// Turned off in Task Manager or Windows Settings: the entry is still there, but Windows will not start it. Show it as off.
+	if st == "on" && startupDisabledByUser() {
+		return "off", nil
+	}
+	return st, nil
+}
+
+func startupDisabledByUser() bool {
+	k, e := registry.OpenKey(registry.CURRENT_USER, startupApprovedPath, registry.QUERY_VALUE)
+	if e != nil {
+		return false
+	}
+	defer k.Close()
+	b, _, e := k.GetBinaryValue(runValueName())
+	return e == nil && startupApprovedDisabled(b)
+}
+
+// startupApprove sets the Task Manager switch of this entry to enabled (on) or removes its record (off).
+func startupApprove(on bool) {
+	k, _, e := registry.CreateKey(registry.CURRENT_USER, startupApprovedPath, registry.SET_VALUE)
+	if e != nil {
+		return
+	}
+	defer k.Close()
+	if on {
+		k.SetBinaryValue(runValueName(), startupApprovedEnabledValue())
+	} else {
+		k.DeleteValue(runValueName())
+	}
 }
 
 func (runKeyStartup) Raw() (string, error) {
@@ -59,7 +88,13 @@ func (runKeyStartup) Set(command string, on bool) error {
 		if e := k.DeleteValue(runValueName()); e != nil && !errors.Is(e, registry.ErrNotExist) {
 			return e
 		}
+		startupApprove(false)
 		return nil
 	}
-	return k.SetStringValue(runValueName(), command)
+	if e := k.SetStringValue(runValueName(), command); e != nil {
+		return e
+	}
+	// Turning the option on in Sail also turns it back on in Task Manager when it was switched off there.
+	startupApprove(true)
+	return nil
 }

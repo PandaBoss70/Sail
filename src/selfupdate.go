@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -38,6 +40,7 @@ type SailRelease struct {
 	URL     string `json:"-"`
 	SHA256  string `json:"sha256"`
 	Size    int64  `json:"size"`
+	Notes   string `json:"notes"`
 	Sums    string `json:"-"`
 	SumsURL string `json:"-"`
 }
@@ -47,6 +50,7 @@ type sailProviderRelease struct {
 	Page       string `json:"html_url"`
 	Draft      bool
 	Prerelease bool
+	Body       string `json:"body"`
 	Assets     []toolReleaseAsset
 }
 
@@ -107,7 +111,7 @@ func selectSailRelease(raw []sailProviderRelease) (SailRelease, bool, bool) {
 		if r.Draft || !ok || !strings.HasPrefix(r.Page, "https://github.com/"+sailRepo+"/releases/") {
 			continue
 		}
-		rel := SailRelease{Tag: r.Tag, Version: strings.TrimPrefix(r.Tag, "v"), Page: r.Page}
+		rel := SailRelease{Tag: r.Tag, Version: strings.TrimPrefix(r.Tag, "v"), Page: r.Page, Notes: sailNotesText(r.Body)}
 		for _, a := range r.Assets {
 			if a.Name == "SHA256SUMS.txt" && trustedSailAssetURL(a.URL, r.Tag) && a.Size > 0 && a.Size <= 16384 {
 				rel.SumsURL = a.URL
@@ -281,14 +285,29 @@ func (a *App) sailUpdateAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Forbidden", 403)
 		return
 	}
-	var q struct{ Action, Tag string }
+	var q struct {
+		Action, Tag string
+		Auto        bool
+	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&q) != nil {
 		http.Error(w, "Invalid request", 400)
 		return
 	}
 	switch q.Action {
 	case "check":
+		if q.Auto && !a.updaterAutoDue() {
+			jsonOut(w, map[string]interface{}{"skipped": true})
+			return
+		}
 		raw, e := fetchSailReleases(r.Context())
+		if q.Auto {
+			if e != nil {
+				sailLogC("UPDATER", "automatic check failed quietly: %v", e)
+				jsonOut(w, map[string]interface{}{"skipped": true})
+				return
+			}
+			sailLogC("UPDATER", "automatic check at start finished")
+		}
 		if e != nil {
 			http.Error(w, e.Error(), 400)
 			return
@@ -347,6 +366,20 @@ func (a *App) sailUpdateAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		sailUpdate.Unlock()
 		jsonOut(w, map[string]bool{"ok": true})
+	case "notice":
+		jsonOut(w, map[string]interface{}{"notice": updaterNotice})
+	case "install":
+		token, e := a.updaterInstall(q.Tag)
+		if e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]interface{}{"ok": true, "token": token})
+		go func() {
+			time.Sleep(700 * time.Millisecond)
+			sailLogC("UPDATER", "Sail closes now for the update")
+			os.Exit(0)
+		}()
 	case "open-creator":
 		// Fixed address, nothing from the request is used.
 		if e := openBrowser("https://github.com/" + strings.SplitN(sailRepo, "/", 2)[0]); e != nil {
@@ -373,17 +406,36 @@ func (a *App) sailUpdateAPI(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) sailUpdateDownload(ctx context.Context, rel SailRelease, folder string) {
+const updateDownloadErrorText = "The update could not be downloaded. Check your internet connection and try again."
+
+// sailNetworkError reports errors that come from the network layer (timeouts, resets, DNS, TLS, cut connections). They carry
+// technical text that is only useful in the log.
+func sailNetworkError(e error) bool {
+	var ue *url.Error
+	var ne net.Error
+	var oe *net.OpError
+	return errors.As(e, &ue) || errors.As(e, &ne) || errors.As(e, &oe) || errors.Is(e, io.ErrUnexpectedEOF) || errors.Is(e, io.EOF) || errors.Is(e, context.DeadlineExceeded)
+}
+
+func (a *App) sailUpdateDownload(parent context.Context, rel SailRelease, folder string) {
+	// A connection that stops sending for a while fails the download instead of hanging until the overall limit.
+	ctx, cancelStall := context.WithCancel(parent)
+	defer cancelStall()
+	var stalled atomic.Bool
+	idle := time.AfterFunc(45*time.Second, func() { stalled.Store(true); cancelStall() })
+	defer idle.Stop()
 	fail := func(e error) {
 		sailUpdate.Lock()
 		sailUpdate.Status.Running = false
-		if ctx.Err() != nil {
+		if parent.Err() != nil {
 			sailUpdate.Status.Error = "Stopped."
+		} else if stalled.Load() || sailNetworkError(e) {
+			sailUpdate.Status.Error = updateDownloadErrorText
 		} else {
 			sailUpdate.Status.Error = e.Error()
 		}
 		sailUpdate.Unlock()
-		sailLog("update: download of %s failed: %v", rel.Tag, e)
+		sailLogC("UPDATER", "update: download of %s failed: %v", rel.Tag, e)
 	}
 	if e := os.MkdirAll(folder, 0700); e != nil {
 		fail(e)
@@ -398,6 +450,7 @@ func (a *App) sailUpdateDownload(ctx context.Context, rel SailRelease, folder st
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 16385))
 		resp.Body.Close()
+		idle.Reset(45 * time.Second)
 		if listed := sumsLineFor(string(body), rel.Asset); listed != "" && listed != want {
 			fail(errors.New("The checksum list and the release record disagree about this update. Nothing was downloaded."))
 			return
@@ -424,11 +477,13 @@ func (a *App) sailUpdateDownload(ctx context.Context, rel SailRelease, folder st
 		return
 	}
 	defer resp.Body.Close()
+	idle.Reset(45 * time.Second)
 	if resp.ContentLength > 0 && resp.ContentLength != rel.Size {
 		fail(errors.New("The update package size changed. Nothing was kept."))
 		return
 	}
 	e = saveVerifiedUpdate(resp.Body, dest, rel.Size, want, func(n int64) {
+		idle.Reset(45 * time.Second)
 		sailUpdate.Lock()
 		sailUpdate.Status.Done = n
 		sailUpdate.Unlock()
@@ -438,10 +493,13 @@ func (a *App) sailUpdateDownload(ctx context.Context, rel SailRelease, folder st
 		e = ctx.Err()
 	}
 	if e != nil {
+		os.Remove(dest)
+	}
+	if e != nil {
 		fail(e)
 		return
 	}
-	sailLog("update: %s downloaded and verified (%s)", rel.Tag, fmt.Sprint(rel.Size))
+	sailLogC("UPDATER", "update: %s downloaded and verified (%s)", rel.Tag, fmt.Sprint(rel.Size))
 	sailUpdate.Lock()
 	sailUpdate.Status.Running, sailUpdate.Status.Done, sailUpdate.Status.Path = false, rel.Size, dest
 	sailUpdate.Unlock()
@@ -461,4 +519,43 @@ func newestPublishedSailTag(raw []sailProviderRelease) (string, bool, bool) {
 		}
 	}
 	return best, found && sailPartsNewer(bestParts, currentSailParts()), found
+}
+
+var (
+	notesLinkRe  = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
+	notesBoldRe  = regexp.MustCompile("(\\*\\*|__|`)")
+	notesHeadRe  = regexp.MustCompile(`^\s{0,3}#{1,6}\s*`)
+	notesBulletR = regexp.MustCompile(`^(\s*)[-*+]\s+`)
+)
+
+// sailNotesText turns a GitHub release body (markdown) into plain text for the update dialog. It is shown with textContent,
+// never as HTML. Links keep their text only, headings and bold markers are removed, and the length is capped.
+func sailNotesText(body string) string {
+	body = strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n")
+	var out []string
+	blank := false
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "<") {
+			continue
+		}
+		line = notesLinkRe.ReplaceAllString(line, "$1")
+		line = notesBoldRe.ReplaceAllString(line, "")
+		line = notesHeadRe.ReplaceAllString(line, "")
+		line = notesBulletR.ReplaceAllString(line, "$1- ")
+		line = strings.TrimRight(line, " \t")
+		if strings.TrimSpace(line) == "" {
+			if blank || len(out) == 0 {
+				continue
+			}
+			blank = true
+		} else {
+			blank = false
+		}
+		out = append(out, line)
+	}
+	text := strings.TrimSpace(strings.Join(out, "\n"))
+	if r := []rune(text); len(r) > 3000 {
+		text = string(r[:3000]) + "..."
+	}
+	return text
 }

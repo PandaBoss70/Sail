@@ -67,13 +67,18 @@ func writeAppLog(dir, line string) {
 // procTag tells the main program apart from separate window processes in the shared file.
 var procTag = "main"
 
-// sailLog writes one line to the application log.
-func sailLog(format string, args ...interface{}) {
+// sailLogC writes one line to the application log, tagged with the part of the program it comes from, so a problem can be
+// traced to its component: APP, PORT, EXTENSION, BROWSER, DOWNLOAD, QUEUE, WINDOW, VIDEO, STREAM, TOOLS, CONVERT, SHRINK,
+// PACK, SCAN, POWER, UPDATER. The tag is written as [COMPONENT] right after the process tag.
+func sailLogC(component, format string, args ...interface{}) {
 	appLogMu.Lock()
 	dir := appLogDir
 	appLogMu.Unlock()
-	writeAppLog(dir, sprintf(format, args...))
+	writeAppLog(dir, "["+component+"] "+sprintf(format, args...))
 }
+
+// sailLog writes one line to the application log under the general APP tag.
+func sailLog(format string, args ...interface{}) { sailLogC("APP", format, args...) }
 
 // readAppLog returns the previous and current log, newest last.
 func readAppLog(dir string) string {
@@ -141,15 +146,15 @@ func (a *App) loggedHandler(w http.ResponseWriter, r *http.Request) {
 	if quietRoutes[route] && sw.code < 400 {
 		return
 	}
-	who := "app"
+	who, comp := "app", "UI"
 	if ext {
-		who = "extension"
+		who, comp = "extension", "EXTENSION"
 	}
 	line := sprintf("%s %s %s -> %d (%d ms)", who, r.Method, route, sw.code, time.Since(start).Milliseconds())
 	if sw.code >= 400 {
 		line += " " + strings.TrimSpace(sw.body.String())
 	}
-	sailLog("%s", line)
+	sailLogC(comp, "%s", line)
 }
 
 func sprintf(format string, args ...interface{}) string { return fmt.Sprintf(format, args...) }

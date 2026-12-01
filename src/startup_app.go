@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"os"
+	"strings"
 )
 
 func (a *App) startupBk() startupBackend {
@@ -37,9 +38,6 @@ func (a *App) startupView() map[string]interface{} {
 	if bk == nil {
 		return map[string]interface{}{"available": false, "state": "off", "reason": "system"}
 	}
-	if a.startupPortable() {
-		return map[string]interface{}{"available": false, "state": "off", "reason": "portable"}
-	}
 	st, e := bk.Get()
 	if e != nil {
 		return map[string]interface{}{"available": false, "state": "off", "reason": "unreadable"}
@@ -54,21 +52,29 @@ func (a *App) startupView() map[string]interface{} {
 			hidden = v == hc
 		}
 	}
-	return map[string]interface{}{"available": true, "state": st, "hidden": hidden}
+	// moved: the entry names a Sail.exe that no longer exists, usually because the folder was moved.
+	moved := false
+	if rb, ok := bk.(startupRaw); ok && st == "other" {
+		if v, e := rb.Raw(); e == nil && strings.HasPrefix(v, `"`) {
+			if i := strings.Index(v[1:], `"`); i > 0 {
+				if _, se := os.Stat(v[1 : 1+i]); se != nil && os.IsNotExist(se) {
+					moved = true
+				}
+			}
+		}
+	}
+	return map[string]interface{}{"available": true, "state": st, "hidden": hidden, "moved": moved}
 }
 
 func (a *App) startupToken() string {
 	v := a.startupView()
-	return settingsToken([]interface{}{v["available"], v["state"], v["reason"], v["hidden"]})
+	return settingsToken([]interface{}{v["available"], v["state"], v["reason"], v["hidden"], v["moved"]})
 }
 
 func (a *App) saveStartup(on, hidden bool) error {
 	bk := a.startupBk()
 	if bk == nil {
 		return errors.New("Starting with Windows is not available on this system")
-	}
-	if a.startupPortable() {
-		return errors.New("A portable copy never changes Windows startup. Use the installed Sail to set this.")
 	}
 	build := startupCommand
 	if hidden && on {

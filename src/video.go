@@ -132,14 +132,14 @@ func (a *App) videoAPI(w http.ResponseWriter, r *http.Request) {
 		configureVideoProcess(cmd)
 		var stderr strings.Builder
 		cmd.Stderr = &stderr
-		sailLog("tool yt-dlp: reading video information for %s", q.URL)
+		sailLogC("VIDEO", "tool yt-dlp: reading video information for %s", q.URL)
 		out, e := cmd.Output()
 		if e != nil {
 			msg := stderr.String()
 			if len(msg) > 1800 {
 				msg = msg[len(msg)-1800:]
 			}
-			sailLog("tool yt-dlp video information failed: %v | %s", e, msg)
+			sailLogC("VIDEO", "tool yt-dlp video information failed: %v | %s", e, msg)
 			http.Error(w, friendlyVideoError(msg), 400)
 			return
 		}
@@ -267,9 +267,9 @@ func (a *App) videoDownload(ctx context.Context, j *Job) error {
 	}
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
-	sailLog("tool yt-dlp: download starting for %s", j.URL)
+	sailLogC("VIDEO", "tool yt-dlp: download starting for %s", j.URL)
 	if e = cmd.Start(); e != nil {
-		sailLog("tool yt-dlp could not start: %v", e)
+		sailLogC("VIDEO", "tool yt-dlp could not start: %v", e)
 		return e
 	}
 	scanner := bufio.NewScanner(pipe)
@@ -292,19 +292,19 @@ func (a *App) videoDownload(ctx context.Context, j *Job) error {
 	if e != nil {
 		if ctx.Err() != nil {
 			// Pause or cancel stops the tool, which then exits with status 1 and no message. That is not a failure.
-			sailLog("tool yt-dlp: stopped on request")
+			sailLogC("VIDEO", "tool yt-dlp: stopped on request")
 			return ctx.Err()
 		}
 		msg := stderr.String()
 		if strings.TrimSpace(msg) == "" {
 			msg = "The video tool stopped without giving a reason (" + e.Error() + ")."
-			sailLog("tool yt-dlp download failed: %v | no message on stderr", e)
+			sailLogC("VIDEO", "tool yt-dlp download failed: %v | no message on stderr", e)
 			return errors.New(msg)
 		}
 		if len(msg) > 1800 {
 			msg = msg[len(msg)-1800:]
 		}
-		sailLog("tool yt-dlp download failed: %v | %s", e, msg)
+		sailLogC("VIDEO", "tool yt-dlp download failed: %v | %s", e, msg)
 		return errors.New(friendlyVideoError(msg))
 	}
 	return a.finishVideoOutput(ctx, j, folder, finalFolder, final, rt)
@@ -577,14 +577,14 @@ func extractVideoInfoWithRuntime(parent context.Context, raw string, rt *VideoTo
 	}
 	if c, ok := videoInfoCache.items[key]; ok {
 		videoInfoCache.Unlock()
-		sailLog("tool yt-dlp: video information for this address was read %d s ago, reusing it", int(time.Since(c.at).Seconds()))
+		sailLogC("VIDEO", "tool yt-dlp: video information for this address was read %d s ago, reusing it", int(time.Since(c.at).Seconds()))
 		return c.info, nil
 	}
 	videoInfoCache.Unlock()
 	started := time.Now()
 	info, e := readVideoInfo(parent, raw, rt, referrer)
 	if e == nil {
-		sailLog("tool yt-dlp: video information read in %d ms", time.Since(started).Milliseconds())
+		sailLogC("VIDEO", "tool yt-dlp: video information read in %d ms", time.Since(started).Milliseconds())
 		videoInfoCache.Lock()
 		videoInfoCache.items[key] = cachedVideoInfo{info: info, at: time.Now()}
 		videoInfoCache.Unlock()
@@ -601,7 +601,7 @@ func readVideoInfo(parent context.Context, raw string, rt *VideoToolRuntime, ref
 	cmd.Stderr = &stderr
 	out, e := cmd.Output()
 	if e != nil {
-		sailLog("tool yt-dlp video information failed: %v | %s", e, stderr.String())
+		sailLogC("VIDEO", "tool yt-dlp video information failed: %v | %s", e, stderr.String())
 		return VideoInfo{}, errors.New(friendlyVideoError(stderr.String()))
 	}
 	var info VideoInfo

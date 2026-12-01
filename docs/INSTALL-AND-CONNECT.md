@@ -1,6 +1,6 @@
 # Sail: install it and connect your browser
 
-For Sail 0.8.1 Beta, Windows 10 and 11, 64-bit. This guide is in English.
+For Sail 0.8.2 Beta, Windows 10 and 11, 64-bit. This guide is in English.
 
 > **Beta, tested on Windows, still waiting for feedback.** Expect some rough edges and please report them (see the end).
 
@@ -90,7 +90,8 @@ Sail keeps the link between restarts. You only need to copy and paste it again i
 
 ## 6. Update and remove
 
-- To use a newer build, extract it to a new folder and run it there. To keep your settings, copy your `SailData` folder next to the new `Sail.exe` (this has not been tested).
+- The easy way: **About**, **Check for updates**, then **Download and install**. Sail restarts into the new version and keeps your `SailData` folder and downloads. After the update, reload the extension on your browser's extensions page (or restart the browser), because the update replaces the `Browser-Extension` folder.
+- By hand: to use a newer build, extract it to a new folder and run it there. To keep your settings, copy your `SailData` folder next to the new `Sail.exe` (this has not been tested).
 - To remove Sail, exit it from the tray icon (right-click, **Exit Sail**), delete the folder, and remove the extension from the extensions page. Downloaded files stay where they are.
 
 ## 7. Report a problem

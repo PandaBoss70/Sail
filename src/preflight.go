@@ -42,12 +42,12 @@ func (a *App) openAuxWindow(kind, id string) error {
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				sailLog("%s window: panic %v\n%s", kind, r, debug.Stack())
+				sailLogC("WINDOW", "%s window: panic %v\n%s", kind, r, debug.Stack())
 			}
 		}()
-		sailLog("opening %s window in this process", kind)
+		sailLogC("WINDOW", "opening %s window in this process", kind)
 		if e := runDesktop(address, dir, false); e != nil {
-			sailLog("%s window ended with an error: %v", kind, e)
+			sailLogC("WINDOW", "%s window ended with an error: %v", kind, e)
 		}
 	}()
 	return nil
@@ -315,7 +315,7 @@ func (a *App) decideDownloadQueueEffect(w http.ResponseWriter, id, action, folde
 		}
 		if action == "start" {
 			j.startRequested = time.Now()
-			sailLog("review: Start pressed for a download")
+			sailLogC("WINDOW", "review: Start pressed for a download")
 		}
 		if action == "start" && !a.state.HideProgressOnStart {
 			if e := a.openAuxWindow("progress", j.ID); e != nil {

@@ -194,3 +194,19 @@ func TestStartupOffNeverDeletesAnotherEntry(t *testing.T) {
 		t.Fatal("off with unreadable key wrote", e)
 	}
 }
+
+func TestStartupApprovedFlags(t *testing.T) {
+	for _, c := range []struct {
+		b    []byte
+		want bool
+	}{{nil, false}, {[]byte{}, false}, {[]byte{2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, false}, {[]byte{6, 0, 0, 0}, false},
+		{[]byte{3, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8}, true}, {[]byte{7, 0, 0, 0}, true}} {
+		if got := startupApprovedDisabled(c.b); got != c.want {
+			t.Errorf("%v: got %v want %v", c.b, got, c.want)
+		}
+	}
+	v := startupApprovedEnabledValue()
+	if len(v) != 12 || startupApprovedDisabled(v) {
+		t.Errorf("enabled value wrong: %v", v)
+	}
+}
