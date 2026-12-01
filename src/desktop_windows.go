@@ -60,28 +60,23 @@ func runDesktop(address, dir string, hidden bool) error {
 		sailLogC("WINDOW", "separate window thread: COM initialised (result %#x)", hr)
 		// The thread is left locked, so it ends with this window and takes its COM state with it.
 	}
-	title := nativeText(dir, "Sail Downloads")
 	kind := "main"
 	if strings.Contains(address, "#preflight=") {
-		title = "Sail · " + nativeText(dir, "Review download")
 		kind = "preflight"
 	}
 	if strings.Contains(address, "#complete=") {
-		title = "Sail · " + nativeText(dir, "Download complete")
 		kind = "complete"
 	}
 	if strings.Contains(address, "#playlistdone=") {
-		title = "Sail · " + nativeText(dir, "Playlist finished")
 		kind = "playlistdone"
 	}
 	if strings.Contains(address, "#progress=") {
-		title = "Sail · " + nativeText(dir, "Download progress")
 		kind = "progress"
 	}
 	if strings.Contains(address, "#quality=") {
-		title = "Sail · " + nativeText(dir, "Video ")
 		kind = "quality"
 	}
+	title := auxWindowTitle(dir, kind)
 	if kind == "quality" {
 		defer func() {
 			req, e := http.NewRequest("POST", strings.Split(address, "#")[0]+"desktop-video", strings.NewReader(fmt.Sprintf(`{"Action":"clear-view","ID":%q}`, strings.TrimPrefix(strings.SplitN(address, "#quality=", 2)[1], "#"))))

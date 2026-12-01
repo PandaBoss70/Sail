@@ -2830,12 +2830,16 @@ func main() {
 	fmt.Println("Sail " + fullVersion() + " (development build)")
 	fmt.Println("Keep this window open while downloading. Close it to stop.")
 	fmt.Println(address)
-	a.desktop = (runtime.GOOS == "windows" && os.Getenv("SAIL_NO_BROWSER") == "")
+	a.desktop = (runtime.GOOS == "windows" && os.Getenv("SAIL_NO_BROWSER") == "") || macHost()
 	a.mu.Lock()
 	a.clipSync()
 	a.mu.Unlock()
 	go a.schedule()
 	srv := &http.Server{Handler: http.HandlerFunc(a.loggedHandler), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	if a.desktop && macHost() {
+		a.runMacHost(srv, ln, address, os.Stdin)
+		return
+	}
 	if a.desktop {
 		go func() {
 			if e := srv.Serve(ln); e != nil && e != http.ErrServerClosed {

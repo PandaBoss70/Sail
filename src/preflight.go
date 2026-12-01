@@ -29,13 +29,16 @@ func (a *App) hasJob(id string) bool {
 
 // Caller holds mu. The dialog process never starts another engine or loads a key.
 func (a *App) openAuxWindow(kind, id string) error {
-	if !a.desktop || runtime.GOOS != "windows" {
+	if !a.desktop || (runtime.GOOS != "windows" && !macHost()) {
 		return nil
 	}
 	if kind != "preflight" && kind != "progress" && kind != "quality" && kind != "complete" && kind != "playlistdone" {
 		return errors.New("invalid window")
 	}
 	address := "http://" + a.host + "/" + a.token + "/#" + kind + "=" + url.QueryEscape(id)
+	if macHost() {
+		return hostEmit(hostOut, hostMessage{Op: "open", Kind: kind, URL: address, Title: auxWindowTitle(a.dir, kind)})
+	}
 	// The window opens inside this process, on its own thread, like the main window. A separate program per window
 	// could stay blank on some machines.
 	dir := a.dir
