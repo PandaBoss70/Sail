@@ -24,7 +24,7 @@ protocol WebWindowOwner: AnyObject {
 // A window showing one engine page in a WKWebView. Only the engine's own address loads inside; every other link opens
 // in the default browser.
 @MainActor
-final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     let key: String
     let kind: String
     let url: URL
@@ -34,6 +34,9 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDel
     // Hidden by its close button or the page (not minimized, not ⌘H); the status menu lists these.
     private(set) var hiddenByClose = false
     private let closeProxy = CloseMessageProxy()
+    // Downloads the page started (Export preferences, Save text link file). WKDownload's delegate is weak, so they are
+    // held here until they end. Each one is written to its own temporary folder first; see the download delegate below.
+    private var downloads: [ObjectIdentifier: (download: WKDownload, folder: URL?, name: String)] = [:]
 
     init(key: String, kind: String, url: URL, title: String, size: NSSize, owner: WebWindowOwner) {
         self.key = key
@@ -88,6 +91,11 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDel
     }
 
     func windowWillClose(_ notification: Notification) {
+        for entry in downloads.values {
+            entry.download.cancel(nil)
+            if let folder = entry.folder { try? FileManager.default.removeItem(at: folder) }
+        }
+        downloads.removeAll()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "sail")
         webView.stopLoading()
         owner?.webWindowDidClose(self)
@@ -100,10 +108,32 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDel
         return u.scheme == "http" && u.host == "127.0.0.1" && u.port == port
     }
 
+    // A file the engine page made or serves may be saved: blob: URLs of the engine's origin, data: URLs, and engine
+    // addresses, and only while the window shows an engine page. Nothing remote is ever fetched through a download.
+    private func isEngineDownload(_ u: URL) -> Bool {
+        guard let shown = webView.url, isEngineURL(shown) else { return false }
+        switch u.scheme?.lowercased() {
+        case "blob":
+            // blob:http://127.0.0.1:<port>/<uuid> — the part after "blob:" is the origin that made it.
+            let inner = String(u.absoluteString.dropFirst("blob:".count))
+            return URL(string: inner).map(isEngineURL) ?? false
+        case "data":
+            return true
+        default:
+            return isEngineURL(u)
+        }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let target = navigationAction.request.url else {
             decisionHandler(.cancel)
+            return
+        }
+        // <a download> (the page's Export preferences and Save text link file buttons) becomes a download only for
+        // files of the engine page itself; anything else is refused, never fetched or sent to the browser.
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(isEngineDownload(target) ? .download : .cancel)
             return
         }
         let mainFrame = navigationAction.targetFrame?.isMainFrame ?? true
@@ -119,6 +149,106 @@ final class WebWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDel
         decisionHandler(.cancel)
         // A frame inside the page never sends the user to the browser; a link the page follows does.
         if mainFrame { Self.openExternally(target) }
+    }
+
+    // A response the web view cannot show, or one sent as an attachment, is saved as a file when it came from the
+    // engine page; from anywhere else it is refused.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+        let attachment = (navigationResponse.response as? HTTPURLResponse)
+            .flatMap { $0.value(forHTTPHeaderField: "Content-Disposition") }
+            .map { $0.lowercased().hasPrefix("attachment") } ?? false
+        guard attachment || !navigationResponse.canShowMIMEType else {
+            decisionHandler(.allow)
+            return
+        }
+        if let u = navigationResponse.response.url, isEngineDownload(u) {
+            decisionHandler(.download)
+        } else {
+            decisionHandler(.cancel)
+        }
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        track(download)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        track(download)
+    }
+
+    private func track(_ download: WKDownload) {
+        download.delegate = self
+        downloads[ObjectIdentifier(download)] = (download, nil, "")
+    }
+
+    // MARK: Downloads
+    //
+    // The page frees its blob: URL a second after it starts the download, so the bytes are written at once to a new
+    // private temporary folder, and the Save panel opens when they are complete. Cancel deletes the temporary copy.
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping @MainActor (URL?) -> Void) {
+        let id = ObjectIdentifier(download)
+        let name = Self.safeFileName(suggestedFilename)
+        do {
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("Sail-save-" + UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            downloads[id]?.folder = folder
+            downloads[id]?.name = name
+            completionHandler(folder.appendingPathComponent(name))
+        } catch {
+            NSLog("Sail: could not prepare a file to save: %@", String(describing: error))
+            downloads[id] = nil
+            completionHandler(nil)
+        }
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        let id = ObjectIdentifier(download)
+        guard let entry = downloads.removeValue(forKey: id), let folder = entry.folder else { return }
+        let temp = folder.appendingPathComponent(entry.name)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = entry.name
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+            defer { try? FileManager.default.removeItem(at: folder) }
+            guard response == .OK, let dest = panel.url else { return }
+            do {
+                // The panel already asked before replacing an existing file.
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    _ = try FileManager.default.replaceItemAt(dest, withItemAt: temp)
+                } else {
+                    try FileManager.default.moveItem(at: temp, to: dest)
+                }
+            } catch {
+                let alert = NSAlert(error: error)
+                alert.beginSheetModal(for: self.window)
+            }
+        }
+        if window.isVisible {
+            panel.beginSheetModal(for: window, completionHandler: finish)
+        } else {
+            finish(panel.runModal())
+        }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        if let entry = downloads.removeValue(forKey: ObjectIdentifier(download)), let folder = entry.folder {
+            try? FileManager.default.removeItem(at: folder)
+        }
+        NSLog("Sail: a file could not be saved: %@", String(describing: error))
+    }
+
+    // The name the page suggested, as a plain file name: no folders, never empty or hidden.
+    private static func safeFileName(_ s: String) -> String {
+        var name = (s as NSString).lastPathComponent
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "_")
+        while name.hasPrefix(".") { name.removeFirst() }
+        return name.isEmpty ? "Sail-file" : name
     }
 
     // target=_blank and window.open: an engine page with a window kind opens as a Sail window, anything else in the
