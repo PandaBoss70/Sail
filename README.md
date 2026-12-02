@@ -121,7 +121,7 @@ Sail is built for free, for people. We want it to be a community and, if you lik
 
 We have been working on Sail since the start of November. Sail is an independent passion project, and we're looking for developers to help it grow. Sail still has a lot of work ahead, and we say so openly. Here is where help matters most:
 
-- **macOS version.** We need developers who know macOS to bring Sail there.
+- **macOS version.** The first Beta is out, built by [@morsyv](https://github.com/morsyv). We still need developers and testers who know macOS.
 - **Linux version.**
 - **Windows 32-bit and ARM64 builds**, and testing on real machines.
 - **Torrent support** (built, waiting for confirmation on Windows) and **faster video downloads**.

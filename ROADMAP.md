@@ -18,11 +18,11 @@ A short look at the direction. These are goals, not promised dates, and they can
 - Start with Windows
 - Automatic video tools download
 
-## In progress now (25%)
+## Available as a first Beta (50%)
 
 | Item | Progress | Status |
 |---|---|---|
-| Mac version | ![25%](assets/progress/mac.svg) | Being built now, a developer is joining. |
+| Mac version | ![50%](assets/progress/mac.svg) | The first Beta is out (DMG for macOS 13 or newer), built by Morsy ([@morsyv](https://github.com/morsyv)). Not yet confirmed by testers. |
 
 ## Built, not yet confirmed (50%)
 
