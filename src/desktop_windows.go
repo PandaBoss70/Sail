@@ -66,6 +66,10 @@ func runDesktop(address, dir string, hidden bool) error {
 		title = "Sail · " + nativeText(dir, "Review download")
 		kind = "preflight"
 	}
+	if strings.Contains(address, "#torrentadd=") {
+		title = "Sail · " + nativeText(dir, "Add torrent")
+		kind = "torrentadd"
+	}
 	if strings.Contains(address, "#complete=") {
 		title = "Sail · " + nativeText(dir, "Download complete")
 		kind = "complete"

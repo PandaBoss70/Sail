@@ -63,7 +63,7 @@ func TestToolAPIRequiresOriginAndHeader(t *testing.T) {
 func TestToolStatusMissingAndNoInstall(t *testing.T) {
 	t.Setenv("SAIL_VIDEO_TOOLS", t.TempDir())
 	statuses := localToolStatuses(context.Background())
-	if len(statuses) != 4 {
+	if len(statuses) != 5 {
 		t.Fatal(statuses)
 	}
 	for _, s := range statuses {

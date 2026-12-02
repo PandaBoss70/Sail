@@ -51,6 +51,9 @@ var batchJS []byte
 //go:embed tools_ui.js
 var toolsUIJS []byte
 
+//go:embed torrents_ui.js
+var torrentsUIJS []byte
+
 //go:embed zip_preview_ui.js
 var zipPreviewUIJS []byte
 
@@ -273,6 +276,12 @@ type State struct {
 	CompactReview           bool
 	// HideNotifications: when true Sail shows no desktop notification balloons (download complete, playlist finished).
 	HideNotifications bool
+	// HideTorrents hides the Torrents tab; TorrentNoticeSeen is set once the IP-sharing notice was shown.
+	HideTorrents      bool
+	NoTorrentCapture  bool // true = the browser extension leaves magnet and .torrent links alone
+	TorrentCfg        TorrentSettings
+	TrackerListURL    string // optional https address of a public tracker list, empty = off
+	TorrentNoticeSeen bool
 	// NoAutoUpdateCheck: when true Sail does not look for a newer version by itself when it starts. Default (false) checks.
 	NoAutoUpdateCheck bool
 	// SkipStartDialog: when true, a download captured from the browser is queued and started without opening the review dialog.
@@ -310,6 +319,10 @@ type State struct {
 type SoundChoice struct{ File, Copy string }
 
 type App struct {
+	torrentMu                sync.Mutex
+	torrents                 *torrentEngine
+	torrentInbox             []torrentInboxItem
+	torrentPending           map[string]torrentPendingItem
 	playlistRun              *PlaylistRun
 	playlistWatches          []*playlistWatch
 	lastFailureSound         time.Time
@@ -326,6 +339,8 @@ type App struct {
 	uiHoldUntil              time.Time
 	startupBackend           startupBackend
 	startupExePath           string
+	assocBackend             assocBackend
+	assocExePath             string
 	doneDeadline             time.Time
 	exitFn                   func()
 	clipFactory              clipSourceFactory
@@ -409,6 +424,9 @@ func newApp(dir string) (*App, error) {
 	}
 	home, _ := os.UserHomeDir()
 	a := &App{dir: dir, device: deviceID()}
+	if runtime.GOOS == "windows" {
+		mpvRoot = filepath.Join(dir, "managed-tools")
+	}
 	a.state.Folder = filepath.Join(home, "Downloads", "Sail")
 	a.state.MaxConnections = 4
 	a.state.Language = "en"
@@ -1156,6 +1174,18 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		w.Write(appIconSVG)
 		return
 	}
+	if strings.HasPrefix(route, "torrent-stream/") {
+		a.torrentStreamHTTP(w, r, route)
+		return
+	}
+	if strings.HasPrefix(route, "subtitle-auto/") {
+		a.torrentSubtitleHTTP(w, r, route)
+		return
+	}
+	if strings.HasPrefix(route, "torrent-stream-next/") {
+		a.torrentStreamNextHTTP(w, r, route)
+		return
+	}
 	if serveLocale(w, r, route) {
 		return
 	}
@@ -1212,6 +1242,11 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 	if route == "batch.js" && r.Method == "GET" {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Write(batchJS)
+		return
+	}
+	if route == "torrents_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Write(torrentsUIJS)
 		return
 	}
 	if route == "tools_ui.js" && r.Method == "GET" {
@@ -1309,6 +1344,10 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		w.Write(themeJS)
 		return
 	}
+	if route == "flag" && r.Method == "GET" {
+		serveFlag(w, r)
+		return
+	}
 	if route == "theme.css" && r.Method == "GET" {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		w.Write(themeCSS)
@@ -1394,6 +1433,23 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		a.sailUpdateAPI(w, r)
 		return
 	}
+	if route == "open-external" && r.Method == "POST" {
+		var q struct{ Url string }
+		if r.Header.Get("X-Sail") != "1" || json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&q) != nil {
+			http.Error(w, "Forbidden", 403)
+			return
+		}
+		u, e := cleanExternalURL(q.Url)
+		if e == nil {
+			e = openBrowserFn(u)
+		}
+		if e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	}
 	if route == "open-log-folder" && r.Method == "POST" {
 		if e := openFolder(a.dir); e != nil {
 			http.Error(w, e.Error(), 400)
@@ -1440,6 +1496,10 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 	}
 	if route == "dynamic-job" && r.Method == "POST" {
 		a.dynamicJobAPI(w, r)
+		return
+	}
+	if route == "torrents" && r.Method == "POST" {
+		a.torrentRoute(w, r)
 		return
 	}
 	if route == "tools" && r.Method == "POST" {
@@ -1820,7 +1880,7 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if route == "state" && r.Method == "GET" {
-		jsonOut(w, map[string]interface{}{"virusAvailable": a.vtServiceEnabled(), "powerAvailable": powerSupported, "resumeExistingAvailable": resumeExistingEnabled, "proxyLoginAvailable": proxyLoginEnabled && a.proxyLoginStoreHeld().available(), "proxyLoginSel": proxyLoginSelection(a.state.DownloadProxy, extensionOrigin), "clipboardAvailable": a.clipAvailable(), "clipboardFailed": a.clipFailed, "whenDoneSecs": a.doneSecsLeft(), "whenDoneAvailable": a.whenDoneAvailable(), "startup": a.startupView(), "manifestReviewMode": manifestReviewMode(a.state.DownloadProxy), "settingsTokens": a.settingsTokens(), "state": a.syncSafeState(), "version": fullVersion(), "platform": runtime.GOOS + "/" + runtime.GOARCH, "desktop": a.desktop, "streamAvailable": streamBoundaryEnforced, "pendingVideoURL": a.pendingVideoURL, "pendingVideoTitle": a.pendingVideoTitle, "extension": extActivity.view()})
+		jsonOut(w, map[string]interface{}{"virusAvailable": a.vtServiceEnabled(), "powerAvailable": powerSupported, "resumeExistingAvailable": resumeExistingEnabled, "proxyLoginAvailable": proxyLoginEnabled && a.proxyLoginStoreHeld().available(), "proxyLoginSel": proxyLoginSelection(a.state.DownloadProxy, extensionOrigin), "clipboardAvailable": a.clipAvailable(), "clipboardFailed": a.clipFailed, "whenDoneSecs": a.doneSecsLeft(), "whenDoneAvailable": a.whenDoneAvailable(), "startup": a.startupView(), "torrentAssoc": a.assocView(), "torrentCapture": !a.state.NoTorrentCapture, "manifestReviewMode": manifestReviewMode(a.state.DownloadProxy), "settingsTokens": a.settingsTokens(), "state": a.syncSafeState(), "version": fullVersion(), "platform": runtime.GOOS + "/" + runtime.GOARCH, "desktop": a.desktop, "streamAvailable": streamBoundaryEnforced, "pendingVideoURL": a.pendingVideoURL, "pendingVideoTitle": a.pendingVideoTitle, "extension": extActivity.view()})
 		return
 	}
 	if r.Method != "POST" {
@@ -1838,6 +1898,10 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		SkipStartDialog                                               *bool
 		NoAutoTools                                                   *bool
 		HideNotifications                                             *bool
+		HideTorrents                                                  *bool
+		NoTorrentCapture                                              *bool
+		TorrentCfg                                                    *TorrentSettings
+		TrackerListURL                                                *string
 		NoAutoUpdateCheck                                             *bool
 		DuplicateLinks                                                *string
 		LoginRetryID                                                  string
@@ -2218,6 +2282,85 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		notificationsHidden.Store(a.state.HideNotifications)
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "torrent-settings":
+		if q.TorrentCfg == nil {
+			fail(errors.New("Missing torrent settings"))
+			return
+		}
+		c := q.TorrentCfg.clean()
+		if c.WatchDir != "" && !filepath.IsAbs(c.WatchDir) {
+			fail(errors.New("Choose a full folder path"))
+			return
+		}
+		old := a.state.TorrentCfg
+		a.state.TorrentCfg = c
+		if e := a.save(); e != nil {
+			a.state.TorrentCfg = old
+			fail(e)
+			return
+		}
+		go a.torrentEngine().ApplySettings(c)
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "torrent-capture":
+		if q.NoTorrentCapture == nil {
+			fail(errors.New("Choose whether magnet links open in Sail"))
+			return
+		}
+		old := a.state.NoTorrentCapture
+		a.state.NoTorrentCapture = *q.NoTorrentCapture
+		if e := a.save(); e != nil {
+			a.state.NoTorrentCapture = old
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "torrents-tab":
+		if q.HideTorrents == nil {
+			fail(errors.New("Choose whether the Torrents tab is shown"))
+			return
+		}
+		old := a.state.HideTorrents
+		a.state.HideTorrents = *q.HideTorrents
+		if e := a.save(); e != nil {
+			a.state.HideTorrents = old
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "tracker-list-url":
+		if q.TrackerListURL == nil {
+			fail(errors.New("Enter the list address"))
+			return
+		}
+		v := strings.TrimSpace(*q.TrackerListURL)
+		if v != "" {
+			if p, e := url.Parse(v); e != nil || p.Scheme != "https" || p.Host == "" {
+				fail(errors.New("The list address must start with https://"))
+				return
+			}
+		}
+		old := a.state.TrackerListURL
+		a.state.TrackerListURL = v
+		if e := a.save(); e != nil {
+			a.state.TrackerListURL = old
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	case "torrent-notice":
+		old := a.state.TorrentNoticeSeen
+		a.state.TorrentNoticeSeen = true
+		if e := a.save(); e != nil {
+			a.state.TorrentNoticeSeen = old
+			fail(e)
+			return
+		}
 		jsonOut(w, map[string]bool{"ok": true})
 		return
 	case "auto-tools":
@@ -2784,8 +2927,14 @@ func main() {
 		}
 		return
 	}
+	link := torrentLinkFromArgs(os.Args)
 	release, e := singleInstance()
 	if e != nil {
+		if link != nil {
+			if dd, de := sailDataDir(executableDir()); de == nil && handOffTorrentLink(dd, link) {
+				return // the running Sail has the link
+			}
+		}
 		desktopMessage(e.Error())
 		fmt.Println(e)
 		time.Sleep(5 * time.Second)
@@ -2835,6 +2984,11 @@ func main() {
 	a.clipSync()
 	a.mu.Unlock()
 	go a.schedule()
+	go a.torrentEngine().Restore()
+	go a.torrentWatchLoop()
+	if link != nil {
+		a.openLinkAtStart(link)
+	}
 	srv := &http.Server{Handler: http.HandlerFunc(a.loggedHandler), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	if a.desktop {
 		go func() {
@@ -2847,6 +3001,7 @@ func main() {
 			log.Println(e)
 		}
 		a.prepareDesktopClose()
+		a.torrentEngine().Close()
 		srv.Close()
 		return
 	}

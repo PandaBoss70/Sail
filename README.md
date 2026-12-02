@@ -47,6 +47,10 @@ Sail is inspired by well-known download managers. It is built with the help of A
 | Browser takeover | The extension sends a browser download to Sail and cancels the browser's own copy, so the file opens only in Sail. When Sail is not connected, your browser downloads normally. |
 | Video and audio | Save video or audio from many sites, with a short and clear quality choice. The file goes directly to the folder you choose. |
 | Playlists | Load a playlist link, tick the videos you want and choose one quality for all, audio only for all, or a quality for each. One window and one notification when the whole playlist is done. |
+| Torrents | Add magnet links and .torrent files, choose files, see peers with country flags, edit trackers, set speed limits, a queue and a watch folder. The browser extension can send magnet and .torrent links to Sail. You can switch the tab off in Settings. Added in 0.9.0 Beta build 1. |
+| Watch now and Stream only | Play a video from a torrent while it downloads, in the free mpv player (downloaded for you the first time, checked against its SHA-256). Stream only uses a private cache, uploads nothing and asks whether to keep or delete the video when you close the player. |
+| Subtitles | Search SubSource, SubDL and OpenSubtitles with your own free keys (stored encrypted on your computer, never included with Sail). Up to three languages, and a Subtitle look page for font, size, colors, outline, box and shadow. |
+| Player keys | Space pause, F full screen, Left/Right skip 10 s (Shift 15 s), A aspect ratio, N next episode, T subtitle list, U more online subtitles, Ctrl+arrows to move and resize subtitles, and keys for brightness, contrast and saturation. |
 | Right-click menus | Right-click works across the program: downloads, queues, text fields, selected text and more. |
 | Queues and schedules | Queues, start times, speed limits and a daily quota. |
 | Categories | Sort files by type into folders you choose. |
@@ -124,7 +128,7 @@ We have been working on Sail since the start of November. Sail is an independent
 - **macOS version.** The first Beta is out, built by [@morsyv](https://github.com/morsyv). We still need developers and testers who know macOS.
 - **Linux version.**
 - **Windows 32-bit and ARM64 builds**, and testing on real machines.
-- **Torrent support** (built, waiting for confirmation on Windows) and **faster video downloads**.
+- **Torrent support** (in 0.9.0 Beta build 1, a pre-release, waiting for feedback on Windows) and **faster video downloads**.
 - **Translations.** Our Arabic and other languages deserve a second pair of eyes.
 - **Tests on Windows.** Every report helps.
 
@@ -174,12 +178,15 @@ The Mac version of Sail is by [@morsyv](https://github.com/morsyv) (Morsy). Than
 |---|---|---|
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Finding and downloading video and audio | [Unlicense](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE) |
 | [FFmpeg](https://ffmpeg.org) (win64 build from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), released at [GyanD/codexffmpeg](https://github.com/GyanD/codexffmpeg)) | Merging and converting media | [GPL v3 build, see FFmpeg legal](https://ffmpeg.org/legal.html) |
+| [mpv](https://mpv.io) (Windows x64 build by [shinchiro](https://github.com/shinchiro/mpv-winbuild-cmake)) | Video player for Watch now and Stream only. Downloaded the first time you use it; only mpv.exe is kept | GNU GPL (see [THIRD_PARTY.md](THIRD_PARTY.md)) |
 | [Deno](https://deno.com) | JavaScript runtime that yt-dlp needs for some sites | [MIT](https://github.com/denoland/deno/blob/main/LICENSE.md) |
 
 **Libraries and assets built into Sail:**
 
 | Project | What Sail uses it for | License |
 |---|---|---|
+| [anacrolix/torrent](https://github.com/anacrolix/torrent) and its libraries | BitTorrent engine for the Torrents tab | MPL-2.0 and others, see [THIRD_PARTY.md](THIRD_PARTY.md) |
+| [DB-IP.com IP to Country Lite](https://db-ip.com) | Country flags of torrent peers, looked up on this computer only | CC BY 4.0 |
 | [Lucide](https://lucide.dev) | Icons | [ISC](https://lucide.dev/license) |
 | [go-webview2](https://github.com/jchv/go-webview2) | Showing the Sail window with Microsoft Edge WebView2 (a modified copy is in `src/third_party/`) | [MIT](https://github.com/jchv/go-webview2/blob/master/LICENSE) |
 | [go-winloader](https://github.com/jchv/go-winloader) | Loading the WebView2 loader on Windows | [ISC](https://github.com/jchv/go-winloader/blob/master/LICENSE.md) |

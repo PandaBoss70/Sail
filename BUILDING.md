@@ -1,6 +1,6 @@
 # Building Sail
 
-The Go source is in the `src/` folder. You need Go (see `src/go.mod` for the version). From a clean clone:
+The Go source is in the `src/` folder. You need Go (see `src/go.mod`; this version needs Go 1.27.0). From a clean clone:
 
     cd src
     GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-H=windowsgui -s -w" -o Sail.exe .

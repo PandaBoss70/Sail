@@ -2,13 +2,18 @@ Sail: note on the programs Sail downloads (DRAFT, not legal advice)
 
 Sail's own code is under GPL-3.0 (see LICENSE) and is in this repository.
 
-The Sail release package does not contain yt-dlp, Deno or FFmpeg. When you ask it to, Sail downloads them to your own
-computer from the official release pages of those projects and checks each file against the checksum published with
+The Sail release package does not contain yt-dlp, Deno, FFmpeg or mpv. When you ask it to, Sail downloads them to your own
+computer from the release pages of those projects (for mpv, the page of its Windows build by shinchiro, because mpv itself publishes no Windows program) and checks each file against the checksum published with
 the release. They are separate programs, each under its own license, and each project publishes its own source code
 and license texts on its release page:
 
   yt-dlp (Unlicense)   https://github.com/yt-dlp/yt-dlp
   Deno (MIT)           https://github.com/denoland/deno
+  mpv (GNU GPL; Windows x64 build by shinchiro, GPL v3 or later as a whole because its FFmpeg is built with
+       --enable-gpl --enable-version3; mpv itself is GPLv2 or later)
+                       release: https://github.com/shinchiro/mpv-winbuild-cmake/releases
+                       source: https://github.com/mpv-player/mpv and the build scripts in the repository above
+                       Sail saves the license texts and a notice next to mpv.exe in its tools folder.
   FFmpeg (GPL v3 build by gyan.dev, released at https://github.com/GyanD/codexffmpeg)
                        source and licenses: https://ffmpeg.org/download.html and https://www.gyan.dev/ffmpeg/builds/
 

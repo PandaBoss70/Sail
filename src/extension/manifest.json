@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Sail Download Bridge",
-  "version": "0.8.2.2",
+  "version": "0.9.0.1",
   "description": "Local download review, destinations, schedules and opt-in media detection. Some browser downloads use a paused fallback.",
   "permissions": [
     "storage",
@@ -71,7 +71,8 @@
       "js": [
         "host-match.js",
         "file-types.js",
-        "capture-links.js"
+        "capture-links.js",
+        "torrent-capture.js"
       ],
       "run_at": "document_start"
     },
