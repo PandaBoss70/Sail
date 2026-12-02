@@ -81,7 +81,7 @@ New to GitHub? Click the Windows link below to open the Releases page, open the 
 |---|---|
 | [Windows 10 and 11, 64-bit](https://github.com/PandaBoss70/Sail/releases) | [Available (portable ZIP): open the Releases page](https://github.com/PandaBoss70/Sail/releases) |
 | Windows 32-bit and ARM64 | Coming later |
-| [macOS 13 or newer (Apple Silicon and Intel)](https://github.com/PandaBoss70/Sail/releases/tag/mac-v0.8.2-beta.2) | [Available (DMG file): download Sail-0.8.2-beta.2-mac.dmg](https://github.com/PandaBoss70/Sail/releases/download/mac-v0.8.2-beta.2/Sail-0.8.2-beta.2-mac.dmg) |
+| [macOS 13 or newer (Apple Silicon and Intel)](https://github.com/PandaBoss70/Sail/releases/tag/v0.8.2-beta.2) | [Available (DMG file): download Sail-0.8.2-beta.2-mac.dmg](https://github.com/PandaBoss70/Sail/releases/download/v0.8.2-beta.2/Sail-0.8.2-beta.2-mac.dmg) |
 | Linux | Coming later. We need developers, see below. |
 
 Check your download against `SHA256SUMS.txt` from the same release.
@@ -165,6 +165,8 @@ They are not ready yet (for example VirusTotal checks, proxy sign-in, closing or
 ## Credits
 
 Sail is made by **PandaBoss70**, with help from everyone who tests and contributes. Sail stands on the work of other people, and we thank every one of them.
+
+The Mac version of Sail is by [@morsyv](https://github.com/morsyv) (Morsy). Thank you, Morsy!
 
 **Programs Sail downloads for you** (they are not part of the Sail ZIP; Sail fetches them from their own release pages on your request, and each keeps its own license):
 
