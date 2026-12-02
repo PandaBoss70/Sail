@@ -73,7 +73,20 @@ Sail is inspired by well-known download managers. It is built with the help of A
 | ![Queues](docs/screenshots/queues.png) | ![Browser connection](docs/screenshots/browser.png) |
 | **Queues** | **Browser connection** |
 
-Screenshots are from a Linux test copy of Sail 0.8.1 Beta (build 2) and show test data, so file names and folders on your screen will differ.
+**Torrents, Watch now and the player**
+
+| | |
+|---|---|
+| ![Torrents tab](docs/screenshots/torrents.png) | ![Add torrent](docs/screenshots/torrent-add.png) |
+| **Torrents tab** | **Add torrent** |
+| ![Edit trackers](docs/screenshots/torrent-trackers.png) | ![Torrents and Streaming settings](docs/screenshots/torrent-settings.png) |
+| **Edit trackers** | **Settings, Torrents & Streaming** |
+| ![Subtitle services and languages](docs/screenshots/torrent-subtitles.png) | ![Subtitle look](docs/screenshots/subtitle-look.png) |
+| **Subtitles** | **Subtitle look** |
+| ![Player with two subtitles](docs/screenshots/player-subtitles.png) | ![Player subtitle list](docs/screenshots/player-menu.png) |
+| **The player (mpv)** | **Subtitle list (press T)** |
+
+Screenshots show sample data for the 0.9.0 Beta build 1 (a pre-release), so file names and folders on your screen will differ. The movie frame is from Big Buck Bunny, (c) Blender Foundation, CC BY 3.0.
 
 ## Download
 
