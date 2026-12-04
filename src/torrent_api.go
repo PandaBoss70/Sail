@@ -15,9 +15,9 @@ import (
 var raiseMain = raiseMainWindow
 
 // openTorrentAddWindow opens the Add torrent window (its own window, like Review download). It reports false when
-// there is no separate window to open (not the Windows desktop app); a test replaces it.
+// there is no separate window to open (neither the Windows desktop app nor the macOS host app); a test replaces it.
 var openTorrentAddWindow = func(a *App, id string) bool {
-	if !a.desktop || runtime.GOOS != "windows" {
+	if !a.desktop || (runtime.GOOS != "windows" && !macHost()) {
 		return false
 	}
 	return a.openAuxWindow("torrentadd", id) == nil

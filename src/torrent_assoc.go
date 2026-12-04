@@ -56,7 +56,11 @@ func (a *App) assocView() map[string]interface{} {
 	if e != nil {
 		return map[string]interface{}{"available": false, "state": "off"}
 	}
-	return map[string]interface{}{"available": true, "state": st}
+	v := map[string]interface{}{"available": true, "state": st}
+	if p, ok := bk.(interface{ Pending() bool }); ok && p.Pending() {
+		v["pending"] = true // a change was asked for and the system has not answered yet
+	}
+	return v
 }
 
 func (a *App) assocSet(on bool) error {

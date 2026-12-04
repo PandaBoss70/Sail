@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -95,3 +96,34 @@ func TestMacHostQuitOnStdinEOF(t *testing.T) {
 		t.Fatalf("no ready: %q", buf.String())
 	}
 }
+
+// A link from the host opens the Add torrent window through the host, like a link given at start on Windows.
+func TestHostLinkOpensAddTorrentWindowOnMacHost(t *testing.T) {
+	t.Setenv("SAIL_HOST", "mac")
+	var buf safeBuffer
+	old := hostOut
+	hostOut = &buf
+	defer func() { hostOut = old }()
+	a := testApp(t)
+	a.desktop = true
+	hostReadLoop(strings.NewReader(`link {"url":"magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"}`+"\n"), appHostInput{a})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(buf.String(), `"kind":"torrentadd"`) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if s := buf.String(); !strings.Contains(s, `"op":"open"`) || !strings.Contains(s, `"kind":"torrentadd"`) || !strings.Contains(s, "#torrentadd=") {
+		t.Fatalf("got %q", s)
+	}
+}
+
+type safeBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *safeBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+func (s *safeBuffer) String() string { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }

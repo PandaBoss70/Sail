@@ -1,0 +1,84 @@
+//go:build darwin
+
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func TestMacAssocGetSetStates(t *testing.T) {
+	var buf bytes.Buffer
+	old := hostOut
+	hostOut = &buf
+	defer func() { hostOut = old }()
+	m := &macAssoc{}
+	if st, _ := m.Get("/x"); st != "off" {
+		t.Fatalf("no report yet: %q", st)
+	}
+	for _, c := range []struct{ magnet, torrent, want string }{
+		{"sail", "sail", "on"}, {"sail", "other", "other"}, {"other", "none", "other"}, {"none", "none", "off"}, {"sail", "none", "off"},
+	} {
+		m.report(c.magnet, c.torrent)
+		if st, e := m.Get("/x"); e != nil || st != c.want {
+			t.Fatalf("%s/%s: %q %v want %q", c.magnet, c.torrent, st, e, c.want)
+		}
+	}
+	m.report("none", "none")
+	if e := m.Set("/Applications/Sail.app/Contents/MacOS/saildownloads", true); e != nil {
+		t.Fatal(e)
+	}
+	if buf.String() != "@sail-host {\"op\":\"assoc\",\"on\":true}\n" {
+		t.Fatalf("emitted %q", buf.String())
+	}
+	if st, _ := m.Get("/x"); st != "on" || !m.Pending() {
+		t.Fatalf("pending on: %q %v", st, m.Pending())
+	}
+	m.report("other", "other") // the user refused, or another app kept the links
+	if st, _ := m.Get("/x"); st != "other" || m.Pending() {
+		t.Fatalf("after report: %q %v", st, m.Pending())
+	}
+	buf.Reset()
+	m.report("sail", "sail")
+	m.Set("/x", false)
+	if buf.String() != "@sail-host {\"op\":\"assoc\",\"on\":false}\n" {
+		t.Fatalf("emitted %q", buf.String())
+	}
+	if st, _ := m.Get("/x"); st != "off" {
+		t.Fatalf("pending off: %q", st)
+	}
+	m.report("none", "none")
+	if st, _ := m.Get("/x"); st != "off" {
+		t.Fatalf("%q", st)
+	}
+}
+
+// Running bare (no host app) there is no one to set the default handler, so the switch is hidden.
+func TestMacAssocOnlyUnderHost(t *testing.T) {
+	t.Setenv("SAIL_HOST", "")
+	a := testApp(t)
+	if v := a.assocView(); v["available"] != false {
+		t.Fatalf("bare engine: %v", v)
+	}
+	t.Setenv("SAIL_HOST", "mac")
+	var buf bytes.Buffer
+	old := hostOut
+	hostOut = &buf
+	defer func() { hostOut = old }()
+	hostAssocReport("sail", "sail")
+	defer hostAssocReport("none", "none")
+	if v := a.assocView(); v["available"] != true || v["state"] != "on" {
+		t.Fatalf("host: %v", v)
+	}
+	a.assocExePath = "/Applications/Sail.app/Contents/MacOS/saildownloads"
+	if e := a.assocSet(false); e != nil {
+		t.Fatal(e)
+	}
+	if v := a.assocView(); v["state"] != "off" || v["pending"] != true {
+		t.Fatalf("pending view: %v", v)
+	}
+	if !strings.Contains(buf.String(), `"op":"assoc"`) {
+		t.Fatalf("no op: %q", buf.String())
+	}
+}

@@ -3,7 +3,10 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -63,11 +66,54 @@ func TestHostEmitConcurrentLinesDoNotInterleave(t *testing.T) {
 	}
 }
 
-func TestHostWaitQuit(t *testing.T) {
-	for in, want := range map[string]string{"noise\nquit\n": "quit", "": "eof", "noise\n": "eof", "quit": "quit"} {
-		if got := hostWaitQuit(strings.NewReader(in)); got != want {
+type fakeHostInput struct {
+	links  []torrentLink
+	states [][2]string
+}
+
+func (f *fakeHostInput) Link(l torrentLink) { f.links = append(f.links, l) }
+func (f *fakeHostInput) AssocState(magnet, torrent string) {
+	f.states = append(f.states, [2]string{magnet, torrent})
+}
+
+func TestHostReadLoopDispatch(t *testing.T) {
+	dir := t.TempDir()
+	tp := filepath.Join(dir, "a.torrent")
+	os.WriteFile(tp, []byte("d4:infod4:name1:aee"), 0600)
+	pathJSON, _ := json.Marshal(map[string]string{"path": tp})
+	mag := "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"
+	in := "garbage line\n" +
+		`link {"url":"` + mag + `"}` + "\n" +
+		"link " + string(pathJSON) + "\n" +
+		`link {"url":"https://example.com/x"}` + "\n" + // not a magnet: ignored
+		`link {"path":"relative.torrent"}` + "\n" + // not an absolute .torrent file: ignored
+		`link {not json` + "\n" +
+		`assoc-state {"magnet":"sail","torrent":"other"}` + "\n" +
+		`assoc-state {"magnet":"bogus","torrent":"sail"}` + "\n" + // unknown value: ignored
+		"quit\n" +
+		`link {"url":"` + mag + `"}` + "\n" // after quit: not read
+	f := &fakeHostInput{}
+	if got := hostReadLoop(strings.NewReader(in), f); got != "quit" {
+		t.Fatalf("got %q", got)
+	}
+	if len(f.links) != 2 || f.links[0].Magnet != mag || f.links[1].TorrentB64 != base64.StdEncoding.EncodeToString([]byte("d4:infod4:name1:aee")) {
+		t.Fatalf("links %+v", f.links)
+	}
+	if len(f.states) != 1 || f.states[0] != [2]string{"sail", "other"} {
+		t.Fatalf("states %+v", f.states)
+	}
+}
+
+func TestHostReadLoopEOF(t *testing.T) {
+	for in, want := range map[string]string{"noise\nquit\n": "quit", "": "eof", "noise\n": "eof", "quit": "quit", "  quit  \n": "quit"} {
+		if got := hostReadLoop(strings.NewReader(in), &fakeHostInput{}); got != want {
 			t.Fatalf("%q: %q want %q", in, got, want)
 		}
+	}
+	// A very long line does not end the engine.
+	long := "link {\"url\":\"" + strings.Repeat("x", 200000) + "\"}\nquit\n"
+	if got := hostReadLoop(strings.NewReader(long), &fakeHostInput{}); got != "quit" {
+		t.Fatalf("long line: %q", got)
 	}
 }
 

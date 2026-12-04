@@ -38,6 +38,8 @@ type hostMessage struct {
 	Kind  string `json:"kind,omitempty"`
 	Title string `json:"title,omitempty"`
 	Body  string `json:"body,omitempty"`
+	On    *bool  `json:"on,omitempty"`
+	PID   int    `json:"pid,omitempty"`
 }
 
 var (
@@ -59,15 +61,97 @@ func hostEmit(w io.Writer, m hostMessage) error {
 	return e
 }
 
-// hostWaitQuit blocks until a line "quit" arrives ("quit") or the input ends or fails ("eof").
-func hostWaitQuit(r io.Reader) string {
-	sc := bufio.NewScanner(r)
-	for sc.Scan() {
-		if strings.TrimSpace(sc.Text()) == "quit" {
-			return "quit"
+// hostInput receives what the host app sends on stdin.
+type hostInput interface {
+	Link(l torrentLink)
+	AssocState(magnet, torrent string)
+}
+
+const hostMaxLine = 1 << 20
+
+// hostReadLine reads one line. A line longer than hostMaxLine is read to its end and given back as too long.
+func hostReadLine(br *bufio.Reader) (line string, tooLong bool, err error) {
+	var b []byte
+	for {
+		part, e := br.ReadSlice('\n')
+		if !tooLong {
+			if len(b)+len(part) > hostMaxLine {
+				tooLong, b = true, nil
+			} else {
+				b = append(b, part...)
+			}
+		}
+		if e == bufio.ErrBufferFull {
+			continue
+		}
+		return string(b), tooLong, e
+	}
+}
+
+// hostReadLoop hands each line from the host to h until a line "quit" arrives ("quit") or the input ends or fails
+// ("eof"). Lines it does not understand are skipped.
+func hostReadLoop(r io.Reader, h hostInput) string {
+	br := bufio.NewReaderSize(r, 64<<10)
+	for {
+		line, tooLong, e := hostReadLine(br)
+		if !tooLong {
+			if hostDispatch(strings.TrimSpace(line), h) {
+				return "quit"
+			}
+		}
+		if e != nil {
+			return "eof"
 		}
 	}
-	return "eof"
+}
+
+func hostAssocValue(v string) bool { return v == "sail" || v == "other" || v == "none" }
+
+// hostDispatch handles one line and reports whether it was "quit".
+func hostDispatch(line string, h hostInput) bool {
+	cmd, rest, _ := strings.Cut(line, " ")
+	switch cmd {
+	case "quit":
+		return rest == ""
+	case "link":
+		var m struct{ URL, Path string }
+		if json.Unmarshal([]byte(rest), &m) != nil || (m.URL == "") == (m.Path == "") {
+			return false
+		}
+		arg := m.Path
+		if m.URL != "" {
+			if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(m.URL)), "magnet:?") {
+				return false
+			}
+			arg = m.URL
+		}
+		if l := torrentLinkFromArgs([]string{"", arg}); l != nil {
+			h.Link(*l)
+		}
+	case "assoc-state":
+		var m struct{ Magnet, Torrent string }
+		if json.Unmarshal([]byte(rest), &m) == nil && hostAssocValue(m.Magnet) && hostAssocValue(m.Torrent) {
+			h.AssocState(m.Magnet, m.Torrent)
+		}
+	}
+	return false
+}
+
+// hostAssocReport keeps the host's last report of who opens magnet links and .torrent files (set on macOS).
+var hostAssocReport = func(magnet, torrent string) {}
+
+// appHostInput passes the host's lines to the app.
+type appHostInput struct{ a *App }
+
+// Link opens the Add torrent window the same way as a link Sail was started with.
+func (h appHostInput) Link(l torrentLink) {
+	sailLogC("APP", "macOS host: link received (magnet %v)", l.Magnet != "")
+	h.a.openLinkAtStart(&l)
+}
+
+func (h appHostInput) AssocState(magnet, torrent string) {
+	sailLogC("APP", "macOS host: magnet links open with %s, .torrent files with %s", magnet, torrent)
+	hostAssocReport(magnet, torrent)
 }
 
 // auxWindowTitle is the window title for a kind of window: "main", "preflight", "complete", "playlistdone",
@@ -101,7 +185,7 @@ func (a *App) runMacHost(srv *http.Server, ln net.Listener, address string, in i
 		log.Println("host channel:", e)
 	}
 	sailLogC("APP", "macOS host: engine ready, waiting for the host to end it")
-	how := hostWaitQuit(in)
+	how := hostReadLoop(in, appHostInput{a})
 	sailLogC("APP", "macOS host: stopping (%s)", how)
 	a.prepareDesktopClose()
 	srv.Close()
