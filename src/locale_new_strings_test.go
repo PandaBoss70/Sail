@@ -115,6 +115,15 @@ func TestMacStringsAreTranslatedInEveryLocale(t *testing.T) {
 		"Show extension folder":                                             "app.js",
 		"Select Load unpacked, then choose the Browser-Extension folder (Show extension folder). Keep that folder in a permanent place.": "app.js",
 		"Open release page": "ui.html",
+		// The mpv row on the macOS External tools page.
+		"Download mpv": "tools_ui.js",
+		"Update mpv":   "tools_ui.js",
+		"Downloading and checking mpv. Keep Sail open.": "tools_ui.js",
+		"mpv is ready.":           "tools_ui.js",
+		"Installed with Homebrew": "tools_ui.js",
+		"Not installed":           "tool_manager.go",
+		"Needs macOS 15 or newer, or mpv installed with Homebrew":             "mpv_darwin.go",
+		"The mpv app did not pass its code signature check and was discarded": "mpv_darwin.go",
 	}
 	for k, file := range keys {
 		b, e := os.ReadFile(file)

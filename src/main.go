@@ -427,6 +427,9 @@ func newApp(dir string) (*App, error) {
 	if runtime.GOOS == "windows" {
 		mpvRoot = filepath.Join(dir, "managed-tools")
 	}
+	if runtime.GOOS == "darwin" {
+		macToolsRoot = filepath.Join(dir, "tools")
+	}
 	a.state.Folder = filepath.Join(home, "Downloads", "Sail")
 	a.state.MaxConnections = 4
 	a.state.Language = "en"

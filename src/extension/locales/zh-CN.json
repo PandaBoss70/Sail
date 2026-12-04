@@ -2395,5 +2395,13 @@
   "Drop shadow": "阴影",
   "Preview frame: Big Buck Bunny, (c) Blender Foundation, CC BY 3.0 (peach.blender.org)": "预览画面：Big Buck Bunny，(c) Blender Foundation，CC BY 3.0 (peach.blender.org)",
   "Second subtitle language": "第二字幕语言",
-  "Third subtitle language": "第三字幕语言"
+  "Third subtitle language": "第三字幕语言",
+  "Download mpv": "下载 mpv",
+  "Update mpv": "更新 mpv",
+  "Downloading and checking mpv. Keep Sail open.": "正在下载并检查 mpv。请保持 Sail 打开。",
+  "mpv is ready.": "mpv 已就绪。",
+  "Installed with Homebrew": "已通过 Homebrew 安装",
+  "Not installed": "未安装",
+  "Needs macOS 15 or newer, or mpv installed with Homebrew": "需要 macOS 15 或更新版本，或通过 Homebrew 安装的 mpv",
+  "The mpv app did not pass its code signature check and was discarded": "mpv 应用未通过代码签名检查，已丢弃"
 }

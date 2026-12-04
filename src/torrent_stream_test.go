@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
+	"errors"
 	"io"
 	"net/http/httptest"
 	"os"
@@ -197,9 +199,11 @@ func TestWatchTorrentFlow(t *testing.T) {
 	a := testApp(t)
 	a.torrents = e
 	a.host, a.token = "127.0.0.1:1", "tok"
-	oldAvail, oldStart := torrentPlayerAvailable, startTorrentPlayer
-	defer func() { torrentPlayerAvailable, startTorrentPlayer = oldAvail, oldStart }()
+	oldAvail, oldStart, oldEnsure := torrentPlayerAvailable, startTorrentPlayer, mpvEnsure
+	defer func() { torrentPlayerAvailable, startTorrentPlayer, mpvEnsure = oldAvail, oldStart, oldEnsure }()
 	torrentPlayerAvailable = func() bool { return false }
+	// No real download in a test: the first-use install fails as it does offline.
+	mpvEnsure = func(context.Context) error { return errors.New(errMpvMissing) }
 	if err := a.watchTorrent(hash, idx, true, "x"); err == nil || len(e.streams) != 0 {
 		t.Fatal("without a player nothing may start")
 	}

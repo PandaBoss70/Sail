@@ -62,7 +62,7 @@ func trustedToolAssetURL(raw, repo string) bool {
 	return e == nil && u.Scheme == "https" && u.Host == "github.com" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && !strings.Contains(u.EscapedPath(), "%") && !strings.Contains(u.Path, "/../") && !strings.Contains(u.Path, "/./") && strings.HasPrefix(u.Path, "/"+repo+"/releases/download/")
 }
 func stableToolTag(id, tag string) bool {
-	pattern := map[string]string{"yt-dlp": `^20[0-9]{2}\.[0-9]{2}\.[0-9]{2}$`, "deno": `^v[0-9]+\.[0-9]+\.[0-9]+$`, "ffmpeg": `^[0-9]+\.[0-9]+(\.[0-9]+)?$`, "m3u8dl": `^v[0-9]+\.[0-9]+\.[0-9]+(-beta)?$`, "mpv": `^[0-9]{8}$`}[id]
+	pattern := map[string]string{"yt-dlp": `^20[0-9]{2}\.[0-9]{2}\.[0-9]{2}$`, "deno": `^v[0-9]+\.[0-9]+\.[0-9]+$`, "ffmpeg": `^[0-9]+\.[0-9]+(\.[0-9]+)?$`, "m3u8dl": `^v[0-9]+\.[0-9]+\.[0-9]+(-beta)?$`, "mpv": `^[0-9]{8}$`, "mpv-mac": `^v[0-9]+\.[0-9]+\.[0-9]+$`}[id]
 	return pattern != "" && regexp.MustCompile(pattern).MatchString(tag)
 }
 func selectToolReleases(id string, raw []toolProviderRelease) []ToolRelease {
@@ -116,6 +116,18 @@ func fetchToolReleases(ctx context.Context, id string) ([]ToolRelease, error) {
 	if repo == "" {
 		return nil, errors.New("Unknown external tool")
 	}
+	raw, e := fetchToolProviderReleases(ctx, repo)
+	if e != nil {
+		return nil, e
+	}
+	if id == "mpv-mac" {
+		return macMpvReleases(raw), nil
+	}
+	return selectToolReleases(id, raw), nil
+}
+
+// fetchToolProviderReleases reads a provider's GitHub release list (api.github.com only, bounded size and time).
+func fetchToolProviderReleases(ctx context.Context, repo string) ([]toolProviderRelease, error) {
 	req, e := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/repos/"+repo+"/releases?per_page=30", nil)
 	if e != nil {
 		return nil, e
@@ -140,7 +152,7 @@ func fetchToolReleases(ctx context.Context, id string) ([]ToolRelease, error) {
 	if e = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); e != nil {
 		return nil, e
 	}
-	return selectToolReleases(id, raw), nil
+	return raw, nil
 }
 
 type toolProbeBuffer struct{ data bytes.Buffer }
@@ -228,6 +240,12 @@ func localToolStatusesFor(ctx context.Context, rt *VideoToolRuntime) []ToolStatu
 		ms.Version = v
 	} else {
 		ms.Error = "Not installed"
+		if macMpvActive() {
+			// macOS 13-14 without Homebrew's mpv: the official build cannot run, so say what is needed.
+			if _, ok, reason := mpvMacPlayerPath(); !ok && reason != "" {
+				ms.Error = reason
+			}
+		}
 	}
 	return append(out, ms)
 }
@@ -467,7 +485,7 @@ func (a *App) toolsAPI(w http.ResponseWriter, r *http.Request) {
 		progressErr = ""
 		jsonOut(w, map[string]interface{}{"ok": true})
 	case "mpv-install":
-		if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
+		if (runtime.GOOS != "windows" || runtime.GOARCH != "amd64") && runtime.GOOS != "darwin" {
 			http.Error(w, "Managed releases currently target Windows x64", 400)
 			return
 		}
@@ -484,11 +502,14 @@ func (a *App) toolsAPI(w http.ResponseWriter, r *http.Request) {
 		toolProgressEnd("")
 		jsonOut(w, map[string]interface{}{"ok": true})
 	case "releases":
-		if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
+		id := q.ID
+		if runtime.GOOS == "darwin" && id == "mpv" {
+			id = "mpv-mac" // the only tool Sail installs on macOS so far
+		} else if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
 			http.Error(w, "Managed releases currently target Windows x64", 400)
 			return
 		}
-		rs, e := fetchToolReleases(r.Context(), q.ID)
+		rs, e := fetchToolReleases(r.Context(), id)
 		if e != nil {
 			http.Error(w, e.Error(), 400)
 			return

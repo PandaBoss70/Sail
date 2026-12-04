@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"time"
 )
@@ -21,6 +22,12 @@ import (
 
 // mpvRoot is SailData\managed-tools on Windows. Empty means the old loose install in the tools folder.
 var mpvRoot string
+
+// macToolsRoot is <data folder>/tools on macOS (mpv goes in its mpv folder; see mpv_darwin.go). It is set when the
+// engine opens its data folder, never inside Sail.app; empty (tests, other systems) keeps the older lookup.
+var macToolsRoot string
+
+func macMpvActive() bool { return runtime.GOOS == "darwin" && macToolsRoot != "" }
 
 type mpvSelection struct{ ID, Version string }
 
@@ -148,11 +155,26 @@ func mpvPlayerDir() string {
 	if _, ok := mpvRegistryInstalled(); ok {
 		return filepath.Join(mpvRoot, "mpv-player")
 	}
+	if macMpvActive() {
+		// Not beside the binary: that is inside a checked mpv.app, or Homebrew's bin folder.
+		return filepath.Join(macToolsRoot, "mpv", "player")
+	}
 	return filepath.Join(filepath.Dir(mpvPath()), "player")
 }
 
 // mpvCheckBeforeLaunch verifies a registry package before it is started. A legacy loose install is not checked.
 func mpvCheckBeforeLaunch() error {
+	if _, ok := mpvRegistryInstalled(); !ok && macMpvActive() {
+		// macOS: Sail's own copy is checked against its sealed receipt; a Homebrew mpv is the user's own program.
+		if !mpvMacIsInstalledCopy(mpvPath()) {
+			return nil
+		}
+		if e := verifyMacMpv(); e != nil {
+			sailLogC("TOOLS", "mpv check failed: %v", e)
+			return errors.New("The mpv package did not pass its check. Open External tools and install mpv again.")
+		}
+		return nil
+	}
 	if _, ok := mpvRegistryInstalled(); !ok {
 		return nil
 	}

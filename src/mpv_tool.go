@@ -125,6 +125,9 @@ func mpvVersionFile() string { return filepath.Join(filepath.Dir(mpvPath()), "mp
 
 // mpvInstalledVersion is "" when mpv is not installed, and "installed" for a copy without a version note.
 func mpvInstalledVersion() string {
+	if _, ok := mpvRegistryInstalled(); !ok && macMpvActive() {
+		return mpvMacInstalledVersion()
+	}
 	if s, ok := mpvRegistryInstalled(); ok {
 		if _, err := os.Stat(filepath.Join(mpvPackageDir(mpvRoot, s.ID), "mpv.exe")); err == nil {
 			return s.Version
@@ -148,6 +151,9 @@ func installMpv(ctx context.Context, want string, update, appendRow bool) error 
 	defer mpvInstallMu.Unlock()
 	if torrentPlayerAvailable() && !update && want == "" {
 		return nil
+	}
+	if runtime.GOOS == "darwin" {
+		return installMpvDarwin(ctx, want, update)
 	}
 	if runtime.GOOS != "windows" {
 		return errors.New(errMpvMissing)

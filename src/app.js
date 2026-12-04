@@ -671,7 +671,7 @@ function applyMacAvailability(){
   const VIDEO='Video and audio downloads are coming to macOS in a later version.',NA='Not available on macOS yet.';
   // Video & audio and the tool part of External tools exist only for the video tools: one note replaces them. The
   // retained synchronization panel on External tools is about direct files and stays.
-  for(const id of ['media','tools']){const s=el(id);if(!s)continue;const h=s.querySelector(':scope > h1');const n=macNote(s,id+'MacNote',VIDEO,h?h.nextSibling:s.firstChild);for(const c of s.children)if(c!==h&&c!==n&&c.id!=='syncRetainedPanel')macHide(c)}
+  for(const id of ['media','tools']){const s=el(id);if(!s)continue;const h=s.querySelector(':scope > h1');const n=macNote(s,id+'MacNote',VIDEO,h?h.nextSibling:s.firstChild);for(const c of s.children)if(c!==h&&c!==n&&c.id!=='syncRetainedPanel'&&c.id!=='toolsMacPanel')macHide(c)}
   macHide(el('toolsBanner'));
   const auto=el('autoTools');if(auto){const l=auto.closest('label');macHide(l);if(l&&l.nextElementSibling&&l.nextElementSibling.tagName==='P')macHide(l.nextElementSibling)}
   // Video options and file conversion need the video tools; Start with Windows has no macOS counterpart yet.

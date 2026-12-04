@@ -309,6 +309,11 @@ func mpvPath() string {
 	if s, ok := mpvRegistryInstalled(); ok {
 		return filepath.Join(mpvPackageDir(mpvRoot, s.ID), "mpv.exe")
 	}
+	if macMpvActive() {
+		if p, ok, _ := mpvMacPlayerPath(); ok {
+			return p
+		}
+	}
 	if runtime.GOOS == "windows" {
 		return toolPath("mpv.exe")
 	}

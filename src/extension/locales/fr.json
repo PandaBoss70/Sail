@@ -2395,5 +2395,13 @@
   "Drop shadow": "Ombre portée",
   "Preview frame: Big Buck Bunny, (c) Blender Foundation, CC BY 3.0 (peach.blender.org)": "Image d'aperçu : Big Buck Bunny, (c) Blender Foundation, CC BY 3.0 (peach.blender.org)",
   "Second subtitle language": "Deuxième langue des sous-titres",
-  "Third subtitle language": "Troisième langue des sous-titres"
+  "Third subtitle language": "Troisième langue des sous-titres",
+  "Download mpv": "Télécharger mpv",
+  "Update mpv": "Mettre à jour mpv",
+  "Downloading and checking mpv. Keep Sail open.": "Téléchargement et vérification de mpv. Laissez Sail ouvert.",
+  "mpv is ready.": "mpv est prêt.",
+  "Installed with Homebrew": "Installé avec Homebrew",
+  "Not installed": "Non installé",
+  "Needs macOS 15 or newer, or mpv installed with Homebrew": "Nécessite macOS 15 ou plus récent, ou mpv installé avec Homebrew",
+  "The mpv app did not pass its code signature check and was discarded": "L'app mpv n'a pas passé la vérification de sa signature de code et a été écartée"
 }

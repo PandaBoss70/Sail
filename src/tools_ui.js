@@ -31,7 +31,7 @@ el('toolsCheck').onclick=()=>toolsTransaction(async()=>{const d=toolsDraft();awa
 el('toolsDefault').onclick=()=>toolsTransaction(async()=>{await toolsCatalog();toolsRenderChoices(Object.fromEntries(toolAllGroups().map(id=>[id,toolReleases[id][0].Version])));toast(st('Latest stable releases staged. Apply installs and switches the profile.'))});
 el('toolsCancel').onclick=()=>toolsTransaction(async()=>{await toolsRefresh()});
 el('toolsApply').onclick=()=>toolsTransaction(async()=>{if(el('toolsApply').dataset.supported!=='1')throw Error('Managed releases currently target Windows x64');el('toolStatus').textContent=st('Installing verified packages. Keep this window open.');try{const d=toolsDraft(),mv=d.mpv||'';delete d.mpv;const wantMpv=!!mv&&mv!==toolSaved.mpv;await api('tools',{Action:'apply',ExpectedSettingsToken:toolToken,Selection:d,Mpv:wantMpv,MpvVersion:mv});await toolsRefresh();toast(st('External tools applied.'))}finally{el('toolStatus').textContent=''}});
-for(const b of document.querySelectorAll('[data-tab="tools"]'))b.addEventListener('click',()=>toolsTransaction(async()=>{const s=await toolsRefresh();if(s&&(s.tools||[]).some(t=>toolRequired.includes(t.ID)&&t.Error))await toolsLaunchCheck()}));
+for(const b of document.querySelectorAll('[data-tab="tools"]'))b.addEventListener('click',()=>toolsTransaction(async()=>{if(typeof isMacOS==='function'&&isMacOS()){await toolsMacRefresh();return}const s=await toolsRefresh();if(s&&(s.tools||[]).some(t=>toolRequired.includes(t.ID)&&t.Error))await toolsLaunchCheck()}));
 toolsRenderChoices({});
 
 el('toolsRecheck').onclick=()=>toolsTransaction(async()=>{await toolsRefresh();await toolsLaunchCheck(true)});
@@ -129,4 +129,33 @@ function toolVersionIsNewer(a,b){
  const x=String(a).replace(/^v/,'').split('.').map(n=>parseInt(n,10)||0),y=String(b).replace(/^v/,'').split('.').map(n=>parseInt(n,10)||0);
  for(let i=0;i<Math.max(x.length,y.length);i++){const p=x[i]||0,q=y[i]||0;if(p!==q)return p>q}
  return false;
+}
+
+// macOS: the video tools are not ported yet, so External tools lists them as not available and offers only mpv, the
+// player for Watch now and Stream only (the official build, checked against its digest and code signature). A Homebrew
+// mpv is used as it is; on macOS 13-14 without one the row says what is needed.
+const toolsMacNeeds='Needs macOS 15 or newer, or mpv installed with Homebrew';
+async function toolsMacRefresh(){
+ const sec=el('tools');if(!sec)return;
+ let box=el('toolsMacPanel');
+ if(!box){box=document.createElement('div');box.id='toolsMacPanel';box.className='panel';const note=el('toolsMacNote');sec.insertBefore(box,note?note.nextSibling:null)}
+ const s=await api('tools',{Action:'status'});
+ const mp=(s.tools||[]).find(t=>t.ID==='mpv')||{Error:'Not installed'};
+ const brew=mp.Version==='installed';
+ box.replaceChildren(text('h2','',st('Installed versions')));
+ for(const name of ['yt-dlp','Deno','FFmpeg + ffprobe'])box.append(text('p','code',name+': '+st('Not available on macOS yet.')));
+ box.append(text('p','code','mpv: '+(brew?st('Installed with Homebrew')+' ('+mp.Path+')':mp.Version||SailLocale.errorText(mp.Error||'Not installed'))));
+ const status=text('p','meta','');status.id='toolsMacStatus';status.setAttribute('role','status');
+ if(!brew&&mp.Error!==toolsMacNeeds){const actions=text('div','actions','');button(actions,mp.Version?st('Update mpv'):st('Download mpv'),()=>toolsMacInstall(!!mp.Version),'primary');box.append(actions)}
+ box.append(status);
+}
+async function toolsMacInstall(update){
+ if(toolBusy)return;toolBusy=true;
+ const box=el('toolsMacPanel');if(box)box.querySelectorAll('button').forEach(b=>b.disabled=true);
+ const say=t=>{const s=el('toolsMacStatus');if(s)s.textContent=t};
+ say(st('Downloading and checking mpv. Keep Sail open.'));
+ let polling=true;(async()=>{while(polling){try{const v=await api('tools',{Action:'progress'});const m=(v.tools||[]).find(t=>t.id==='mpv');if(polling&&m&&m.state==='downloading'&&m.total>0)say(st('Downloading {v0}%',{v0:Math.min(100,Math.floor(m.done*100/m.total))}));else if(polling&&m&&m.state==='checking')say(st('Downloading and checking mpv. Keep Sail open.'))}catch(e){}await new Promise(r=>setTimeout(r,500))}})();
+ try{await api('tools',{Action:'mpv-install',Update:update,Append:false});polling=false;toast(st('mpv is ready.'))}
+ catch(e){polling=false;toast(SailLocale.errorText(e.message),true)}
+ finally{polling=false;toolBusy=false;try{await toolsMacRefresh()}catch(e){}}
 }
