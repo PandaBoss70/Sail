@@ -1,16 +1,26 @@
 # Sail: install it and connect your browser
 
-For Sail 0.9.0 Beta, Windows 10 and 11, 64-bit. This guide is in English.
+For Sail 0.10.0 Beta, Windows 10 and 11, 64-bit. This guide is in English.
 
 > **Beta, tested on Windows, still waiting for feedback.** Expect some rough edges and please report them (see the end).
 
 ## 1. Get Sail
 
 1. Open the **Releases** page of the Sail repository and open the newest release.
-2. Scroll to **Assets** and click the file ending in `-Portable.zip`.
-3. Optional: `SHA256SUMS.txt` in the same release lists the expected SHA-256 of the ZIP. The Windows command `certutil -hashfile <file> SHA256` prints the value of your file so you can compare.
+2. Scroll to **Assets**. Click the file ending in `-Setup.exe` to install Sail like any Windows program (Option A), or the file ending in `-Portable.zip` to run it from a folder (Option B).
+3. Optional: `SHA256SUMS.txt` in the same release lists the expected SHA-256 of the files. The Windows command `certutil -hashfile <file> SHA256` prints the value of your file so you can compare.
 
-## 2. Install (there is no installer)
+## 2. Install
+
+### Option A: Setup (installer)
+
+1. Run the `-Setup.exe` file. It installs for your Windows user only and needs no administrator rights. Windows SmartScreen may warn about it, see step 4 of Option B.
+2. The wizard shows Welcome, Install folder (you can use **Browse**), Options, Installing and Finish. The default folder is inside your own Programs folder.
+3. Options: add a Desktop shortcut, start Sail when Windows starts, and open magnet links and .torrent files with Sail.
+4. On the last page choose **Start Sail now** and **Finish**.
+5. Sail adds a Start menu entry and an entry in Windows Installed apps with the version. To remove it, uninstall it from Windows Settings; the uninstaller asks if you also want to delete the SailData folder (the default keeps it). Your downloads and settings are not touched by install or update.
+
+### Option B: Portable ZIP
 
 Sail is portable. Installing means extracting it.
 
@@ -22,7 +32,7 @@ Sail is portable. Installing means extracting it.
 6. The first time, Sail shows a message that it needs its video tools (yt-dlp, Deno and FFmpeg). Select **Download tools**. Sail downloads them from their official release pages, checks them against the published checksums and keeps them in `SailData`. This needs an internet connection. Later, Sail checks them each time it starts and offers updates. The **External tools** page shows the versions.
 7. In **Settings**, choose your download folder if you want a different one.
 
-Your data lives in the `SailData` folder next to `Sail.exe`. Sail does not change the registry or startup entries.
+Your data lives in the `SailData` folder next to `Sail.exe`. The Portable version does not change the registry or startup entries; the only exception is the **Start with Windows** option, which adds one startup entry for your Windows account while it is on.
 
 ## 3. Connect your browser (Chrome, Brave, Edge and other Chromium browsers)
 
@@ -71,7 +81,7 @@ Sail keeps the link between restarts. You only need to copy and paste it again i
 - If Sail is closed or not connected, the browser downloads the file normally.
 - A link that needs your sign-in (for example a private download): the extension gives Sail your browser's cookies for that site, Sail asks the site with them and downloads the file itself, following redirects. This works for links sent to Sail for review and for downloads the extension captured. It was tested with local test servers on Linux, not with a real signed-in site on Windows.
 - If the website still refuses Sail's request (HTTP 401, 403, 404 or 410), Sail hands the file back to the browser automatically.
-- Removing downloads (**Remove entry**, **Remove selected entries**, **Clear list**) asks you to choose: remove only the list entries, which keeps every file, or remove the entries and delete files. Deleting asks you to confirm. Sail deletes only the finished file it saved for that download (and only if the file is still the same size) and its own partial and temporary files, and only in the download's own folders. A file that was already there, a file that changed, files Sail kept for review, folders and links are never deleted. Deleted files go straight away and Sail cannot restore them. Running, queued and waiting downloads must be paused or cancelled first. This is in build 6, tested on Linux only.
+- Removing downloads (**Remove entry**, **Remove selected entries**, **Clear list**) asks you to choose: remove only the list entries, which keeps every file, or remove the entries and delete files. Deleting asks you to confirm. Sail deletes only the finished file it saved for that download (and only if the file is still the same size) and its own partial and temporary files, and only in the download's own folders. A file that was already there, a file that changed, files Sail kept for review, folders and links are never deleted. Deleted files go straight away and Sail cannot restore them. Running, queued and waiting downloads must be paused or cancelled first. Beta, tested on Windows, still waiting for feedback.
 - **Return to browser** in Sail sends a waiting download back to the browser by hand.
 - If your browser shows a Save As window for every download, turn off "Ask where to save each file" in the browser's download settings. A Save As window can still appear for a moment.
 - The extension asks to read cookies. It uses them only to pass your browser's sign-in for a download to Sail. Sail keeps them in memory only (they are gone when Sail closes, and at the latest after 24 hours), sends them only to the exact site of that download and not to any other site the link redirects to, and never saves or logs them. Cookies marked SameSite=Strict are left out unless the link was on the same site.
@@ -92,7 +102,7 @@ Sail keeps the link between restarts. You only need to copy and paste it again i
 
 - The easy way: **About**, **Check for updates**, then **Download and install**. Sail restarts into the new version and keeps your `SailData` folder and downloads. After the update, reload the extension on your browser's extensions page (or restart the browser), because the update replaces the `Browser-Extension` folder.
 - By hand: to use a newer build, extract it to a new folder and run it there. To keep your settings, copy your `SailData` folder next to the new `Sail.exe` (this has not been tested).
-- To remove Sail, exit it from the tray icon (right-click, **Exit Sail**), delete the folder, and remove the extension from the extensions page. Downloaded files stay where they are.
+- To remove Sail, uninstall it from Windows Settings (Setup version) or exit it from the tray icon and delete the folder (Portable version), then remove the extension from the extensions page. Downloaded files stay where they are.
 
 ## 7. Report a problem
 

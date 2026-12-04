@@ -41,16 +41,14 @@ Sail is inspired by well-known download managers. It is built with the help of A
 
 ## What it does
 
+![Sail Player: main playback, subtitles, audio, speed, aspect ratio, More menu, next and previous episode cards, hidden controls](docs/images/sail-player-0.10.0-all-screens.png)
+
 | | |
 |---|---|
 | Faster downloads | Several connections per file, resume after pause or a lost connection, and automatic retry. |
 | Browser takeover | The extension sends a browser download to Sail and cancels the browser's own copy, so the file opens only in Sail. When Sail is not connected, your browser downloads normally. |
 | Video and audio | Save video or audio from many sites, with a short and clear quality choice. The file goes directly to the folder you choose. |
 | Playlists | Load a playlist link, tick the videos you want and choose one quality for all, audio only for all, or a quality for each. One window and one notification when the whole playlist is done. |
-| Torrents | Add magnet links and .torrent files, choose files, see peers with country flags, edit trackers, set speed limits, a queue and a watch folder. The browser extension can send magnet and .torrent links to Sail. You can switch the tab off in Settings. Added in 0.9.0 Beta build 1. |
-| Watch now and Stream only | Play a video from a torrent while it downloads, in the free mpv player (downloaded for you the first time, checked against its SHA-256). Stream only uses a private cache, uploads nothing and asks whether to keep or delete the video when you close the player. |
-| Subtitles | Search SubSource, SubDL and OpenSubtitles with your own free keys (stored encrypted on your computer, never included with Sail). Up to three languages, and a Subtitle look page for font, size, colors, outline, box and shadow. |
-| Player keys | Space pause, F full screen, Left/Right skip 10 s (Shift 15 s), A aspect ratio, N next episode, T subtitle list, U more online subtitles, Ctrl+arrows to move and resize subtitles, and keys for brightness, contrast and saturation. |
 | Right-click menus | Right-click works across the program: downloads, queues, text fields, selected text and more. |
 | Queues and schedules | Queues, start times, speed limits and a daily quota. |
 | Categories | Sort files by type into folders you choose. |
@@ -59,6 +57,12 @@ Sail is inspired by well-known download managers. It is built with the help of A
 | Separate windows | Quality choice, progress and completion open in their own small windows, like the download managers you know. |
 | Your language | Arabic, English, German, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese. Arabic is fully right-to-left. |
 | Updates | Check for updates in About, an automatic check when Sail starts (you can turn it off), and Download and install to update from inside the program. After an update, reload the browser extension. |
+| Torrents and streaming | Magnet links and .torrent files, with Watch now and Stream only (not saved). A clear message when no peers are found. Peers and trackers can see your IP address; a VPN can help. |
+| The Sail Player | Its own player skin: seek bar showing what has downloaded, previous and next video cards, subtitle panel, skip that speeds up, keys and a button that hides every control. |
+| The wide card before the player | Press Watch now and a wide window opens at once with the title's big backdrop and logo and one live status line (getting torrent info, connecting to peers, downloading the start of the video with a percentage). It closes by itself when the player opens. |
+| Movie and series info | Poster, plot, rating and cast for what you add, and a picture, title and summary for every episode, from nine sources working together. |
+| Subtitles | SubSource, SubDL and OpenSubtitles with your own free keys, in the languages you choose, in a list that keeps filling while you watch. |
+| Setup version | A Setup wizard next to the Portable ZIP. Installs for your user only, no admin needed. |
 | Start with Windows | An optional switch in Settings. It is off by default. |
 | Portable | Extract and run. Your data stays in the `SailData` folder next to `Sail.exe`. By default nothing is written to the registry or startup entries; only if you turn on Start with Windows, one startup entry is added for your Windows account. |
 
@@ -73,20 +77,6 @@ Sail is inspired by well-known download managers. It is built with the help of A
 | ![Queues](docs/screenshots/queues.png) | ![Browser connection](docs/screenshots/browser.png) |
 | **Queues** | **Browser connection** |
 
-**Torrents, Watch now and the player**
-
-| | |
-|---|---|
-| ![Torrents tab](docs/screenshots/torrents.png) | ![Add torrent](docs/screenshots/torrent-add.png) |
-| **Torrents tab** | **Add torrent** |
-| ![Edit trackers](docs/screenshots/torrent-trackers.png) | ![Torrents and Streaming settings](docs/screenshots/torrent-settings.png) |
-| **Edit trackers** | **Settings, Torrents & Streaming** |
-| ![Subtitle services and languages](docs/screenshots/torrent-subtitles.png) | ![Subtitle look](docs/screenshots/subtitle-look.png) |
-| **Subtitles** | **Subtitle look** |
-| ![Player with two subtitles](docs/screenshots/player-subtitles.png) | ![Player subtitle list](docs/screenshots/player-menu.png) |
-| **The player (mpv)** | **Subtitle list (press T)** |
-
-Screenshots show sample data for the 0.9.0 Beta build 1 (a pre-release), so file names and folders on your screen will differ. The movie frame is from Big Buck Bunny, (c) Blender Foundation, CC BY 3.0.
 
 ## Download
 
@@ -96,9 +86,9 @@ New to GitHub? Click the Windows link below to open the Releases page, open the 
 
 | System | Status |
 |---|---|
-| [Windows 10 and 11, 64-bit](https://github.com/PandaBoss70/Sail/releases) | [Available (portable ZIP): open the Releases page](https://github.com/PandaBoss70/Sail/releases) |
+| [Windows 10 and 11, 64-bit](https://github.com/PandaBoss70/Sail/releases) | [Available (Setup installer or portable ZIP): open the Releases page](https://github.com/PandaBoss70/Sail/releases) |
 | Windows 32-bit and ARM64 | Coming later |
-| [macOS 13 or newer (Apple Silicon and Intel)](https://github.com/PandaBoss70/Sail/releases/tag/v0.8.2-beta.2) | [Available (DMG file): download Sail-0.8.2-beta.2-mac.dmg](https://github.com/PandaBoss70/Sail/releases/download/v0.8.2-beta.2/Sail-0.8.2-beta.2-mac.dmg) |
+| macOS | Available separately, made by Mohamed Elmorsy. Some features are not on Mac yet. See the Releases page. |
 | Linux | Coming later. We need developers, see below. |
 
 Check your download against `SHA256SUMS.txt` from the same release.
@@ -108,7 +98,7 @@ Check your download against `SHA256SUMS.txt` from the same release.
 1. Extract the archive to a new folder, for example `D:\Sail` (not inside Program Files).
 2. Run `Sail.exe`.
 3. Windows SmartScreen may show "Windows protected your PC". SmartScreen judges how widely a file has been downloaded, and a new app has no history yet, so this can happen even to safe software. Select **More info**, then **Run anyway**. You can compare the file with `SHA256SUMS.txt`, and the code is in this repository. If Smart App Control is turned on in Windows, it can block unsigned apps with no "Run anyway" button. In that case Sail will not start until you turn Smart App Control off, which Windows does not let you turn back on without a reset. Only do that if you accept the risk. See Microsoft's page on [SmartScreen reputation](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation).
-4. Sail does not include its video tools. On first start it shows a message with a **Download tools** button (yt-dlp, Deno and FFmpeg, from their official release pages, checked against published checksums). It needs an internet connection. Direct file downloads work without them. Every time Sail starts it checks the tools again and tells you if one is missing or has a newer version.
+4. Sail does not include its video tools. On first start it shows a message with a **Download tools** button (yt-dlp, Deno, FFmpeg and mpv, from their official release pages, checked against published checksums). It needs an internet connection. Direct file downloads work without them. Every time Sail starts it checks the tools again and tells you if one is missing or has a newer version.
 5. If a message about WebView2 appears, it refers to a Microsoft component present on most Windows 10 and 11 systems. Please send us a screenshot.
 
 To remove Sail, exit it from the tray icon and delete the folder. Downloaded files stay where they are.
@@ -138,10 +128,10 @@ Sail is built for free, for people. We want it to be a community and, if you lik
 
 We have been working on Sail since the start of November. Sail is an independent passion project, and we're looking for developers to help it grow. Sail still has a lot of work ahead, and we say so openly. Here is where help matters most:
 
-- **macOS version.** The first Beta is out, built by [@morsyv](https://github.com/morsyv). We still need developers and testers who know macOS.
+- **macOS features.** The Mac version exists, made by Mohamed Elmorsy. Developers who know macOS can help bring the missing features there.
 - **Linux version.**
 - **Windows 32-bit and ARM64 builds**, and testing on real machines.
-- **Torrent support** (in 0.9.0 Beta build 1, a pre-release, waiting for feedback on Windows) and **faster video downloads**.
+- **Faster video downloads**, and tests of **Torrents** on real Windows machines (Watch now and Stream only use mpv, which Sail downloads the first time you need it).
 - **Translations.** Our Arabic and other languages deserve a second pair of eyes.
 - **Tests on Windows.** Every report helps.
 
@@ -151,7 +141,6 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) to start. Join the Sail community on Dis
 
 A short look at where we are going: [ROADMAP.md](ROADMAP.md). It is a direction, not a promise of dates.
 
-[![Sail roadmap progress](assets/roadmap-progress.svg)](ROADMAP.md)
 
 ## FAQ
 
@@ -170,6 +159,9 @@ The browser downloads it normally. Sail only takes over when the extension is co
 **Which sites can it save video from?**
 The sites supported by [yt-dlp](https://github.com/yt-dlp/yt-dlp), which ships with Sail. Please download only content you have the right to download.
 
+**Can people see my IP address when I use torrents?**
+Yes. That is how torrents work: the other peers and the trackers you connect to can see your IP address, and Sail has to connect to them to download or share. Sail does not look up your IP address on any website. A VPN may hide your address from them, but Sail cannot check that your VPN works, so do not count on it for privacy. Torrents are still a test feature.
+
 **Where is my data?**
 In the `SailData` folder next to `Sail.exe`. Delete the folder and it is gone.
 
@@ -183,23 +175,19 @@ They are not ready yet (for example VirusTotal checks, proxy sign-in, closing or
 
 Sail is made by **PandaBoss70**, with help from everyone who tests and contributes. Sail stands on the work of other people, and we thank every one of them.
 
-The Mac version of Sail is by [@morsyv](https://github.com/morsyv) (Morsy). Thank you, Morsy!
-
 **Programs Sail downloads for you** (they are not part of the Sail ZIP; Sail fetches them from their own release pages on your request, and each keeps its own license):
 
 | Project | What Sail uses it for | License |
 |---|---|---|
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Finding and downloading video and audio | [Unlicense](https://github.com/yt-dlp/yt-dlp/blob/master/LICENSE) |
 | [FFmpeg](https://ffmpeg.org) (win64 build from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), released at [GyanD/codexffmpeg](https://github.com/GyanD/codexffmpeg)) | Merging and converting media | [GPL v3 build, see FFmpeg legal](https://ffmpeg.org/legal.html) |
-| [mpv](https://mpv.io) (Windows x64 build by [shinchiro](https://github.com/shinchiro/mpv-winbuild-cmake)) | Video player for Watch now and Stream only. Downloaded the first time you use it; only mpv.exe is kept | GNU GPL (see [THIRD_PARTY.md](THIRD_PARTY.md)) |
 | [Deno](https://deno.com) | JavaScript runtime that yt-dlp needs for some sites | [MIT](https://github.com/denoland/deno/blob/main/LICENSE.md) |
+| [mpv](https://mpv.io) (Windows x64 build by [shinchiro](https://github.com/shinchiro/mpv-winbuild-cmake)) | Video player for Watch now and Stream only in the Torrents tab | [GNU GPL, v3 or later as built](https://github.com/shinchiro/mpv-winbuild-cmake) (mpv is GPLv2 or later; the build includes FFmpeg built with `--enable-gpl --enable-version3`). Source: [mpv](https://github.com/mpv-player/mpv) and the build scripts linked here |
 
 **Libraries and assets built into Sail:**
 
 | Project | What Sail uses it for | License |
 |---|---|---|
-| [anacrolix/torrent](https://github.com/anacrolix/torrent) and its libraries | BitTorrent engine for the Torrents tab | MPL-2.0 and others, see [THIRD_PARTY.md](THIRD_PARTY.md) |
-| [DB-IP.com IP to Country Lite](https://db-ip.com) | Country flags of torrent peers, looked up on this computer only | CC BY 4.0 |
 | [Lucide](https://lucide.dev) | Icons | [ISC](https://lucide.dev/license) |
 | [go-webview2](https://github.com/jchv/go-webview2) | Showing the Sail window with Microsoft Edge WebView2 (a modified copy is in `src/third_party/`) | [MIT](https://github.com/jchv/go-webview2/blob/master/LICENSE) |
 | [go-winloader](https://github.com/jchv/go-winloader) | Loading the WebView2 loader on Windows | [ISC](https://github.com/jchv/go-winloader/blob/master/LICENSE.md) |
