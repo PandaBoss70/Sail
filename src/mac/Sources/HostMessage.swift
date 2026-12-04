@@ -1,13 +1,16 @@
 import Foundation
 
-// One message from the engine. Mirrors hostMessage in src/host_channel.go: every field is a string and every field
-// but op is left out when empty.
+// One message from the engine. Mirrors hostMessage in src/host_channel.go: every field but op is left out when empty.
+// on is set by "assoc" (Sail should open magnet links and .torrent files, or give them back), pid by "front" (the
+// player process to bring forward).
 struct HostMessage: Decodable, Equatable {
     let op: String
     let url: String?
     let kind: String?
     let title: String?
     let body: String?
+    var on: Bool? = nil
+    var pid: Int? = nil
 }
 
 // The engine writes "@sail-host " followed by one JSON object on a line. Every other line (banner, logs) is not for

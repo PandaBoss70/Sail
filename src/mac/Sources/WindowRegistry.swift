@@ -5,7 +5,7 @@ import AppKit
 @MainActor
 final class WindowRegistry: WebWindowOwner {
     static let mainKey = "main"
-    static let kinds = ["preflight", "progress", "quality", "complete", "playlistdone"]
+    static let kinds = ["preflight", "progress", "quality", "complete", "playlistdone", "torrentadd"]
 
     private(set) var mainAddress: URL?
     private(set) var enginePort: Int?
@@ -46,6 +46,7 @@ final class WindowRegistry: WebWindowOwner {
         case "quality": size = NSSize(width: 780, height: 760)
         case "complete": size = NSSize(width: 700, height: 560)
         case "playlistdone": size = NSSize(width: 700, height: 620)
+        case "torrentadd": size = NSSize(width: 700, height: 760)
         default: size = NSSize(width: 700, height: 700)
         }
         if let visible {

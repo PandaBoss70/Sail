@@ -20,6 +20,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // replayed in order once the main window is set up.
     private var pendingBeforeReady: [HostMessage] = []
     private var quitting = false
+    // Magnet links and .torrent files macOS asked Sail to open, held until the engine is ready.
+    private var links = LinkRouter()
+    private let association = HandlerAssociation()
+    // The Sail already running that this process hands over to while it quits quietly.
+    private var handoff: URL?
     private var waitingForEngine = false
     private var dataDir = URL(fileURLWithPath: NSHomeDirectory())
 
@@ -49,15 +54,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Brings the running Sail forward and ends this process without an alert. Opening the running app's own bundle asks
     // Launch Services to reopen it (its applicationShouldHandleReopen shows the main window, even when that was closed to
     // the menu bar); it sends no Apple Event of ours, so no Automation permission is involved.
+    // Magnet links and .torrent files this process was opened with go to the running Sail the same way.
     private func quitQuietly(showing other: NSRunningApplication?) {
         quitting = true
         if let other {
             if let url = other.bundleURL {
+                handoff = url
                 let config = NSWorkspace.OpenConfiguration()
                 config.activates = true
-                NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
+                let done: @Sendable (NSRunningApplication?, Error?) -> Void = { _, error in
                     if let error { NSLog("Sail: could not bring the running Sail forward: %@", String(describing: error)) }
                     onMainRunLoop { NSApp.terminate(nil) }
+                }
+                let queued = links.queuedURLs
+                links.dropQueued()
+                if queued.isEmpty {
+                    NSWorkspace.shared.openApplication(at: url, configuration: config, completionHandler: done)
+                } else {
+                    NSWorkspace.shared.open(queued, withApplicationAt: url, configuration: config, completionHandler: done)
                 }
                 return
             }
@@ -94,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func startEngine() {
+        association.onState = { [weak self] line in self?.engine?.send(line) }
         do {
             dataDir = try Self.resolveDataDir()
             let e = EngineProcess(executable: Self.enginePath(), dataDir: dataDir)
@@ -131,6 +146,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 pendingBeforeReady = []
                 pending.forEach(handle)
             }
+            // The engine reads stdin from now on: who opens magnet links and .torrent files, then the links that came
+            // in while it was starting.
+            engine?.send(association.stateLine())
+            for line in links.becomeReady() { engine?.send(line) }
         case "open", "notify":
             guard ready else {
                 pendingBeforeReady.append(m)
@@ -144,8 +163,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             registry.open(kind: kind, url: url, title: m.title ?? "Sail")
         case "raise":
             registry.showMain()
+        case "assoc":
+            guard let on = m.on else { return }
+            association.request(on: on)
+        case "front":
+            guard let pid = m.pid, pid > 0 else { return }
+            bringToFront(pid: pid_t(clamping: pid))
         default:
             NSLog("Sail: unknown host op %@", m.op)
+        }
+    }
+
+    // The player the engine started, brought forward over Sail's own windows.
+    private func bringToFront(pid: pid_t) {
+        guard let player = NSRunningApplication(processIdentifier: pid) else {
+            NSLog("Sail: no app with process id %d to bring forward", pid)
+            return
+        }
+        if #available(macOS 14, *) {
+            NSApp.yieldActivation(to: player)
+            player.activate(from: NSRunningApplication.current, options: [.activateAllWindows])
+        } else {
+            player.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+        }
+    }
+
+    // MARK: Opened links and files
+
+    // Magnet links and .torrent files (also the ones Sail was launched to open, which can arrive before the engine
+    // is started); anything else is ignored.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if quitting {
+            if let handoff {
+                NSWorkspace.shared.open(urls, withApplicationAt: handoff, configuration: NSWorkspace.OpenConfiguration())
+            }
+            return
+        }
+        for url in urls {
+            guard LinkRouter.line(for: url) != nil else {
+                NSLog("Sail: not a magnet link or a usable .torrent file: %@",
+                      url.isFileURL ? url.lastPathComponent : String(url.absoluteString.prefix(60)))
+                continue
+            }
+            for line in links.route(url) { engine?.send(line) }
         }
     }
 

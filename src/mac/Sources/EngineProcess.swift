@@ -17,6 +17,7 @@ final class EngineProcess: @unchecked Sendable {
     private let stdinPipe = Pipe()
     private let stdoutPipe = Pipe()
     private let exited = DispatchGroup()
+    private let writeLock = NSLock() // one line at a time on the engine's stdin
     private var lines = LineBuffer() // used only by the stdout handler, which runs serially
 
     init(executable: URL, dataDir: URL) {
@@ -80,10 +81,17 @@ final class EngineProcess: @unchecked Sendable {
 
     // Asks the engine to stop. A write to an engine that already ended fails quietly (SIGPIPE is ignored in main).
     func requestQuit() {
+        send("quit")
+    }
+
+    // Writes one line (no newline in it) to the engine's stdin. Lines from any thread never interleave.
+    func send(_ line: String) {
+        writeLock.lock()
+        defer { writeLock.unlock() }
         do {
-            try stdinPipe.fileHandleForWriting.write(contentsOf: Data("quit\n".utf8))
+            try stdinPipe.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
         } catch {
-            NSLog("Sail: could not send quit to the engine: %@", String(describing: error))
+            NSLog("Sail: could not write to the engine (%@): %@", String(line.prefix(40)), String(describing: error))
         }
     }
 

@@ -1,6 +1,6 @@
-// Checks the host line parser (src/mac/Sources/HostMessage.swift) and the window-closing rules of JobWatch.swift.
-// Run from the repository root:
-//   swiftc -parse-as-library src/mac/Sources/HostMessage.swift src/mac/Sources/JobWatch.swift src/mac/Tests/parse_test.swift -o /tmp/sail-parse-test && /tmp/sail-parse-test
+// Checks the host line parser (src/mac/Sources/HostMessage.swift), the window-closing rules of JobWatch.swift and the
+// link lines of LinkRouter.swift. Run from the repository root:
+//   swiftc -parse-as-library src/mac/Sources/HostMessage.swift src/mac/Sources/JobWatch.swift src/mac/Sources/LinkRouter.swift src/mac/Tests/parse_test.swift -o /tmp/sail-parse-test && /tmp/sail-parse-test
 // Prints OK, or the failed checks and exits 1.
 import Foundation
 
@@ -22,6 +22,15 @@ struct ParseTest {
         // Fields the engine leaves out when empty.
         check(HostLine.parse(#"@sail-host {"op":"raise"}"#) == .message(HostMessage(op: "raise", url: nil, kind: nil, title: nil, body: nil)),
               "raise line")
+
+        // assoc and front, exactly as src/torrent_assoc_darwin.go and src/player_front_darwin.go write them.
+        check(HostLine.parse(#"@sail-host {"op":"assoc","on":true}"#) == .message(HostMessage(op: "assoc", url: nil, kind: nil, title: nil, body: nil, on: true)),
+              "assoc on")
+        check(HostLine.parse(#"@sail-host {"op":"assoc","on":false}"#) == .message(HostMessage(op: "assoc", url: nil, kind: nil, title: nil, body: nil, on: false)),
+              "assoc off")
+        check(HostLine.parse(#"@sail-host {"op":"front","pid":4321}"#) == .message(HostMessage(op: "front", url: nil, kind: nil, title: nil, body: nil, pid: 4321)),
+              "front pid")
+        if case .malformed = HostLine.parse(#"@sail-host {"op":"front","pid":"12"}"#) {} else { failures.append("pid must be a number") }
 
         // Banner and log lines are not for the host.
         check(HostLine.parse("Sail 1.2.3 (development build)") == .other, "banner line ignored")
@@ -62,6 +71,54 @@ struct ParseTest {
         check(JobWatch.fragmentValue(watched, kind: "progress") == "a b/c", "fragment id decoded like url.QueryEscape")
         check(JobWatch.base(of: watched) == "http://127.0.0.1:5000/tok/", "base address")
         check(JobWatch(windowURL: watched, kind: "quality", onDone: {}) == nil, "only preflight and progress are watched")
+
+        // LinkRouter: what macOS opens becomes a "link" line for the engine, held until ready.
+        let magnet = URL(string: "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=a%20b")!
+        let anyFile: (URL) -> Bool = { _ in true }
+        check(LinkRouter.line(for: magnet, isTorrentFile: anyFile)
+                == #"link {"url":"magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=a%20b"}"#, "magnet line")
+        check(LinkRouter.line(for: URL(string: "MAGNET:?xt=urn:btih:00")!, isTorrentFile: anyFile) != nil, "scheme case ignored")
+        check(LinkRouter.line(for: URL(string: "magnet:xt=urn:btih:00")!, isTorrentFile: anyFile) == nil, "magnet without ?")
+        check(LinkRouter.line(for: URL(string: "https://example.com/a.torrent")!, isTorrentFile: anyFile) == nil, "web URL dropped")
+        check(LinkRouter.line(for: URL(string: "file:///x.torrent")!, isTorrentFile: anyFile) == #"link {"path":"/x.torrent"}"#,
+              "torrent file line")
+        check(LinkRouter.line(for: URL(string: "file:///A%20b/X.TORRENT")!, isTorrentFile: anyFile) == #"link {"path":"/A b/X.TORRENT"}"#,
+              "torrent file path decoded, extension case ignored")
+        check(LinkRouter.line(for: URL(string: "file:///x.pdf")!, isTorrentFile: anyFile) == nil, "pdf dropped")
+        check(LinkRouter.line(for: URL(string: "file:///x.torrent")!, isTorrentFile: { _ in false }) == nil, "not a usable file")
+        check(LinkRouter.line(for: URL(fileURLWithPath: "/a\"quote\".torrent"), isTorrentFile: anyFile)
+                == #"link {"path":"/a\"quote\".torrent"}"#, "path JSON-escaped")
+
+        // The real file check: a regular, non-empty file of at most 10 MiB, links followed; a folder is not one.
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("sail-parse-test-\(getpid())")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let small = dir.appendingPathComponent("s.torrent"), empty = dir.appendingPathComponent("e.torrent")
+        let big = dir.appendingPathComponent("b.torrent"), folder = dir.appendingPathComponent("f.torrent")
+        let link = dir.appendingPathComponent("l.torrent")
+        FileManager.default.createFile(atPath: small.path, contents: Data("d4:infoe".utf8))
+        FileManager.default.createFile(atPath: empty.path, contents: Data())
+        FileManager.default.createFile(atPath: big.path, contents: Data(count: LinkRouter.maxTorrentBytes + 1))
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: small)
+        check(LinkRouter.isSmallRegularFile(small), "small torrent accepted")
+        check(!LinkRouter.isSmallRegularFile(empty), "empty file refused")
+        check(!LinkRouter.isSmallRegularFile(big), "file over 10 MiB refused")
+        check(!LinkRouter.isSmallRegularFile(folder), "folder refused")
+        check(LinkRouter.isSmallRegularFile(link), "link to a torrent accepted")
+        check(!LinkRouter.isSmallRegularFile(dir.appendingPathComponent("missing.torrent")), "missing file refused")
+        check(LinkRouter.line(for: small) == "link " + #"{"path":""# + small.path + #""}"#, "default file check")
+
+        // Queued before ready, flushed in order, then straight through.
+        var router = LinkRouter()
+        check(router.route(magnet, isTorrentFile: anyFile).isEmpty, "held before ready")
+        check(router.route(URL(string: "file:///x.pdf")!, isTorrentFile: anyFile).isEmpty, "pdf not queued")
+        check(router.route(URL(string: "file:///x.torrent")!, isTorrentFile: anyFile).isEmpty, "file held before ready")
+        check(router.queuedURLs == [magnet, URL(string: "file:///x.torrent")!], "queued URLs in order")
+        let flushed = router.becomeReady()
+        check(flushed == [LinkRouter.line(for: magnet)!, #"link {"path":"/x.torrent"}"#], "flushed in order")
+        check(router.queuedURLs.isEmpty && router.becomeReady().isEmpty, "queue empty after flush")
+        check(router.route(magnet) == [LinkRouter.line(for: magnet)!], "sent at once after ready")
 
         if failures.isEmpty {
             print("OK")
