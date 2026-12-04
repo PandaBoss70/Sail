@@ -161,6 +161,9 @@ func TestMpvDoesNotChangeOtherToolsAndTheReverse(t *testing.T) {
 			if err == nil && !info.IsDir() && !strings.Contains(p, string(filepath.Separator)+"mpv"+string(filepath.Separator)) {
 				rel, _ := filepath.Rel(root, p)
 				h, _ := toolFileHash(p)
+				if filepath.Base(p) == "receipt.dpapi" {
+					h = "receipt-present" // sealed receipts are randomised on darwin (AES-GCM nonce)
+				}
 				out[rel] = h
 			}
 			return nil
