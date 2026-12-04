@@ -8,6 +8,8 @@ struct LinkRouter {
     static let maxTorrentBytes = 10 << 20
     // hostMaxLine in src/host_channel.go; a longer line is skipped by the engine.
     static let maxLineBytes = 1 << 20
+    // The engine's cap on a magnet link (src/torrent_api.go and src/torrent_assoc.go): a longer one is never added.
+    static let maxMagnetBytes = 8192
 
     private(set) var ready = false
     private var queued: [(url: URL, line: String)] = []
@@ -16,7 +18,7 @@ struct LinkRouter {
     var queuedURLs: [URL] { queued.map(\.url) }
 
     // The stdin line for an opened URL, or nil when it is not one Sail takes: a magnet link ("magnet:?…") becomes
-    // link {"url":…}, a file URL of a regular .torrent file of at most 10 MiB becomes link {"path":…}.
+    // link {"url":…} (at most maxMagnetBytes long, as the engine requires), a file URL of a regular .torrent file of at most 10 MiB becomes link {"path":…}.
     static func line(for url: URL, isTorrentFile: (URL) -> Bool = LinkRouter.isSmallRegularFile) -> String? {
         let line: String?
         if url.isFileURL {
@@ -25,6 +27,10 @@ struct LinkRouter {
         } else {
             let s = url.absoluteString
             guard s.lowercased().hasPrefix("magnet:?") else { return nil }
+            guard s.utf8.count <= maxMagnetBytes else {
+                NSLog("Sail: dropped a magnet link of %d bytes (the limit is %d)", s.utf8.count, maxMagnetBytes)
+                return nil
+            }
             line = encode(key: "url", value: s)
         }
         guard let line, line.utf8.count < maxLineBytes else { return nil }

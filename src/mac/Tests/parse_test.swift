@@ -79,6 +79,16 @@ struct ParseTest {
                 == #"link {"url":"magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn=a%20b"}"#, "magnet line")
         check(LinkRouter.line(for: URL(string: "MAGNET:?xt=urn:btih:00")!, isTorrentFile: anyFile) != nil, "scheme case ignored")
         check(LinkRouter.line(for: URL(string: "magnet:xt=urn:btih:00")!, isTorrentFile: anyFile) == nil, "magnet without ?")
+        // The engine's 8192-byte cap on a magnet link holds in the host too: one byte over is dropped.
+        let base = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&dn="
+        let atCap = URL(string: base + String(repeating: "a", count: LinkRouter.maxMagnetBytes - base.utf8.count))!
+        let overCap = URL(string: base + String(repeating: "a", count: LinkRouter.maxMagnetBytes - base.utf8.count + 1))!
+        check(LinkRouter.maxMagnetBytes == 8192, "magnet cap matches the engine")
+        check(LinkRouter.line(for: atCap, isTorrentFile: anyFile) != nil, "magnet of 8192 bytes kept")
+        check(LinkRouter.line(for: overCap, isTorrentFile: anyFile) == nil, "magnet over 8192 bytes dropped")
+        var capRouter = LinkRouter()
+        check(capRouter.route(overCap, isTorrentFile: anyFile) == nil, "long magnet not queued")
+        check(capRouter.queuedURLs.isEmpty, "nothing queued for a long magnet")
         check(LinkRouter.line(for: URL(string: "https://example.com/a.torrent")!, isTorrentFile: anyFile) == nil, "web URL dropped")
         check(LinkRouter.line(for: URL(string: "file:///x.torrent")!, isTorrentFile: anyFile) == #"link {"path":"/x.torrent"}"#,
               "torrent file line")
