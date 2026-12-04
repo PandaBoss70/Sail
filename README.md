@@ -99,7 +99,7 @@ New to GitHub? Click the Windows link below to open the Releases page, open the 
 |---|---|
 | [Windows 10 and 11, 64-bit](https://github.com/PandaBoss70/Sail/releases) | [Available (portable ZIP): open the Releases page](https://github.com/PandaBoss70/Sail/releases) |
 | Windows 32-bit and ARM64 | Coming later |
-| [macOS 13 or newer (Apple Silicon and Intel)](https://github.com/PandaBoss70/Sail/releases/tag/v0.8.2-beta.2) | [Available (DMG file): download Sail-0.8.2-beta.2-mac.dmg](https://github.com/PandaBoss70/Sail/releases/download/v0.8.2-beta.2/Sail-0.8.2-beta.2-mac.dmg). Some features are missing, see below. |
+| [macOS 13 or newer (Apple Silicon and Intel)](https://github.com/PandaBoss70/Sail/releases/tag/mac-v0.9.0-beta.1) | [Available (DMG file): download Sail-0.9.0-beta.1-mac.dmg](https://github.com/PandaBoss70/Sail/releases/download/mac-v0.9.0-beta.1/Sail-0.9.0-beta.1-mac.dmg). Some features are missing, see below. |
 | Linux | Coming later. We need developers, see below. |
 
 Check your download against `SHA256SUMS.txt` from the same release. For the Mac, use the `.sha256` file attached to the release next to the DMG.
