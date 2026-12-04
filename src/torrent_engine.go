@@ -495,9 +495,11 @@ func (e *torrentEngine) Start(hash string, skip map[int]bool, dir string) error 
 		}
 		e.dirs[hash] = dir
 	}
+	wasPending := e.pending[hash]
 	delete(e.pending, hash)
-	if torrentNoReplace {
+	if torrentNoReplace && wasPending && !e.paused[hash] {
 		// macOS: the torrent was held while it was looked at (Inspect) or its files were checked (StartPlaced).
+		// One that is already in the list and paused stays as paused left it.
 		e.releaseTorrentDataLocked(hash, t)
 	}
 	e.applyTrackerList(t)
