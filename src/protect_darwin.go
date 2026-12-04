@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -13,6 +14,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 )
 
 // macOS local protection: AES-256-GCM with a random key kept in the login
@@ -23,19 +25,26 @@ const macProtectMagic = "SAILMAC1"
 const macProtectAccount = "local-protect"
 
 // macProtectService is the Keychain service name. Tests may override it.
-var macProtectService = "io.github.pandaboss70.sail.local-protect"
+var macProtectService = "io.github.pandaboss70.sail"
 
 // keychainExecArgs is the exact argv given to /usr/bin/security. Commands
 // (including the key) travel on stdin so they never appear in process args.
 var keychainExecArgs = []string{"-i"}
 
+// macProtectTimeout bounds each Keychain call so an ignored prompt or a hung
+// security process cannot block callers forever. Tests may shorten it.
+var macProtectTimeout = 90 * time.Second
+
 // keychainRun feeds stdin to `/usr/bin/security -i` and returns stdout.
-var keychainRun = func(stdin string) (string, error) {
-	cmd := exec.Command("/usr/bin/security", keychainExecArgs...)
+var keychainRun = func(ctx context.Context, stdin string) (string, error) {
+	cmd := exec.CommandContext(ctx, "/usr/bin/security", keychainExecArgs...)
 	cmd.Stdin = strings.NewReader(stdin)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return "", fmt.Errorf("keychain timed out: %w", ctx.Err())
+		}
 		msg := strings.TrimSpace(errb.String())
 		if msg == "" {
 			msg = err.Error()
@@ -62,26 +71,42 @@ func macProtectKey() ([]byte, error) {
 	if macKeyCache != nil {
 		return macKeyCache, nil
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), macProtectTimeout)
+	defer cancel()
 	find := fmt.Sprintf("find-generic-password -s %q -a %q -w\n", macProtectService, macProtectAccount)
-	out, err := keychainRun(find)
-	if err == nil {
+	readKey := func() ([]byte, error) {
+		out, err := keychainRun(ctx, find)
+		if err != nil {
+			return nil, err
+		}
 		key, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(out))
 		if derr != nil || len(key) != 32 {
 			return nil, errors.New("keychain protection key is malformed")
 		}
+		return key, nil
+	}
+	key, err := readKey()
+	if err == nil {
 		macKeyCache = key
 		return key, nil
 	}
 	if !strings.Contains(err.Error(), "could not be found") {
 		return nil, fmt.Errorf("keychain unavailable: %w", err)
 	}
-	key := make([]byte, 32)
+	key = make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	add := fmt.Sprintf("add-generic-password -s %q -a %q -w %s -U\n",
+	add := fmt.Sprintf("add-generic-password -s %q -a %q -w %s\n",
 		macProtectService, macProtectAccount, base64.StdEncoding.EncodeToString(key))
-	if _, err := keychainRun(add); err != nil {
+	if _, err := keychainRun(ctx, add); err != nil {
+		if strings.Contains(err.Error(), "already exists") {
+			// Another process created the key first: use theirs.
+			if k, rerr := readKey(); rerr == nil {
+				macKeyCache = k
+				return k, nil
+			}
+		}
 		return nil, fmt.Errorf("keychain write failed: %w", err)
 	}
 	macKeyCache = key
@@ -113,6 +138,8 @@ func protectLocal(b []byte) ([]byte, error) {
 	return gcm.Seal(out, nonce, b, nil), nil
 }
 
+// Note: opening a sealed blob can create a fresh key if the Keychain item was
+// deleted; the old data is already unrecoverable then, so it fails to decrypt.
 func unprotectLocal(b []byte) ([]byte, error) {
 	if !bytes.HasPrefix(b, []byte(macProtectMagic)) {
 		return append([]byte(nil), b...), nil // legacy plain data

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -162,7 +164,13 @@ func TestMpvDoesNotChangeOtherToolsAndTheReverse(t *testing.T) {
 				rel, _ := filepath.Rel(root, p)
 				h, _ := toolFileHash(p)
 				if filepath.Base(p) == "receipt.dpapi" {
-					h = "receipt-present" // sealed receipts are randomised on darwin (AES-GCM nonce)
+					// Sealed receipts differ per write (random nonce on darwin), so compare the plaintext.
+					if raw, e := os.ReadFile(p); e == nil {
+						if pt, e := unprotectLocal(raw); e == nil {
+							sum := sha256.Sum256(pt)
+							h = hex.EncodeToString(sum[:])
+						}
+					}
 				}
 				out[rel] = h
 			}

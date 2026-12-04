@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeKeychain is an in-memory stand-in for `/usr/bin/security -i`.
@@ -21,7 +23,7 @@ type fakeKeychain struct {
 	failWith error
 }
 
-func (f *fakeKeychain) run(stdin string) (string, error) {
+func (f *fakeKeychain) run(_ context.Context, stdin string) (string, error) {
 	f.stdins = append(f.stdins, stdin)
 	if f.failWith != nil {
 		return "", f.failWith
@@ -180,4 +182,52 @@ func randBytes(t *testing.T, n int) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+func TestMacProtectTimeoutCachesNothing(t *testing.T) {
+	useFakeKeychain(t)
+	oldTO := macProtectTimeout
+	macProtectTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { macProtectTimeout = oldTO })
+	keychainRun = func(ctx context.Context, _ string) (string, error) {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	if out, err := protectLocal([]byte("x")); err == nil || out != nil {
+		t.Fatalf("expected timeout error and nil, got %q %v", out, err)
+	}
+	macKeyMu.Lock()
+	cached := macKeyCache
+	macKeyMu.Unlock()
+	if cached != nil {
+		t.Fatal("key cached after timeout")
+	}
+}
+
+func TestMacProtectDuplicateItemUsesExistingKey(t *testing.T) {
+	f := useFakeKeychain(t)
+	other := make([]byte, 32)
+	other[0] = 7
+	winner := base64.StdEncoding.EncodeToString(other)
+	finds := 0
+	keychainRun = func(ctx context.Context, stdin string) (string, error) {
+		switch {
+		case strings.HasPrefix(stdin, "find-generic-password"):
+			finds++
+			if finds == 1 {
+				return "", errors.New("could not be found in the keychain")
+			}
+			return winner + "\n", nil
+		case strings.HasPrefix(stdin, "add-generic-password"):
+			if strings.Contains(stdin, "-U") {
+				t.Error("add must not use -U")
+			}
+			return "", errors.New("The specified item already exists in the keychain.")
+		}
+		return f.run(ctx, stdin)
+	}
+	k, err := macProtectKey()
+	if err != nil || !bytes.Equal(k, other) {
+		t.Fatalf("got %v err %v", k, err)
+	}
 }
