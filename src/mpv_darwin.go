@@ -4,6 +4,7 @@ package main
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -30,8 +31,8 @@ import (
 
 // mpv on macOS. Sail installs the official build from the mpv-player/mpv GitHub release (mpv-v<ver>-macos-15-arm.zip
 // or ...-intel.zip, chosen by the real CPU so a Rosetta run still gets the arm build). The zip is checked against the
-// size and SHA-256 GitHub records, unpacked with /usr/bin/ditto (the official zip holds one mpv.tar.gz, which Go then
-// unpacks with strict path checks), must contain only mpv.app (plus licence files), no symlink may point out of the
+// size and SHA-256 GitHub records, then read with Go: the official zip holds one mpv.tar.gz, which Go unpacks with
+// strict path checks (no other tool touches the archive). The result must contain only mpv.app (plus licence files), no symlink may point out of the
 // app, and `codesign --verify --deep --strict` must pass. It is then moved with os.Rename (same folder, no quarantine
 // flag: it is a program Sail starts after checking it) into <data>/tools/mpv/<version>/, and a receipt (version, zip
 // SHA-256, SHA-256 over every file inside mpv.app) is sealed with the Keychain-backed protection and checked before
@@ -84,16 +85,53 @@ var macOSMajor = func() int {
 	return macOSMajorOnce.n
 }
 
-// dittoExtract unpacks a zip with /usr/bin/ditto, which keeps symlinks, modes and code signatures, and drops the
-// quarantine flag.
-var dittoExtract = func(zip, dest string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "/usr/bin/ditto", "-x", "-k", "--noqtn", zip, dest).CombinedOutput()
+// extractMacMpvZip reads the official zip with Go. It must hold exactly one file, mpv.tar.gz, at its top level;
+// "__MACOSX/" entries (Finder metadata) are ignored and never applied, and any other entry is refused. The tarball is
+// then unpacked into dest by extractMacMpvTarball. A zip that holds mpv.app directly is refused with a clear error
+// (that layout has never been published; it would need its own checked unpacker).
+func extractMacMpvZip(ctx context.Context, src, dest string) error {
+	zr, err := zip.OpenReader(src)
 	if err != nil {
-		return fmt.Errorf("The mpv package could not be unpacked: %s", strings.TrimSpace(string(out)))
+		return errors.New("The mpv package could not be opened")
 	}
-	return nil
+	defer zr.Close()
+	var tgz *zip.File
+	for _, f := range zr.File {
+		switch {
+		case strings.HasPrefix(f.Name, "__MACOSX/"):
+			continue
+		case f.Name == "mpv.tar.gz" && f.Mode().IsRegular() && tgz == nil:
+			tgz = f
+		case f.Name == "mpv.app" || strings.HasPrefix(f.Name, "mpv.app/"):
+			return errors.New("The mpv package holds mpv.app directly instead of mpv.tar.gz; Sail does not unpack that layout")
+		default:
+			return fmt.Errorf("The mpv package has an unexpected entry: %s", f.Name)
+		}
+	}
+	if tgz == nil {
+		return errors.New("The mpv package has no mpv.tar.gz")
+	}
+	if tgz.UncompressedSize64 == 0 || tgz.UncompressedSize64 > 1<<30 {
+		return errors.New("The mpv package is not valid")
+	}
+	tmp := dest + ".tar.gz"
+	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp)
+	rd, err := tgz.Open()
+	if err != nil {
+		out.Close()
+		return errors.New("The mpv package could not be read")
+	}
+	n, err := io.Copy(out, io.LimitReader(toolContextReader{ctx, rd}, int64(tgz.UncompressedSize64)+1))
+	rd.Close() // also checks the zip entry's CRC-32 once everything was read
+	ce := out.Close()
+	if err != nil || ce != nil || uint64(n) != tgz.UncompressedSize64 {
+		return errors.New("The mpv package could not be extracted")
+	}
+	return extractMacMpvTarball(ctx, tmp, dest)
 }
 
 // codesignVerify checks the app's code signature, deep and strict.
@@ -279,6 +317,10 @@ func validateMacMpvTreeWith(root string, requireLicence bool) error {
 		return errors.New("The mpv package has no licence file")
 	}
 	app := filepath.Join(root, "mpv.app")
+	realApp, err := filepath.EvalSymlinks(app)
+	if err != nil {
+		return err
+	}
 	count := 0
 	return filepath.WalkDir(app, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -296,7 +338,13 @@ func validateMacMpvTreeWith(root string, requireLicence bool) error {
 			if filepath.IsAbs(target) {
 				return fmt.Errorf("The mpv package has a link out of mpv.app: %s", target)
 			}
-			rel, err := filepath.Rel(app, filepath.Join(filepath.Dir(p), target))
+			// Resolve the whole chain, not the link text: "x -> up/.." with "up -> ../.." looks inside but is not.
+			// A link that does not resolve (dangling, or a loop) is refused too.
+			resolved, err := filepath.EvalSymlinks(p)
+			if err != nil {
+				return fmt.Errorf("The mpv package has a link that does not resolve: %s", target)
+			}
+			rel, err := filepath.Rel(realApp, resolved)
 			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 				return fmt.Errorf("The mpv package has a link out of mpv.app: %s", target)
 			}
@@ -631,7 +679,9 @@ func mpvMacIsInstalledCopy(p string) bool {
 	return root != "" && strings.HasPrefix(p, root+string(filepath.Separator))
 }
 
-// installMpvDarwin installs the official build (or with want a given release, with update a newer one).
+// installMpvDarwin installs the official build, or with want a given release. update is not read here: installMpv
+// already returns early when a player is available and neither update nor want was asked for, so by the time this
+// runs the newest (or wanted) release is installed unless that exact release is already in place and verifies.
 func installMpvDarwin(ctx context.Context, want string, update bool) error {
 	if macOSMajor() < 15 {
 		return errors.New(mpvMacNeedsLabel)
@@ -705,19 +755,11 @@ func installMpvDarwin(ctx context.Context, want string, update bool) error {
 		return errors.New("The mpv download did not match its checksum and was discarded")
 	}
 	toolProgressSet("mpv", "checking")
-	unpacked := filepath.Join(stage, "zip")
-	if err := dittoExtract(zip, unpacked); err != nil {
+	tree := filepath.Join(stage, "tree")
+	if err := extractMacMpvZip(ctx, zip, tree); err != nil {
 		return err
 	}
 	os.Remove(zip)
-	tree := unpacked
-	// The official zip holds a single mpv.tar.gz (it keeps the app's symlinks and modes); unpack it with Go.
-	if entries, err := os.ReadDir(unpacked); err == nil && len(entries) == 1 && entries[0].Name() == "mpv.tar.gz" && entries[0].Type().IsRegular() {
-		tree = filepath.Join(stage, "tree")
-		if err := extractMacMpvTarball(ctx, filepath.Join(unpacked, "mpv.tar.gz"), tree); err != nil {
-			return err
-		}
-	}
 	if err := validateMacMpvTreeWith(tree, false); err != nil {
 		return err
 	}
@@ -768,20 +810,31 @@ func installMpvDarwin(ctx context.Context, want string, update bool) error {
 		return err
 	}
 	dest := filepath.Join(root, rel.Version)
+	aside := ""
 	if _, err := os.Lstat(dest); err == nil {
-		aside := filepath.Join(root, ".old-"+strconv.FormatInt(time.Now().UnixNano(), 10))
+		aside = filepath.Join(root, ".old-"+strconv.FormatInt(time.Now().UnixNano(), 10))
 		if err := os.Rename(dest, aside); err != nil {
 			return errors.New("A damaged tool folder could not be replaced. Close other programs that use it and try again")
 		}
 	} else if !os.IsNotExist(err) {
 		return err
 	}
+	// putBack restores the set-aside same-version folder when the new one cannot be finished.
+	putBack := func() {
+		if aside != "" {
+			if err := os.Rename(aside, dest); err != nil {
+				sailLogC("TOOLS", "mpv: could not put the earlier folder back: %v", err)
+			}
+		}
+	}
 	// Same folder, so this is a plain rename: no copy and no quarantine flag (the publish helpers would add one).
 	if err := os.Rename(pkg, dest); err != nil {
+		putBack()
 		return err
 	}
 	if err := writeMacMpvReceipt(mpvMacReceipt{Version: rel.Version, ZipSHA256: rel.SHA256, TreeSHA256: digest}); err != nil {
 		os.RemoveAll(dest)
+		putBack()
 		return err
 	}
 	// Older releases and set-aside folders go only after the receipt names the new one.

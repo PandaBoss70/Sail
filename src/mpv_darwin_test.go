@@ -4,12 +4,14 @@ package main
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -80,6 +82,19 @@ func TestValidateMacMpvTreeRejects(t *testing.T) {
 		{"symlink out of the app", func(root string) error {
 			return os.Symlink("../../x", filepath.Join(root, "mpv.app", "Contents", "x"))
 		}, false},
+		{"link chain out of the app", func(root string) error {
+			// Each link text looks inside, but x -> up/.. resolves to the folder above mpv.app.
+			if err := os.Symlink("../..", filepath.Join(root, "mpv.app", "Contents", "MacOS", "up")); err != nil {
+				return err
+			}
+			return os.Symlink("Contents/MacOS/up/..", filepath.Join(root, "mpv.app", "x"))
+		}, false},
+		{"dangling link", func(root string) error {
+			return os.Symlink("Resources/missing", filepath.Join(root, "mpv.app", "Contents", "gone"))
+		}, false},
+		{"link to a folder inside the app", func(root string) error {
+			return os.Symlink("../Resources", filepath.Join(root, "mpv.app", "Contents", "MacOS", "res"))
+		}, true},
 		{"extra evil.app", func(root string) error { return os.Mkdir(filepath.Join(root, "evil.app"), 0755) }, false},
 		{"no licence", func(root string) error { return os.Remove(filepath.Join(root, "LICENSE.GPL")) }, false},
 		{"top-level symlink as mpv.app", func(root string) error {
@@ -264,13 +279,13 @@ func TestInstallMpvDarwinRefusesOnOldMacOS(t *testing.T) {
 func TestInstallMpvDarwinRejectsBadHash(t *testing.T) {
 	tools := withMacMpvEnv(t, 15, nil)
 	rel := ToolRelease{Version: "v0.42.0", Asset: "mpv-v0.42.0-macos-15-arm.zip", URL: "https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-macos-15-arm.zip", SHA256: strings.Repeat("0", 64), Page: "https://github.com/mpv-player/mpv/releases/tag/v0.42.0", Size: 11}
-	oldF, oldD, oldX := macMpvFetchReleases, macMpvDownload, dittoExtract
+	oldF, oldD, oldC := macMpvFetchReleases, macMpvDownload, codesignVerify
 	macMpvFetchReleases = func(context.Context) ([]ToolRelease, error) { return []ToolRelease{rel}, nil }
 	macMpvDownload = func(_ context.Context, _ ToolRelease, dest string) error {
 		return os.WriteFile(dest, []byte("not the zip"), 0600)
 	}
-	dittoExtract = func(string, string) error { t.Fatal("extracted an unverified archive"); return nil }
-	defer func() { macMpvFetchReleases, macMpvDownload, dittoExtract = oldF, oldD, oldX }()
+	codesignVerify = func(string) error { t.Fatal("went on with an unverified archive"); return nil }
+	defer func() { macMpvFetchReleases, macMpvDownload, codesignVerify = oldF, oldD, oldC }()
 	err := installMpvDarwin(context.Background(), "", false)
 	if err == nil || !strings.Contains(err.Error(), "checksum") {
 		t.Fatalf("%v", err)
@@ -392,20 +407,19 @@ func TestMacMpvReleasesPicksThisCPUsStableBuild(t *testing.T) {
 // quarantine cleared, receipt sealed, older release removed, and the copy verifies and is used.
 func TestInstallMpvDarwinInstallsVerifiedCopy(t *testing.T) {
 	tools := withMacMpvEnv(t, 15, nil)
-	zipBody := []byte("pretend zip")
+	zipBody := makeMpvZip(t, map[string][]byte{"mpv.tar.gz": tarGzBytes(t, goodMpvTar), "__MACOSX/._mpv.tar.gz": []byte("AppleDouble")})
 	sum := sha256.Sum256(zipBody)
 	rel := ToolRelease{Version: "v0.42.0", Asset: "mpv-v0.42.0-macos-15-arm.zip", URL: "https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-macos-15-arm.zip", SHA256: hex.EncodeToString(sum[:]), Page: "https://github.com/mpv-player/mpv/releases/tag/v0.42.0", Size: int64(len(zipBody))}
-	oldF, oldD, oldX, oldC, oldL := macMpvFetchReleases, macMpvDownload, dittoExtract, codesignVerify, macMpvLicenseFetch
+	oldF, oldD, oldC, oldL := macMpvFetchReleases, macMpvDownload, codesignVerify, macMpvLicenseFetch
 	defer func() {
-		macMpvFetchReleases, macMpvDownload, dittoExtract, codesignVerify, macMpvLicenseFetch = oldF, oldD, oldX, oldC, oldL
+		macMpvFetchReleases, macMpvDownload, codesignVerify, macMpvLicenseFetch = oldF, oldD, oldC, oldL
 	}()
 	macMpvFetchReleases = func(context.Context) ([]ToolRelease, error) { return []ToolRelease{rel}, nil }
-	macMpvDownload = func(_ context.Context, _ ToolRelease, dest string) error { return os.WriteFile(dest, zipBody, 0600) }
-	dittoExtract = func(zip, dest string) error {
-		os.Mkdir(dest, 0755)
-		p := filepath.Join(dest, "mpv.tar.gz")
-		makeTarGz(t, p, goodMpvTar)
-		return unix.Setxattr(p, quarantineAttr, []byte(quarantineValue(time.Now())), 0)
+	macMpvDownload = func(_ context.Context, _ ToolRelease, dest string) error {
+		if err := os.WriteFile(dest, zipBody, 0600); err != nil {
+			return err
+		}
+		return unix.Setxattr(dest, quarantineAttr, []byte(quarantineValue(time.Now())), 0)
 	}
 	signed := ""
 	codesignVerify = func(app string) error {
@@ -529,6 +543,109 @@ func TestExtractMacMpvTarballRestoresOnlyCodeSignatureXattrs(t *testing.T) {
 	for _, n := range []string{"com.apple.quarantine", "com.example.other"} {
 		if _, ok := get(n); ok {
 			t.Fatalf("%s restored", n)
+		}
+	}
+}
+
+func tarGzBytes(t *testing.T, entries []tarEntry) []byte {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "x.tar.gz")
+	makeTarGz(t, p, entries)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func makeMpvZip(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, b := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write(b)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// The zip is read with Go: only mpv.tar.gz is taken, __MACOSX metadata is ignored, anything else is refused, and a
+// zip that holds mpv.app directly is refused rather than unpacked another way.
+func TestExtractMacMpvZipTakesOnlyTheTarball(t *testing.T) {
+	tgz := tarGzBytes(t, goodMpvTar)
+	run := func(files map[string][]byte) (string, error) {
+		dir := t.TempDir()
+		z := filepath.Join(dir, "mpv.zip")
+		os.WriteFile(z, makeMpvZip(t, files), 0600)
+		out := filepath.Join(dir, "tree")
+		return out, extractMacMpvZip(context.Background(), z, out)
+	}
+	out, err := run(map[string][]byte{"mpv.tar.gz": tgz, "__MACOSX/._mpv.tar.gz": []byte("meta")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validateMacMpvTreeWith(out, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(out, "__MACOSX")); err == nil {
+		t.Fatal("__MACOSX applied")
+	}
+	bad := map[string]map[string][]byte{
+		"extra entry":         {"mpv.tar.gz": tgz, "evil.sh": []byte("x")},
+		"traversal":           {"../mpv.tar.gz": tgz},
+		"no tarball":          {"README": []byte("x")},
+		"mpv.app directly":    {"mpv.app/Contents/MacOS/mpv": []byte("x")},
+		"empty":               {},
+		"tarball in a folder": {"x/mpv.tar.gz": tgz},
+	}
+	for name, files := range bad {
+		if _, err := run(files); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if _, err := run(map[string][]byte{"mpv.app/Contents/MacOS/mpv": []byte("x")}); err == nil || !strings.Contains(err.Error(), "mpv.app") {
+		t.Errorf("mpv.app directly: unclear error %v", err)
+	}
+}
+
+// When the receipt cannot be sealed, a same-version folder that was set aside is put back.
+func TestInstallMpvDarwinReceiptFailureRestoresOldFolder(t *testing.T) {
+	tools := withMacMpvEnv(t, 15, nil)
+	kc := useFakeKeychain(t)
+	kc.failWith = errors.New("keychain locked")
+	zipBody := makeMpvZip(t, map[string][]byte{"mpv.tar.gz": tarGzBytes(t, goodMpvTar)})
+	sum := sha256.Sum256(zipBody)
+	rel := ToolRelease{Version: "v0.42.0", Asset: "mpv-v0.42.0-macos-15-arm.zip", URL: "https://github.com/mpv-player/mpv/releases/download/v0.42.0/mpv-v0.42.0-macos-15-arm.zip", SHA256: hex.EncodeToString(sum[:]), Page: "https://github.com/mpv-player/mpv/releases/tag/v0.42.0", Size: int64(len(zipBody))}
+	oldF, oldD, oldC, oldL := macMpvFetchReleases, macMpvDownload, codesignVerify, macMpvLicenseFetch
+	defer func() {
+		macMpvFetchReleases, macMpvDownload, codesignVerify, macMpvLicenseFetch = oldF, oldD, oldC, oldL
+	}()
+	macMpvFetchReleases = func(context.Context) ([]ToolRelease, error) { return []ToolRelease{rel}, nil }
+	macMpvDownload = func(_ context.Context, _ ToolRelease, dest string) error { return os.WriteFile(dest, zipBody, 0600) }
+	codesignVerify = func(string) error { return nil }
+	macMpvLicenseFetch = func(_ context.Context, tag, name string) ([]byte, error) { return []byte(name), nil }
+	// A same-version folder without a usable receipt (so it gets reinstalled and set aside first).
+	old := filepath.Join(tools, "mpv", "v0.42.0")
+	os.MkdirAll(old, 0755)
+	os.WriteFile(filepath.Join(old, "marker"), []byte("old"), 0600)
+
+	err := installMpvDarwin(context.Background(), "", false)
+	if err == nil {
+		t.Fatal("installed without a receipt")
+	}
+	if b, e := os.ReadFile(filepath.Join(old, "marker")); e != nil || string(b) != "old" {
+		t.Fatalf("old folder not restored: %v", e)
+	}
+	entries, _ := os.ReadDir(filepath.Join(tools, "mpv"))
+	for _, e := range entries {
+		if e.Name() != "v0.42.0" {
+			t.Errorf("left behind: %s", e.Name())
 		}
 	}
 }
