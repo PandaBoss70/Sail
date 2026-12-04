@@ -161,8 +161,15 @@ func (e *torrentEngine) Relocate(hash, newDir string, move bool) error {
 			skip[i] = true
 		}
 	}
+	moving := move && filepath.Clean(newDir) != filepath.Clean(oldDir)
+	if moving && torrentNoReplace {
+		// macOS: nothing already in the new folder is replaced; the torrent stays where it is.
+		if err := torrentNamesFree(t, newDir, nil); err != nil {
+			return err
+		}
+	}
 	t.Drop()
-	if move && filepath.Clean(newDir) != filepath.Clean(oldDir) {
+	if moving {
 		// A file that is not finished is stored as name.part; it moves too.
 		for _, r0 := range rel {
 			for _, r := range []string{r0, r0 + ".part"} {
@@ -175,11 +182,7 @@ func (e *torrentEngine) Relocate(hash, newDir string, move bool) error {
 					continue
 				}
 				os.MkdirAll(filepath.Dir(to), 0o755)
-				if os.Rename(from, to) != nil {
-					if copyFile(from, to) == nil {
-						os.Remove(from)
-					}
-				}
+				torrentMoveFile(from, to)
 			}
 		}
 	}

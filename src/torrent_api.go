@@ -99,7 +99,12 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, map[string]interface{}{"fonts": installedFonts(), "default": defaultSubFont})
 	case "player-status":
 		// True when mpv is already installed, so the page only warns about the one-time download when it is needed.
-		jsonOut(w, map[string]bool{"installed": torrentPlayerAvailable()})
+		// macOS 13-14 without Homebrew's mpv: blocked says why the player cannot start here (never sent elsewhere).
+		out := map[string]interface{}{"installed": torrentPlayerAvailable()}
+		if b := mpvMacBlocked(); b != "" {
+			out["blocked"] = b
+		}
+		jsonOut(w, out)
 	case "sub-keys":
 		k := loadSubKeys(a.dir)
 		out := map[string]bool{}
@@ -274,6 +279,31 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		info.Dir = a.nextDownloadFolder()
 		a.mu.Unlock()
 		jsonOut(w, info)
+	case "add-check":
+		// macOS only (the page asks before it closes the Add window): can the chosen files be saved in the chosen
+		// folder without taking a name that is already used there? Elsewhere the answer is always yes.
+		skip := map[int]bool{}
+		for i, f := range q.Files {
+			skip[i] = f.Priority == "skip"
+		}
+		dir := strings.TrimSpace(q.Dir)
+		if dir == "" {
+			dir = a.state.Folder
+		}
+		if !filepath.IsAbs(dir) {
+			http.Error(w, "Choose a full folder path", 400)
+			return
+		}
+		if q.Sub && len(q.Files) == 1 {
+			if n := safeFolderName(q.Name); n != "" {
+				dir = filepath.Join(dir, n)
+			}
+		}
+		if err := e.NamesFree(q.Hash, dir, skip); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
 	case "add-confirm":
 		skip := map[int]bool{}
 		for i, f := range q.Files {
@@ -305,6 +335,10 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		if ensureDynamicSpace(dir, uint64(need)+uint64(need/50)+(16<<20)) != nil {
 			http.Error(w, "Not enough free disk space for this torrent", 400)
+			return
+		}
+		if err := e.NamesFree(q.Hash, dir, skip); err != nil {
+			http.Error(w, err.Error(), 400)
 			return
 		}
 		if err := e.Start(q.Hash, skip, dir); err != nil {

@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -647,5 +648,50 @@ func TestInstallMpvDarwinReceiptFailureRestoresOldFolder(t *testing.T) {
 		if e.Name() != "v0.42.0" {
 			t.Errorf("left behind: %s", e.Name())
 		}
+	}
+}
+
+// Watch now and Stream only show the reason instead of a button only where no player can run and Sail cannot install
+// one: macOS 13-14 without Homebrew's mpv. The page gets it from the state and from player-status.
+func TestMpvMacBlockedReachesThePage(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		major    int
+		existing map[string]bool
+		want     string
+	}{
+		{"macOS 14, nothing", 14, nil, mpvMacNeedsLabel},
+		{"macOS 14, Homebrew mpv", 14, map[string]bool{"/opt/homebrew/bin/mpv": true}, ""},
+		{"macOS 15, nothing (Sail installs it)", 15, nil, ""},
+		{"unknown version, nothing", 0, nil, mpvMacNeedsLabel},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			withMacMpvEnv(t, c.major, c.existing)
+			if got := mpvMacBlocked(); got != c.want {
+				t.Fatalf("got %q want %q", got, c.want)
+			}
+			a, e := newApp(t.TempDir())
+			if e != nil {
+				t.Fatal(e)
+			}
+			for _, rq := range []struct{ path, body, key string }{{"state", "", "playerBlocked"}, {"torrents", `{"Action":"player-status"}`, "blocked"}} {
+				method := "GET"
+				if rq.body != "" {
+					method = "POST"
+				}
+				r := httptest.NewRequest(method, "/"+a.token+"/"+rq.path, strings.NewReader(rq.body))
+				r.Host = a.host
+				r.Header.Set("X-Sail", "1")
+				w := httptest.NewRecorder()
+				a.handler(w, r)
+				var m map[string]interface{}
+				if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &m) != nil {
+					t.Fatalf("%s: %d %s", rq.path, w.Code, w.Body.String())
+				}
+				if got, _ := m[rq.key].(string); got != c.want {
+					t.Fatalf("%s %s: got %q want %q", rq.path, rq.key, got, c.want)
+				}
+			}
+		})
 	}
 }

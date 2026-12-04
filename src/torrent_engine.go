@@ -51,6 +51,7 @@ type torrentEngine struct {
 	local       bool              // tests: loopback only, no DHT
 	onDone      func(name string) // called once when a torrent that was downloading finishes
 	working     map[string]bool
+	marked      map[string]string    // macOS: the folder whose finished files were marked as downloaded, per torrent
 	seedSince   map[string]time.Time // when a torrent was first seen seeding in this session
 	limitHit    map[string]bool      // seeding stopped by the ratio or time limit; the user may turn it back on
 	metaText    map[string][2]string // comment and creator read from the .torrent file when it was added
@@ -387,6 +388,33 @@ func (e *torrentEngine) list(withPending bool) []torrentInfo {
 		case "seeding":
 			e.seedLimitLocked(h, t, ti)
 			ti.NoUpload = e.noUpload[h]
+			if torrentNoReplace && t.Info() != nil && e.marked[h] != ti.Dir {
+				// macOS: the finished files get the downloaded-from-the-internet mark, as direct downloads do; once per
+				// torrent and folder in a session (a file that has the mark already is left alone).
+				if e.marked == nil {
+					e.marked = map[string]string{}
+				}
+				e.marked[h] = ti.Dir
+				var paths []string
+				for _, f := range t.Files() {
+					if f.Priority() == torrent.PiecePriorityNone {
+						continue
+					}
+					if p, err := safeTorrentPath(ti.Dir, f.Path()); err == nil {
+						paths = append(paths, p)
+					}
+				}
+				go func(h, dir string) {
+					if !markTorrentDownloaded(paths) {
+						// A file was not there yet (or is gone): try again at the next sample.
+						e.mu.Lock()
+						if e.marked[h] == dir {
+							delete(e.marked, h)
+						}
+						e.mu.Unlock()
+					}
+				}(h, ti.Dir)
+			}
 			if e.working[h] {
 				delete(e.working, h)
 				if e.onDone != nil {

@@ -124,6 +124,12 @@ func TestMacStringsAreTranslatedInEveryLocale(t *testing.T) {
 		"Not installed":           "tool_manager.go",
 		"Needs macOS 15 or newer, or mpv installed with Homebrew":             "mpv_darwin.go",
 		"The mpv app did not pass its code signature check and was discarded": "mpv_darwin.go",
+		// Torrents & Streaming, Watch now and torrent folders on macOS.
+		"Open magnet links and .torrent files with Sail": "app.js",
+		"macOS then opens these links in Sail, also when Sail is already running. This changes only your macOS user account. Turning it off gives them back to the app that had them before. macOS may ask you to confirm the change.": "app.js",
+		"Another app opens magnet links or .torrent files now. Turn this on to open them with Sail.":                                                                                                                                   "app.js",
+		"Starting the player. The first time, mpv is downloaded, so this can take a moment.":                                                                                                                                           "torrents_ui.js",
+		"That folder already has a file with the same name as a file in this torrent. Sail does not replace files, so choose another folder.":                                                                                          "torrent_place.go",
 	}
 	for k, file := range keys {
 		b, e := os.ReadFile(file)

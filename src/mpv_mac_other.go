@@ -20,3 +20,5 @@ func mpvMacInstalledVersion() string { return "" }
 func mpvMacIsInstalledCopy(string) bool { return false }
 
 func verifyMacMpv() error { return errors.New(errMpvMissing) }
+
+func mpvMacBlocked() string { return "" }

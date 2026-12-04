@@ -661,6 +661,19 @@ func mpvMacPlayerPath() (path string, ok bool, reason string) {
 	return "", false, "Not installed"
 }
 
+// mpvMacBlocked is the reason Watch now and Stream only cannot play here (macOS 13-14 with no Homebrew mpv: the
+// official build needs macOS 15 and Sail cannot install it), or "" when a player is there or Sail can install one.
+// It reads no receipt, so the page can ask it on every refresh.
+func mpvMacBlocked() string {
+	if !macMpvActive() || macOSMajor() >= 15 {
+		return ""
+	}
+	if _, ok, reason := mpvMacPlayerPath(); !ok {
+		return reason
+	}
+	return ""
+}
+
 // mpvMacInstalledVersion is the installed release, "installed" for a Homebrew mpv, or "".
 func mpvMacInstalledVersion() string {
 	p, ok, _ := mpvMacPlayerPath()

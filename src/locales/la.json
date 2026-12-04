@@ -2403,5 +2403,10 @@
   "Installed with Homebrew": "Per Homebrew installatum",
   "Not installed": "Non installatum",
   "Needs macOS 15 or newer, or mpv installed with Homebrew": "Requirit macOS 15 vel recentius, aut mpv per Homebrew installatum",
-  "The mpv app did not pass its code signature check and was discarded": "Applicatio mpv probationem signaturae codicis non superavit et abiecta est"
+  "The mpv app did not pass its code signature check and was discarded": "Applicatio mpv probationem signaturae codicis non superavit et abiecta est",
+  "Open magnet links and .torrent files with Sail": "Nexus magnet et fasciculos .torrent per Sail aperire",
+  "macOS then opens these links in Sail, also when Sail is already running. This changes only your macOS user account. Turning it off gives them back to the app that had them before. macOS may ask you to confirm the change.": "macOS tunc hos nexus in Sail aperiet, etiam si Sail iam currit. Hoc rationem usoris macOS tuam solam mutat. Si exstinguis, applicationi quae eos antea habebat redduntur. macOS fortasse rogabit ut mutationem confirmes.",
+  "Another app opens magnet links or .torrent files now. Turn this on to open them with Sail.": "Alia applicatio nunc nexus magnet aut fasciculos .torrent aperit. Hoc accende ut eos per Sail aperias.",
+  "Starting the player. The first time, mpv is downloaded, so this can take a moment.": "Instrumentum ludendi incipitur. Primum mpv deponitur, itaque paulum morae esse potest.",
+  "That folder already has a file with the same name as a file in this torrent. Sail does not replace files, so choose another folder.": "In illo fasciculo iam est fasciculus eodem nomine ac fasciculus huius torrentis. Sail fasciculos non substituit, itaque alium fasciculum elige."
 }

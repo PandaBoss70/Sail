@@ -2403,5 +2403,10 @@
   "Installed with Homebrew": "Homebrew से इंस्टॉल किया गया",
   "Not installed": "इंस्टॉल नहीं है",
   "Needs macOS 15 or newer, or mpv installed with Homebrew": "macOS 15 या नया, या Homebrew से इंस्टॉल किया गया mpv चाहिए",
-  "The mpv app did not pass its code signature check and was discarded": "mpv ऐप कोड हस्ताक्षर की जाँच में पास नहीं हुआ और हटा दिया गया"
+  "The mpv app did not pass its code signature check and was discarded": "mpv ऐप कोड हस्ताक्षर की जाँच में पास नहीं हुआ और हटा दिया गया",
+  "Open magnet links and .torrent files with Sail": "magnet लिंक और .torrent फ़ाइलें Sail से खोलें",
+  "macOS then opens these links in Sail, also when Sail is already running. This changes only your macOS user account. Turning it off gives them back to the app that had them before. macOS may ask you to confirm the change.": "तब macOS ये लिंक Sail में खोलेगा, Sail पहले से चल रहा हो तब भी। यह सिर्फ़ आपका macOS उपयोगकर्ता खाता बदलता है। इसे बंद करने पर ये उसी ऐप को वापस मिल जाते हैं जो इन्हें पहले खोलता था। macOS आपसे बदलाव की पुष्टि करने को कह सकता है।",
+  "Another app opens magnet links or .torrent files now. Turn this on to open them with Sail.": "अभी कोई दूसरा ऐप magnet लिंक या .torrent फ़ाइलें खोलता है। इन्हें Sail से खोलने के लिए इसे चालू करें।",
+  "Starting the player. The first time, mpv is downloaded, so this can take a moment.": "प्लेयर शुरू हो रहा है। पहली बार mpv डाउनलोड होता है, इसलिए थोड़ा समय लग सकता है।",
+  "That folder already has a file with the same name as a file in this torrent. Sail does not replace files, so choose another folder.": "उस फ़ोल्डर में पहले से इस टोरेंट की किसी फ़ाइल के नाम वाली फ़ाइल है। Sail फ़ाइलें नहीं बदलता, इसलिए कोई दूसरा फ़ोल्डर चुनें।"
 }

@@ -46,7 +46,15 @@ func (e *torrentEngine) dropStreamLocked(hash string) {
 		return
 	}
 	if d := e.dirs[hash]; e.inStreamRoot(d) {
-		_ = os.RemoveAll(d)
+		// Just after Drop the library can still finish a file (name.part renamed to name) while the folder is being
+		// removed, which leaves that file behind. Try again for a moment until the folder is gone.
+		for i := 0; i < 25; i++ {
+			_ = os.RemoveAll(d)
+			if _, err := os.Lstat(d); os.IsNotExist(err) {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
 	}
 }
 

@@ -685,6 +685,10 @@ function applyMacAvailability(){
   // Browser connection: the extension folder is copied out of the app by the Show extension folder button.
   const help=el('browserHelp');if(help)macRelabel(help.querySelector('[data-i18n]')||help,'Show extension folder');
   macRelabel(document.querySelector('[data-i18n="Select Load unpacked, then choose the Browser-Extension folder next to Sail.exe. Keep that folder in a permanent place."]'),'Select Load unpacked, then choose the Browser-Extension folder (Show extension folder). Keep that folder in a permanent place.');
+  // Torrents & Streaming: the Sail app sets who opens magnet links and .torrent files; "other" means another app does.
+  const assocRow=el('trAssocRow');if(assocRow)macRelabel(assocRow.querySelector('span[data-i18n]'),'Open magnet links and .torrent files with Sail');
+  macRelabel(el('trAssocNote'),'macOS then opens these links in Sail, also when Sail is already running. This changes only your macOS user account. Turning it off gives them back to the app that had them before. macOS may ask you to confirm the change.');
+  macRelabel(el('trAssocOther'),'Another app opens magnet links or .torrent files now. Turn this on to open them with Sail.');
 }
 let refreshFailures = 0;
 async function refresh() {
