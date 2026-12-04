@@ -327,7 +327,9 @@ func (a *App) watchFolderStep() {
 		if h, err := e.AddFile(b); err != nil {
 			suffix = ".rejected"
 		} else if known {
-			if err := e.Start(h, nil, def); err != nil {
+			if e.Blocked(h) != nil {
+				suffix = ".rejected" // macOS: being checked, or its folder holds other files; left as it is
+			} else if err := e.Start(h, nil, def); err != nil {
 				e.Remove(h)
 				suffix = ".rejected"
 			}

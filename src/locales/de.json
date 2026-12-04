@@ -2410,5 +2410,6 @@
   "Starting the player. The first time, mpv is downloaded, so this can take a moment.": "Der Player wird gestartet. Beim ersten Mal wird mpv heruntergeladen, das kann einen Moment dauern.",
   "That folder already has a file with the same name as a file in this torrent. Sail does not replace files, so choose another folder.": "In diesem Ordner gibt es schon eine Datei mit demselben Namen wie eine Datei in diesem Torrent. Sail ersetzt keine Dateien, wähle also einen anderen Ordner.",
   "Files already in that folder have the names of files in this torrent, but their contents are different. Sail did not change them. Choose another folder.": "In diesem Ordner liegen schon Dateien mit den Namen von Dateien dieses Torrents, aber ihr Inhalt ist anders. Sail hat sie nicht verändert. Wähle einen anderen Ordner.",
-  "Sail is checking the files that are already in the folder. Try again when the check is done.": "Sail prüft die Dateien, die schon im Ordner liegen. Versuche es noch einmal, wenn die Prüfung fertig ist."
+  "Sail is checking the files that are already in the folder. Try again when the check is done.": "Sail prüft die Dateien, die schon im Ordner liegen. Versuche es noch einmal, wenn die Prüfung fertig ist.",
+  "The torrent changed while its files were being checked, so nothing was moved. Try again.": "Der Torrent hat sich während der Prüfung seiner Dateien geändert, daher wurde nichts verschoben. Versuche es noch einmal."
 }

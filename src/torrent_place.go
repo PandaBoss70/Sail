@@ -31,6 +31,7 @@ const (
 	errTorrentNameTaken   = "That folder already has a file with the same name as a file in this torrent. Sail does not replace files, so choose another folder."
 	errTorrentFilesDiffer = "Files already in that folder have the names of files in this torrent, but their contents are different. Sail did not change them. Choose another folder."
 	errTorrentChecking    = "Sail is checking the files that are already in the folder. Try again when the check is done."
+	errTorrentChanged     = "The torrent changed while its files were being checked, so nothing was moved. Try again."
 )
 
 // torrentPlacement looks at the folder for the files of t that are not skipped. It returns the files whose final name
@@ -174,6 +175,9 @@ func verifyTorrentFiles(t *torrent.Torrent, existing map[int]bool, where func(i 
 	return nil
 }
 
+// placeVerify and relocateVerify are verifyTorrentFiles; a test replaces them to hold a check open.
+var placeVerify, relocateVerify = verifyTorrentFiles, verifyTorrentFiles
+
 // NamesFree checks, on macOS, that the torrent's files that are not skipped can be saved in dir: nothing unsafe is in
 // the way (files of the right size that are already there are checked when the torrent starts). Elsewhere it does
 // nothing.
@@ -252,19 +256,24 @@ func (e *torrentEngine) StartPlaced(hash string, skip map[int]bool, dir string, 
 			p, _ := safeTorrentPath(dir, t.Files()[i].Path())
 			return []string{p, p + ".part"}
 		}
-		verr := verifyTorrentFiles(t, existing, where, func(done, total int) {
+		verr := placeVerify(t, existing, where, func(done, total int) {
 			e.mu.Lock()
-			e.checkDone[hash] = done * t.NumPieces() / max(total, 1)
+			if e.verifying[hash] && e.find(hash) == t {
+				e.checkDone[hash] = done * t.NumPieces() / max(total, 1)
+			}
 			e.mu.Unlock()
 		})
 		e.mu.Lock()
+		// Removed during the check (and maybe added again, with its own state): leave everything as it is now.
 		still := e.verifying[hash] && e.find(hash) == t
-		delete(e.verifying, hash)
-		delete(e.checkDone, hash)
-		if hadDir {
-			e.dirs[hash] = shownDir
-		} else {
-			delete(e.dirs, hash)
+		if still {
+			delete(e.verifying, hash)
+			delete(e.checkDone, hash)
+			if hadDir {
+				e.dirs[hash] = shownDir
+			} else {
+				delete(e.dirs, hash)
+			}
 		}
 		if still && verr != nil {
 			if e.failed == nil {
@@ -289,7 +298,7 @@ func (e *torrentEngine) StartPlaced(hash string, skip map[int]bool, dir string, 
 // blockedLocked is the reason nothing but Remove may be done with a torrent: it is being checked, or its folder holds
 // different files. e.mu is held.
 func (e *torrentEngine) blockedLocked(hash string) error {
-	if e.verifying[hash] {
+	if e.verifying[hash] || e.relocating[hash] {
 		return errors.New(errTorrentChecking)
 	}
 	if _, ok := e.failed[hash]; ok {

@@ -353,3 +353,171 @@ func TestTorrentMoveNoReplace(t *testing.T) {
 		t.Fatal("the source is still there")
 	}
 }
+
+// holdVerify replaces *v with a check that waits until release is closed before running the real one; started gets
+// one value per call.
+func holdVerify(t *testing.T, v *func(*torrent.Torrent, map[int]bool, func(int) []string, func(int, int)) error) (started chan struct{}, release func()) {
+	started = make(chan struct{}, 4)
+	gate := make(chan struct{})
+	old := *v
+	*v = func(tt *torrent.Torrent, ex map[int]bool, where func(int) []string, p func(int, int)) error {
+		started <- struct{}{}
+		<-gate
+		return old(tt, ex, where, p)
+	}
+	once := false
+	release = func() {
+		if !once {
+			once = true
+			close(gate)
+		}
+	}
+	t.Cleanup(func() { release(); *v = old })
+	return started, release
+}
+
+func waitStarted(t *testing.T, c chan struct{}) {
+	t.Helper()
+	select {
+	case <-c:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the check did not start")
+	}
+}
+
+// Set location checks a copy moved by hand without holding the engine lock: the list and the API go on, the torrent
+// shows "checking" and allows only Remove, and a Remove during the check voids the move.
+func TestRelocateCheckDoesNotBlockTheEngine(t *testing.T) {
+	ps := newPlaceSwarm(t)
+	dir := t.TempDir()
+	ps.confirm(dir, nil)
+	got := filepath.Join(dir, "pack", "movie.mkv")
+	ps.waitFor("seeding", func() bool { b, _ := os.ReadFile(got); return bytes.Equal(b, ps.data) })
+	copyTo := func() string {
+		d := t.TempDir()
+		os.MkdirAll(filepath.Join(d, "pack"), 0o755)
+		os.WriteFile(filepath.Join(d, "pack", "movie.mkv"), ps.data, 0o644)
+		return d
+	}
+
+	started, release := holdVerify(t, &relocateVerify)
+	dest := copyTo()
+	res := make(chan error, 1)
+	go func() { res <- ps.e.Relocate(ps.hash, dest, true) }()
+	waitStarted(t, started)
+	quick := func(name string, f func()) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() { f(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("%s blocked during the check", name)
+		}
+	}
+	quick("list", func() {
+		l := ps.e.List()
+		if len(l) != 1 || l[0].Status != "checking" {
+			t.Errorf("list during the check: %+v", l)
+		}
+	})
+	quick("API list", func() {
+		if w := ps.post(map[string]interface{}{"Action": "list"}); w.Code != 200 {
+			t.Errorf("list: %d", w.Code)
+		}
+	})
+	quick("API on the torrent", func() {
+		if w := ps.post(map[string]interface{}{"Action": "stop", "Hash": ps.hash}); w.Code != 400 || !strings.Contains(w.Body.String(), errTorrentChecking) {
+			t.Errorf("stop during the check: %d %s", w.Code, w.Body.String())
+		}
+	})
+	release()
+	if err := <-res; err != nil {
+		t.Fatal(err)
+	}
+	if ps.e.dirOf(ps.hash) != dest {
+		t.Fatal("not relocated")
+	}
+	ps.waitFor("seeding", nil)
+
+	// Remove during the check: the move is void and nothing moves.
+	started, release = holdVerify(t, &relocateVerify)
+	dest2 := copyTo()
+	go func() { res <- ps.e.Relocate(ps.hash, dest2, true) }()
+	waitStarted(t, started)
+	if w := ps.post(map[string]interface{}{"Action": "remove", "Hash": ps.hash}); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
+	release()
+	if err := <-res; err == nil || err.Error() != errTorrentChanged {
+		t.Fatalf("relocate after remove: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dest2, "pack", "other.bin")); err == nil {
+		t.Fatal("files moved after the torrent was removed")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dest, "pack", "other.bin")); !bytes.Equal(b, ps.other()) {
+		t.Fatal("the torrent's files were touched")
+	}
+	if len(ps.e.List()) != 0 {
+		t.Fatal("the removed torrent came back")
+	}
+}
+
+// A check that ends after its torrent was removed and added again leaves the new torrent's state alone.
+func TestPlaceCheckIgnoresAReAddedTorrent(t *testing.T) {
+	ps := newPlaceSwarm(t)
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "pack"), 0o755)
+	os.WriteFile(filepath.Join(dir, "pack", "movie.mkv"), bytes.Repeat([]byte("m"), len(ps.data)), 0o644)
+	mb, _, err := ps.e.Export(ps.hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gates := []chan struct{}{make(chan struct{}), make(chan struct{})}
+	started, finished := make(chan int, 2), make(chan int, 2)
+	calls := 0
+	old := placeVerify
+	placeVerify = func(tt *torrent.Torrent, ex map[int]bool, where func(int) []string, p func(int, int)) error {
+		n := calls
+		calls++
+		started <- n
+		<-gates[n]
+		err := old(tt, ex, where, p)
+		finished <- n
+		return err
+	}
+	t.Cleanup(func() {
+		placeVerify = old
+		for _, g := range gates {
+			select {
+			case <-g:
+			default:
+				close(g)
+			}
+		}
+	})
+	ps.confirm(dir, nil)
+	<-started
+	ps.e.Remove(ps.hash)
+	if _, err := ps.e.Inspect("", mb); err != nil {
+		t.Fatal(err)
+	}
+	ps.confirm(dir, nil) // the new torrent's own check
+	<-started
+	ps.e.mu.Lock()
+	ps.e.checkDone[ps.hash] = 7
+	ps.e.mu.Unlock()
+	close(gates[0]) // only the old check ends
+	<-finished
+	time.Sleep(300 * time.Millisecond)
+	ps.e.mu.Lock()
+	v, cd, d, f := ps.e.verifying[ps.hash], ps.e.checkDone[ps.hash], ps.e.dirs[ps.hash], ps.e.failed[ps.hash]
+	ps.e.mu.Unlock()
+	if !v || cd != 7 || d != dir || f != "" {
+		t.Fatalf("the old check changed the new torrent: verifying %v checkDone %d dir %q failed %q", v, cd, d, f)
+	}
+	close(gates[1])
+	if ti := ps.waitFor("error", nil); ti.Error != errTorrentFilesDiffer || ti.Dir != dir {
+		t.Fatalf("new torrent state: %+v", ti)
+	}
+}

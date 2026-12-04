@@ -2410,5 +2410,6 @@
   "Starting the player. The first time, mpv is downloaded, so this can take a moment.": "Instrumentum ludendi incipitur. Primum mpv deponitur, itaque paulum morae esse potest.",
   "That folder already has a file with the same name as a file in this torrent. Sail does not replace files, so choose another folder.": "In illo fasciculo iam est fasciculus eodem nomine ac fasciculus huius torrentis. Sail fasciculos non substituit, itaque alium fasciculum elige.",
   "Files already in that folder have the names of files in this torrent, but their contents are different. Sail did not change them. Choose another folder.": "In illo fasciculo iam sunt fasciculi nominibus fasciculorum huius torrentis, sed argumentum eorum differt. Sail eos non mutavit. Alium fasciculum elige.",
-  "Sail is checking the files that are already in the folder. Try again when the check is done.": "Sail fasciculos qui iam in fasciculo sunt examinat. Iterum conare cum examen perfectum erit."
+  "Sail is checking the files that are already in the folder. Try again when the check is done.": "Sail fasciculos qui iam in fasciculo sunt examinat. Iterum conare cum examen perfectum erit.",
+  "The torrent changed while its files were being checked, so nothing was moved. Try again.": "Torrens mutatus est dum fasciculi eius examinabantur, itaque nihil motum est. Iterum conare."
 }

@@ -2410,5 +2410,6 @@
   "Starting the player. The first time, mpv is downloaded, so this can take a moment.": "正在启动播放器。第一次会下载 mpv，可能需要一点时间。",
   "That folder already has a file with the same name as a file in this torrent. Sail does not replace files, so choose another folder.": "该文件夹中已有与此种子中某个文件同名的文件。Sail 不会替换文件,请选择另一个文件夹。",
   "Files already in that folder have the names of files in this torrent, but their contents are different. Sail did not change them. Choose another folder.": "该文件夹中已有与此种子中文件同名的文件,但内容不同。Sail 没有更改它们。请选择另一个文件夹。",
-  "Sail is checking the files that are already in the folder. Try again when the check is done.": "Sail 正在检查文件夹中已有的文件。检查完成后请再试一次。"
+  "Sail is checking the files that are already in the folder. Try again when the check is done.": "Sail 正在检查文件夹中已有的文件。检查完成后请再试一次。",
+  "The torrent changed while its files were being checked, so nothing was moved. Try again.": "检查文件期间种子发生了变化,因此没有移动任何内容。请再试一次。"
 }

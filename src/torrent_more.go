@@ -143,16 +143,15 @@ func (e *torrentEngine) SetCategory(hash, name string) error {
 // With the same folder and move=false it works as a reannounce: the torrent contacts its trackers again.
 func (e *torrentEngine) Relocate(hash, newDir string, move bool) error {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	t := e.find(hash)
 	if t == nil || t.Info() == nil {
+		e.mu.Unlock()
 		return errors.New("torrent not ready")
 	}
 	oldDir := e.dirOf(hash)
 	if newDir == "" {
 		newDir = oldDir
 	}
-	mi := t.Metainfo()
 	var rel []string
 	skip := map[int]bool{}
 	for i, f := range t.Files() {
@@ -167,10 +166,21 @@ func (e *torrentEngine) Relocate(hash, newDir string, move bool) error {
 		// moved by hand) are used only when every piece that touches them matches. Otherwise the torrent stays
 		// where it is. A file already there keeps its place; the torrent's own copy is then left in the old folder.
 		existing, err := torrentPlacement(t, newDir, skip)
+		if err == nil && len(existing) > 0 {
+			err = e.blockedLocked(hash)
+		}
 		if err != nil {
+			e.mu.Unlock()
 			return err
 		}
 		if len(existing) > 0 {
+			// The check reads whole files, so it runs without e.mu: the list, playback and other torrents go on.
+			// Meanwhile the torrent shows "checking" and the API allows only Remove for it.
+			if e.relocating == nil {
+				e.relocating = map[string]bool{}
+			}
+			e.relocating[hash] = true
+			e.mu.Unlock()
 			where := func(i int) []string {
 				if existing[i] {
 					p, _ := safeTorrentPath(newDir, rel[i])
@@ -179,11 +189,36 @@ func (e *torrentEngine) Relocate(hash, newDir string, move bool) error {
 				p, _ := safeTorrentPath(oldDir, rel[i])
 				return []string{p, p + ".part"}
 			}
-			if err := verifyTorrentFiles(t, existing, where, nil); err != nil {
+			verr := relocateVerify(t, existing, where, nil)
+			e.mu.Lock()
+			if e.find(hash) != t || !e.relocating[hash] || e.dirOf(hash) != oldDir {
+				// Removed (or removed and added again) while it was checked: this move is void.
+				e.mu.Unlock()
+				return errors.New(errTorrentChanged)
+			}
+			delete(e.relocating, hash)
+			if verr != nil {
+				e.mu.Unlock()
+				return verr
+			}
+			// The folder may have changed during the check: anything new at a name is refused.
+			again, err := torrentPlacement(t, newDir, skip)
+			if err == nil && len(again) != len(existing) {
+				err = errors.New(errTorrentNameTaken)
+			}
+			for i := range again {
+				if !existing[i] {
+					err = errors.New(errTorrentNameTaken)
+				}
+			}
+			if err != nil {
+				e.mu.Unlock()
 				return err
 			}
 		}
 	}
+	defer e.mu.Unlock()
+	mi := t.Metainfo()
 	t.Drop()
 	if moving {
 		// A file that is not finished is stored as name.part; it moves too.

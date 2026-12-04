@@ -2410,5 +2410,6 @@
   "Starting the player. The first time, mpv is downloaded, so this can take a moment.": "جارٍ تشغيل المشغّل. في أول مرة يتم تنزيل mpv، فقد يستغرق ذلك لحظات.",
   "That folder already has a file with the same name as a file in this torrent. Sail does not replace files, so choose another folder.": "يحتوي هذا المجلد بالفعل على ملف بنفس اسم ملف في هذا التورنت. لا يستبدل Sail الملفات، لذا اختر مجلدًا آخر.",
   "Files already in that folder have the names of files in this torrent, but their contents are different. Sail did not change them. Choose another folder.": "توجد في ذلك المجلد ملفات بأسماء ملفات هذا التورنت، لكن محتواها مختلف. لم يغيّرها Sail. اختر مجلدًا آخر.",
-  "Sail is checking the files that are already in the folder. Try again when the check is done.": "يفحص Sail الملفات الموجودة بالفعل في المجلد. حاول مرة أخرى عند انتهاء الفحص."
+  "Sail is checking the files that are already in the folder. Try again when the check is done.": "يفحص Sail الملفات الموجودة بالفعل في المجلد. حاول مرة أخرى عند انتهاء الفحص.",
+  "The torrent changed while its files were being checked, so nothing was moved. Try again.": "تغيّر التورنت أثناء فحص ملفاته، لذا لم يُنقل شيء. حاول مرة أخرى."
 }

@@ -38,6 +38,7 @@ type torrentEngine struct {
 	checkDone   map[string]int    // pieces verified so far in a running recheck
 	verifying   map[string]bool   // macOS: files already in the chosen folder are being checked before the start
 	failed      map[string]string // macOS: those files did not match; the torrent was never started (the message)
+	relocating  map[string]bool   // macOS: Set location is checking files already in the new folder
 	pending     map[string]bool
 	seq         map[string]bool
 	limits      map[string][2]int64
@@ -346,7 +347,7 @@ func (e *torrentEngine) list(withPending bool) []torrentInfo {
 			switch {
 			case e.failed[h] != "":
 				ti.Status, ti.Error = "error", e.failed[h]
-			case e.checking[h] || e.verifying[h]:
+			case e.checking[h] || e.verifying[h] || e.relocating[h]:
 				ti.Status = "checking"
 				if n := t.NumPieces(); n > 0 {
 					ti.CheckProgress = float64(e.checkDone[h]) / float64(n)
@@ -517,6 +518,7 @@ func (e *torrentEngine) RemoveWith(hash string, delData, delTorrent bool) {
 		delete(e.failed, hash)
 	}
 	delete(e.marked, hash)
+	delete(e.relocating, hash) // a Set location check that is running sees this and gives up
 	if t := e.find(hash); t != nil {
 		var paths []string
 		base := e.dirOf(hash)
