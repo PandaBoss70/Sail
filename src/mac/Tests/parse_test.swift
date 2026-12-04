@@ -1,6 +1,6 @@
 // Checks the host line parser (src/mac/Sources/HostMessage.swift), the window-closing rules of JobWatch.swift and the
-// link lines of LinkRouter.swift. Run from the repository root:
-//   swiftc -parse-as-library src/mac/Sources/HostMessage.swift src/mac/Sources/JobWatch.swift src/mac/Sources/LinkRouter.swift src/mac/Tests/parse_test.swift -o /tmp/sail-parse-test && /tmp/sail-parse-test
+// link lines of LinkRouter.swift and the Sail check of SailBundle.swift. Run from the repository root:
+//   swiftc -parse-as-library src/mac/Sources/HostMessage.swift src/mac/Sources/JobWatch.swift src/mac/Sources/LinkRouter.swift src/mac/Sources/SailBundle.swift src/mac/Tests/parse_test.swift -o /tmp/sail-parse-test && /tmp/sail-parse-test
 // Prints OK, or the failed checks and exits 1.
 import Foundation
 
@@ -111,14 +111,39 @@ struct ParseTest {
 
         // Queued before ready, flushed in order, then straight through.
         var router = LinkRouter()
-        check(router.route(magnet, isTorrentFile: anyFile).isEmpty, "held before ready")
-        check(router.route(URL(string: "file:///x.pdf")!, isTorrentFile: anyFile).isEmpty, "pdf not queued")
-        check(router.route(URL(string: "file:///x.torrent")!, isTorrentFile: anyFile).isEmpty, "file held before ready")
+        check(router.route(magnet, isTorrentFile: anyFile) == [], "held before ready")
+        check(router.route(URL(string: "file:///x.pdf")!, isTorrentFile: anyFile) == nil, "pdf not taken")
+        check(router.route(URL(string: "file:///x.torrent")!, isTorrentFile: anyFile) == [], "file held before ready")
         check(router.queuedURLs == [magnet, URL(string: "file:///x.torrent")!], "queued URLs in order")
         let flushed = router.becomeReady()
         check(flushed == [LinkRouter.line(for: magnet)!, #"link {"path":"/x.torrent"}"#], "flushed in order")
         check(router.queuedURLs.isEmpty && router.becomeReady().isEmpty, "queue empty after flush")
         check(router.route(magnet) == [LinkRouter.line(for: magnet)!], "sent at once after ready")
+        check(router.route(URL(string: "file:///x.pdf")!) == nil, "pdf not taken after ready")
+
+        // SailBundle: any copy of Sail is Sail (Launch Services keeps defaults by bundle identifier).
+        let apps = FileManager.default.temporaryDirectory.appendingPathComponent("sail-bundle-test-\(getpid())")
+        defer { try? FileManager.default.removeItem(at: apps) }
+        func fakeApp(_ name: String, id: String?) -> URL {
+            let app = apps.appendingPathComponent(name + ".app", isDirectory: true)
+            let contents = app.appendingPathComponent("Contents", isDirectory: true)
+            try? FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+            var info: [String: Any] = ["CFBundleName": name, "CFBundlePackageType": "APPL"]
+            if let id { info["CFBundleIdentifier"] = id }
+            if let data = try? PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0) {
+                try? data.write(to: contents.appendingPathComponent("Info.plist"))
+            }
+            return app
+        }
+        let sailID = "io.github.pandaboss70.sail"
+        let mine = fakeApp("Sail", id: sailID), otherCopy = fakeApp("Sail copy", id: sailID)
+        let fdm = fakeApp("Other", id: "org.example.other"), noID = fakeApp("NoID", id: nil)
+        check(SailBundle.isSail(mine, ownID: sailID, ownURL: mine), "this copy is Sail")
+        check(SailBundle.isSail(otherCopy, ownID: sailID, ownURL: mine), "another copy of Sail is Sail")
+        check(!SailBundle.isSail(fdm, ownID: sailID, ownURL: mine), "another app is not Sail")
+        check(!SailBundle.isSail(noID, ownID: sailID, ownURL: mine), "a bundle without an id at another path is not Sail")
+        check(SailBundle.isSail(otherCopy, ownID: nil, ownURL: otherCopy), "no own id: same path is Sail")
+        check(!SailBundle.isSail(mine, ownID: nil, ownURL: otherCopy), "no own id: another path is not Sail")
 
         if failures.isEmpty {
             print("OK")

@@ -17,7 +17,8 @@ final class EngineProcess: @unchecked Sendable {
     private let stdinPipe = Pipe()
     private let stdoutPipe = Pipe()
     private let exited = DispatchGroup()
-    private let writeLock = NSLock() // one line at a time on the engine's stdin
+    // Writes to the engine's stdin, in order and off the main thread (a full pipe must not stall the app).
+    private let writeQueue = DispatchQueue(label: "io.github.pandaboss70.sail.engine-stdin")
     private var lines = LineBuffer() // used only by the stdout handler, which runs serially
 
     init(executable: URL, dataDir: URL) {
@@ -84,14 +85,17 @@ final class EngineProcess: @unchecked Sendable {
         send("quit")
     }
 
-    // Writes one line (no newline in it) to the engine's stdin. Lines from any thread never interleave.
+    // Queues one line (no newline in it) for the engine's stdin and returns at once. Lines are written in the order
+    // they were sent and never interleave.
     func send(_ line: String) {
-        writeLock.lock()
-        defer { writeLock.unlock() }
-        do {
-            try stdinPipe.fileHandleForWriting.write(contentsOf: Data((line + "\n").utf8))
-        } catch {
-            NSLog("Sail: could not write to the engine (%@): %@", String(line.prefix(40)), String(describing: error))
+        let handle = stdinPipe.fileHandleForWriting
+        let data = Data((line + "\n").utf8)
+        writeQueue.async {
+            do {
+                try handle.write(contentsOf: data)
+            } catch {
+                NSLog("Sail: could not write to the engine (%@): %@", String(line.prefix(40)), String(describing: error))
+            }
         }
     }
 

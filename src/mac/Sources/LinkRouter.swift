@@ -45,9 +45,9 @@ struct LinkRouter {
         return "link " + json
     }
 
-    // Takes an opened URL; returns the lines to write now (none before ready, or when the URL is not taken).
-    mutating func route(_ url: URL, isTorrentFile: (URL) -> Bool = LinkRouter.isSmallRegularFile) -> [String] {
-        guard let line = Self.line(for: url, isTorrentFile: isTorrentFile) else { return [] }
+    // Takes an opened URL; returns nil when it is not one Sail takes, else the lines to write now (none before ready).
+    mutating func route(_ url: URL, isTorrentFile: (URL) -> Bool = LinkRouter.isSmallRegularFile) -> [String]? {
+        guard let line = Self.line(for: url, isTorrentFile: isTorrentFile) else { return nil }
         if ready { return [line] }
         queued.append((url, line))
         return []

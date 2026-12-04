@@ -200,12 +200,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         for url in urls {
-            guard LinkRouter.line(for: url) != nil else {
+            guard let lines = links.route(url) else {
                 NSLog("Sail: not a magnet link or a usable .torrent file: %@",
                       url.isFileURL ? url.lastPathComponent : String(url.absoluteString.prefix(60)))
                 continue
             }
-            for line in links.route(url) { engine?.send(line) }
+            for line in lines { engine?.send(line) }
         }
     }
 

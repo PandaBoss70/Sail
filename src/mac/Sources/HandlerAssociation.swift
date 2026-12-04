@@ -51,8 +51,9 @@ final class HandlerAssociation {
         }
     }
 
+    // Any copy of Sail (by bundle identifier), not only this one.
     private func isSail(_ url: URL) -> Bool {
-        url.resolvingSymlinksInPath().standardizedFileURL.path == app.resolvingSymlinksInPath().standardizedFileURL.path
+        SailBundle.isSail(url, ownURL: app)
     }
 
     // "sail", "other" or "none" for one target.
@@ -107,7 +108,7 @@ final class HandlerAssociation {
                 done()
                 return
             }
-            if let current {
+            if let current { // not Sail's (checked above), so never a copy of Sail
                 defaults.set(current.path, forKey: key)
             } else {
                 defaults.removeObject(forKey: key)
@@ -118,7 +119,8 @@ final class HandlerAssociation {
                 done() // not Sail's: nothing to give back
                 return
             }
-            guard let previous = defaults.string(forKey: key), FileManager.default.fileExists(atPath: previous) else {
+            guard let previous = defaults.string(forKey: key), FileManager.default.fileExists(atPath: previous),
+                  !isSail(URL(fileURLWithPath: previous)) else {
                 NSLog("Sail: no earlier handler to give the %@ type back to; leaving it as it is", String(describing: t))
                 done()
                 return
