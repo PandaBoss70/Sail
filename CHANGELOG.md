@@ -5,7 +5,7 @@ Version numbers only.
 ## Unreleased
 
 ### Highlights
-- macOS (Beta): Sail.app and a DMG for macOS 13 or newer, Apple Silicon and Intel. It supports direct downloads, queues, schedules, categories, batch links, checksums, the browser extension and a menu-bar icon. Video and audio downloads, saved logins, clipboard watch, completion sounds, start at login and in-app Download and install are not in the Mac Beta yet. The app is not signed with a paid Apple certificate, so the first start needs **Open Anyway** in System Settings, Privacy & Security.
+- macOS (Beta): Sail.app and a DMG for macOS 13 or newer, Apple Silicon and Intel. It supports direct downloads, queues, schedules, categories, batch links, checksums, the browser extension and a menu-bar icon. It also has the Torrents tab, Watch now and Stream only with mpv (the official build on macOS 15 or newer, mpv installed with Homebrew on macOS 13 and 14), online subtitles with your own keys (stored encrypted, with a key in the macOS Keychain), and the switch that opens magnet links and .torrent files in Sail. Files already in the folder are checked piece by piece before seeding. Video and audio downloads, saved logins, clipboard watch, completion sounds, start at login and in-app Download and install are not in the Mac Beta yet. The app is not signed with a paid Apple certificate, so the first start needs **Open Anyway** in System Settings, Privacy & Security.
 
 ## 0.9.0 Beta build 1 🎉
 

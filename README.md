@@ -102,7 +102,7 @@ New to GitHub? Click the Windows link below to open the Releases page, open the 
 | [macOS 13 or newer (Apple Silicon and Intel)](https://github.com/PandaBoss70/Sail/releases/tag/v0.8.2-beta.2) | [Available (DMG file): download Sail-0.8.2-beta.2-mac.dmg](https://github.com/PandaBoss70/Sail/releases/download/v0.8.2-beta.2/Sail-0.8.2-beta.2-mac.dmg). Some features are missing, see below. |
 | Linux | Coming later. We need developers, see below. |
 
-Check your download against `SHA256SUMS.txt` from the same release. For the Mac, use the `.sha256` file next to the DMG in the Mac release.
+Check your download against `SHA256SUMS.txt` from the same release. For the Mac, use the `.sha256` file attached to the release next to the DMG.
 
 **First start**
 
@@ -124,7 +124,7 @@ The full user guide, including how the video tools are downloaded and what the r
 2. Open Sail from Applications.
 3. macOS will say it cannot verify the developer. Open **System Settings**, then **Privacy & Security**, scroll down, select **Open Anyway** and confirm. This is needed because Sail is not yet signed with a paid Apple certificate. On macOS 15 and later, Control-click then **Open** no longer skips this.
 
-The Mac version is a Beta. It supports direct downloads, queues, schedules, categories, batch links, checksums, the browser extension and a menu-bar icon. It does not have these yet: video and audio downloads, saved logins, clipboard watch, completion sounds, start at login, and in-app **Download and install** (**Check for updates** opens the release page instead).
+The Mac version is a Beta. It supports direct downloads, queues, schedules, categories, batch links, checksums, the browser extension and a menu-bar icon. It also has the **Torrents** tab (magnet links and .torrent files, file choice, peers, trackers, speed limits, queue, watch folder and notifications). Files already in the folder are checked piece by piece before seeding, and a file that differs stops the torrent and is never changed. **Watch now** and **Stream only** play in mpv: on macOS 15 or newer Sail downloads the official mpv build, and on macOS 13 and 14 it uses mpv installed with Homebrew (otherwise the buttons say `Needs macOS 15 or newer, or mpv installed with Homebrew`). Online subtitles work with your own keys, stored encrypted with a key in the macOS Keychain (macOS may ask once to allow access). Magnet links and .torrent files open in Sail when the switch in Settings is on (macOS may ask you to confirm). It does not have these yet: video and audio downloads, saved logins, clipboard watch, completion sounds, start at login, and in-app **Download and install** (**Check for updates** opens the release page instead).
 
 Sail keeps its data in `~/Library/Application Support/Sail`. To remove Sail, quit it from the menu-bar icon and drag Sail from Applications to the Bin. You can delete the data folder too. Downloaded files stay where they are.
 

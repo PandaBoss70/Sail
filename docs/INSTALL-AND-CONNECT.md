@@ -8,7 +8,7 @@ For Sail 0.9.0 Beta, Windows 10 and 11, 64-bit. Mac users: see section 8. This g
 
 1. Open the **Releases** page of the Sail repository and open the newest release.
 2. Scroll to **Assets** and click the file ending in `-Portable.zip`.
-3. Optional: `SHA256SUMS.txt` in the same release lists the expected SHA-256 of the ZIP. The Windows command `certutil -hashfile <file> SHA256` prints the value of your file so you can compare. For the Mac, use the `.sha256` file next to the DMG in the Mac release; on a Mac, `shasum -a 256 <file>` prints the value of your file.
+3. Optional: `SHA256SUMS.txt` in the same release lists the expected SHA-256 of the ZIP. The Windows command `certutil -hashfile <file> SHA256` prints the value of your file so you can compare. For the Mac, use the `.sha256` file attached to the release next to the DMG; on a Mac, `shasum -a 256 <file>` prints the value of your file.
 
 ## 2. Install (there is no installer)
 
@@ -100,13 +100,19 @@ Open an issue on the repository. Include a screenshot, your Windows version (10 
 
 ## 8. Sail on a Mac (Beta)
 
-For macOS 13 Ventura or newer, Apple Silicon and Intel. The file is `Sail-<version>-beta.<build>-mac.dmg` in the same release as the Windows ZIP.
+For macOS 13 Ventura or newer, Apple Silicon and Intel. The file is `Sail-<version>-beta.<build>-mac.dmg` attached to the same release as the Windows ZIP, together with its `.sha256` file.
 
 **Install and first start**
 
 1. Open the DMG and drag Sail onto Applications.
 2. Open Sail from Applications.
 3. macOS will say it cannot verify the developer. Open **System Settings**, then **Privacy & Security**, scroll down, select **Open Anyway** and confirm. This is needed because Sail is not yet signed with a paid Apple certificate. On macOS 15 and later, Control-click then **Open** no longer skips this.
+
+**What works on a Mac.** Direct downloads, queues, schedules, categories, batch links, checksums, the browser extension and the menu-bar icon. Also the **Torrents** tab: add magnet links and .torrent files, choose files, see peers, edit trackers, set speed limits, use a queue and a watch folder, and get notifications, with the **Torrents & Streaming** settings page. Files already in the folder are checked piece by piece before seeding; a file that differs stops the torrent and is never changed.
+
+- **Watch now** and **Stream only** play in mpv. On macOS 15 or newer Sail downloads the official mpv build. On macOS 13 and 14 it uses mpv installed with Homebrew; without it the buttons say `Needs macOS 15 or newer, or mpv installed with Homebrew`.
+- **Online subtitles** work with your own keys. They are stored encrypted, with a key in the macOS Keychain. macOS may ask once to allow access.
+- **Magnet links and .torrent files** open in Sail when the switch in Settings is on. macOS may ask you to confirm.
 
 **What is not in the Mac Beta yet:** video and audio downloads, saved logins, clipboard watch, completion sounds, start at login, and in-app **Download and install**. **Check for updates** opens the release page.
 
