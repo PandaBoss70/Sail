@@ -41,7 +41,9 @@ Sail is inspired by well-known download managers. It is built with the help of A
 
 ## What it does
 
-![Sail Player: main playback, subtitles, audio, speed, aspect ratio, More menu, next and previous episode cards, hidden controls](docs/images/sail-player-0.10.0-all-screens.png)
+<p align="center">
+  <img src="docs/screenshots/downloads.png" width="820" alt="Sail downloads list">
+</p>
 
 | | |
 |---|---|
@@ -66,16 +68,14 @@ Sail is inspired by well-known download managers. It is built with the help of A
 | Start with Windows | An optional switch in Settings. It is off by default. |
 | Portable | Extract and run. Your data stays in the `SailData` folder next to `Sail.exe`. By default nothing is written to the registry or startup entries; only if you turn on Start with Windows, one startup entry is added for your Windows account. |
 
-<p align="center">
-  <img src="docs/screenshots/downloads.png" width="820" alt="Sail downloads list">
-</p>
-
 | | |
 |---|---|
 | ![New download](docs/screenshots/new.png) | ![Video and audio](docs/screenshots/media.png) |
 | **New download** | **Video and audio** |
 | ![Queues](docs/screenshots/queues.png) | ![Browser connection](docs/screenshots/browser.png) |
 | **Queues** | **Browser connection** |
+
+![Sail Player: main playback, subtitles, audio, speed, aspect ratio, More menu, next and previous episode cards, hidden controls](docs/images/sail-player-0.10.0-all-screens.png)
 
 
 ## Download
