@@ -163,9 +163,25 @@ func (e *torrentEngine) Relocate(hash, newDir string, move bool) error {
 	}
 	moving := move && filepath.Clean(newDir) != filepath.Clean(oldDir)
 	if moving && torrentNoReplace {
-		// macOS: nothing already in the new folder is replaced; the torrent stays where it is.
-		if err := torrentNamesFree(t, newDir, nil); err != nil {
+		// macOS: nothing already in the new folder is replaced, and files of the right size already there (a copy
+		// moved by hand) are used only when every piece that touches them matches. Otherwise the torrent stays
+		// where it is. A file already there keeps its place; the torrent's own copy is then left in the old folder.
+		existing, err := torrentPlacement(t, newDir, skip)
+		if err != nil {
 			return err
+		}
+		if len(existing) > 0 {
+			where := func(i int) []string {
+				if existing[i] {
+					p, _ := safeTorrentPath(newDir, rel[i])
+					return []string{p}
+				}
+				p, _ := safeTorrentPath(oldDir, rel[i])
+				return []string{p, p + ".part"}
+			}
+			if err := verifyTorrentFiles(t, existing, where, nil); err != nil {
+				return err
+			}
 		}
 	}
 	t.Drop()

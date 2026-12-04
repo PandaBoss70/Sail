@@ -326,12 +326,13 @@ func (a *App) watchFolderStep() {
 		known := torrentNoReplace && e.HasTorrentFile(b)
 		if h, err := e.AddFile(b); err != nil {
 			suffix = ".rejected"
-		} else if err := e.NamesFree(h, def, nil); !known && err != nil {
-			// macOS: a new torrent whose file names are taken in the download folder is not started (and not removed
-			// when it was already in the list).
-			e.Remove(h)
-			suffix = ".rejected"
-		} else if err := e.Start(h, nil, def); err != nil {
+		} else if known {
+			if err := e.Start(h, nil, def); err != nil {
+				e.Remove(h)
+				suffix = ".rejected"
+			}
+		} else if err := e.StartPlaced(h, nil, def, func() {}); err != nil {
+			// macOS: a new torrent that cannot be saved safely in the download folder is not started.
 			e.Remove(h)
 			suffix = ".rejected"
 		}

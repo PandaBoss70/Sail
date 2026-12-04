@@ -130,6 +130,8 @@ func TestMacStringsAreTranslatedInEveryLocale(t *testing.T) {
 		"Another app opens magnet links or .torrent files now. Turn this on to open them with Sail.":                                                                                                                                   "app.js",
 		"Starting the player. The first time, mpv is downloaded, so this can take a moment.":                                                                                                                                           "torrents_ui.js",
 		"That folder already has a file with the same name as a file in this torrent. Sail does not replace files, so choose another folder.":                                                                                          "torrent_place.go",
+		"Files already in that folder have the names of files in this torrent, but their contents are different. Sail did not change them. Choose another folder.":                                                                     "torrent_place.go",
+		"Sail is checking the files that are already in the folder. Try again when the check is done.":                                                                                                                                 "torrent_place.go",
 	}
 	for k, file := range keys {
 		b, e := os.ReadFile(file)

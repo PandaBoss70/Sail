@@ -57,29 +57,26 @@ func torrentMoveNoReplace(from, to string) error {
 	return nil
 }
 
-// markTorrentDownloaded marks the finished files of a torrent as downloaded from the internet (com.apple.quarantine),
-// as browsers and Sail's direct downloads do. Each file is opened without following a link; a file that already has
-// the mark keeps it. A failure to set it is logged by quarantineFile and never fails the torrent. The result is false
-// when a file could not be opened as a regular file (not there yet, or gone), so the caller can try again later.
-func markTorrentDownloaded(paths []string) bool {
-	all := true
-	for _, p := range paths {
-		fd, err := unix.Open(p, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-		if err != nil {
-			all = false
-			continue
-		}
-		var st unix.Stat_t
-		if unix.Fstat(fd, &st) == nil && st.Mode&syscall.S_IFMT == syscall.S_IFREG {
-			if _, e := unix.Fgetxattr(fd, quarantineAttr, nil); e != nil {
-				withOwnerWrite(fd, func() { quarantineFile(fd, p) })
-			}
-		} else {
-			all = false
-		}
-		unix.Close(fd)
+// markDownloadedPath marks one file as downloaded from the internet (com.apple.quarantine), as browsers and Sail's
+// direct downloads do. The file is opened without following a link; a file that has the mark already keeps it. The
+// result is true when the file is a regular file that now carries the mark. A torrent's name.part is marked while it
+// is being written: the rename to the final name keeps the inode, so the mark is there the moment the file is done.
+func markDownloadedPath(p string) bool {
+	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return false
 	}
-	return all
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if unix.Fstat(fd, &st) != nil || st.Mode&syscall.S_IFMT != syscall.S_IFREG {
+		return false
+	}
+	if _, e := unix.Fgetxattr(fd, quarantineAttr, nil); e == nil {
+		return true
+	}
+	withOwnerWrite(fd, func() { quarantineFile(fd, p) })
+	_, e := unix.Fgetxattr(fd, quarantineAttr, nil)
+	return e == nil
 }
 
 // withOwnerWrite runs fn with the owner's write permission set on the file behind fd, then puts the mode back. macOS
@@ -98,4 +95,9 @@ func withOwnerWrite(fd int, fn func()) {
 	}
 	fn()
 	unix.Fchmod(fd, mode)
+}
+
+// openReadNoFollow opens p for reading without following a symlink at its name (and without blocking on a FIFO).
+func openReadNoFollow(p string) (*os.File, error) {
+	return os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 }

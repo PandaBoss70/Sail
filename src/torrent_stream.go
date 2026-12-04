@@ -46,15 +46,7 @@ func (e *torrentEngine) dropStreamLocked(hash string) {
 		return
 	}
 	if d := e.dirs[hash]; e.inStreamRoot(d) {
-		// Just after Drop the library can still finish a file (name.part renamed to name) while the folder is being
-		// removed, which leaves that file behind. Try again for a moment until the folder is gone.
-		for i := 0; i < 25; i++ {
-			_ = os.RemoveAll(d)
-			if _, err := os.Lstat(d); os.IsNotExist(err) {
-				break
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
+		_ = os.RemoveAll(d)
 	}
 }
 
@@ -185,12 +177,29 @@ func (e *torrentEngine) StreamReleased(hash string) {
 func (e *torrentEngine) StreamDelete(hash string) error {
 	e.mu.Lock()
 	st := e.streams[hash]
+	dir := e.dirs[hash]
 	e.mu.Unlock()
 	if st == nil || !st.Temp {
 		return errors.New("not a stream-only torrent")
 	}
 	e.RemoveFiles(hash, false) // also drops the stream and its cache folder
+	if torrentNoReplace && e.inStreamRoot(dir) {
+		streamCacheGone(dir)
+	}
 	return nil
+}
+
+// streamCacheGone (macOS) removes a Stream only cache folder again for a moment if something is left in it. Just after
+// Drop the library can still finish a file (name.part renamed to name) while the folder is being removed, which leaves
+// that file behind. It runs without e.mu; dir was checked to be inside the stream cache.
+func streamCacheGone(dir string) {
+	for i := 0; i < 25; i++ {
+		if _, err := os.Lstat(dir); os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+		_ = os.RemoveAll(dir)
+	}
 }
 
 // StreamKeep turns a "Stream only" torrent into a normal download in dir.

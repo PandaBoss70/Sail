@@ -16,5 +16,8 @@ func torrentMoveFile(from, to string) {
 	}
 }
 
-// markTorrentDownloaded does nothing here (macOS only).
-func markTorrentDownloaded(paths []string) bool { return true }
+// markDownloadedPath does nothing here (macOS only).
+func markDownloadedPath(p string) bool { return true }
+
+// openReadNoFollow is only used on macOS; elsewhere it is a plain open.
+func openReadNoFollow(p string) (*os.File, error) { return os.Open(p) }

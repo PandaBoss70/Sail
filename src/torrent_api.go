@@ -94,6 +94,13 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e := a.torrentEngine()
+	if q.Hash != "" && q.Action != "remove" && q.Action != "export" && q.Action != "open-folder" {
+		// macOS: while files already in the folder are checked, or after they did not match, only Remove is possible.
+		if err := e.Blocked(q.Hash); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+	}
 	switch q.Action {
 	case "fonts":
 		jsonOut(w, map[string]interface{}{"fonts": installedFonts(), "default": defaultSubFont})
@@ -337,45 +344,47 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Not enough free disk space for this torrent", 400)
 			return
 		}
-		if err := e.NamesFree(q.Hash, dir, skip); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
-		if err := e.Start(q.Hash, skip, dir); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
-		a.rememberTorrentFolder(strings.TrimSpace(q.Dir))
-		if q.Keep {
-			// The .torrent file is saved next to the download, never over an existing file.
-			if b, n, err := e.Export(q.Hash); err == nil {
-				if fn := safeFolderName(n); fn != "" {
-					p := uniquePath(filepath.Join(dir, fn+".torrent"))
-					if os.WriteFile(p, b, 0o644) == nil {
-						e.SetTorrentFile(q.Hash, p)
+		// The rest runs once the torrent has started: at once, or on macOS after files already in the folder were
+		// checked (StartPlaced).
+		after := func() {
+			if q.Keep {
+				// The .torrent file is saved next to the download, never over an existing file.
+				if b, n, err := e.Export(q.Hash); err == nil {
+					if fn := safeFolderName(n); fn != "" {
+						p := uniquePath(filepath.Join(dir, fn+".torrent"))
+						if os.WriteFile(p, b, 0o644) == nil {
+							e.SetTorrentFile(q.Hash, p)
+						}
 					}
 				}
 			}
-		}
-		if q.Seq {
-			_ = e.SetSequential(q.Hash, true)
-		}
-		if c := strings.TrimSpace(q.Cat); c != "" && len(c) <= 64 {
-			_ = e.SetCategory(q.Hash, c)
-		}
-		if q.Down > 0 || q.Up > 0 {
-			_ = e.SetLimits(q.Hash, q.Down, q.Up)
-		}
-		if q.Paused {
-			e.SetPaused(q.Hash, true)
-		} else if q.Force && q.At == 0 {
-			e.ForceStart(q.Hash)
-		} else if q.At > 0 {
-			// Scheduled start: the torrent waits paused and starts at the chosen time while Sail is open.
-			if wait := time.Until(time.Unix(q.At, 0)); wait > 0 && wait < 366*24*time.Hour {
-				e.SetPaused(q.Hash, true)
-				e.ScheduleStart(q.Hash, wait)
+			if q.Seq {
+				_ = e.SetSequential(q.Hash, true)
 			}
+			if c := strings.TrimSpace(q.Cat); c != "" && len(c) <= 64 {
+				_ = e.SetCategory(q.Hash, c)
+			}
+			if q.Down > 0 || q.Up > 0 {
+				_ = e.SetLimits(q.Hash, q.Down, q.Up)
+			}
+			if q.Paused {
+				e.SetPaused(q.Hash, true)
+			} else if q.Force && q.At == 0 {
+				e.ForceStart(q.Hash)
+			} else if q.At > 0 {
+				// Scheduled start: the torrent waits paused and starts at the chosen time while Sail is open.
+				if wait := time.Until(time.Unix(q.At, 0)); wait > 0 && wait < 366*24*time.Hour {
+					e.SetPaused(q.Hash, true)
+					e.ScheduleStart(q.Hash, wait)
+				}
+			}
+		}
+		if err := e.StartPlaced(q.Hash, skip, dir, func() {
+			a.rememberTorrentFolder(strings.TrimSpace(q.Dir))
+			after()
+		}); err != nil {
+			http.Error(w, err.Error(), 400)
+			return
 		}
 		jsonOut(w, map[string]bool{"ok": true})
 	case "stop", "start":

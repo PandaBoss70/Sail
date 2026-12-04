@@ -35,7 +35,9 @@ type torrentEngine struct {
 	paused      map[string]bool
 	lastPeers   map[string][]torrent.PeerInfo // peers a paused torrent was connected to, tried again on resume
 	checking    map[string]bool
-	checkDone   map[string]int // pieces verified so far in a running recheck
+	checkDone   map[string]int    // pieces verified so far in a running recheck
+	verifying   map[string]bool   // macOS: files already in the chosen folder are being checked before the start
+	failed      map[string]string // macOS: those files did not match; the torrent was never started (the message)
 	pending     map[string]bool
 	seq         map[string]bool
 	limits      map[string][2]int64
@@ -51,10 +53,10 @@ type torrentEngine struct {
 	local       bool              // tests: loopback only, no DHT
 	onDone      func(name string) // called once when a torrent that was downloading finishes
 	working     map[string]bool
-	marked      map[string]string    // macOS: the folder whose finished files were marked as downloaded, per torrent
-	seedSince   map[string]time.Time // when a torrent was first seen seeding in this session
-	limitHit    map[string]bool      // seeding stopped by the ratio or time limit; the user may turn it back on
-	metaText    map[string][2]string // comment and creator read from the .torrent file when it was added
+	marked      map[string]map[string]bool // macOS: per torrent, the file paths that carry the downloaded mark
+	seedSince   map[string]time.Time       // when a torrent was first seen seeding in this session
+	limitHit    map[string]bool            // seeding stopped by the ratio or time limit; the user may turn it back on
+	metaText    map[string][2]string       // comment and creator read from the .torrent file when it was added
 	watchStop   chan struct{}
 	set         TorrentSettings
 	dlim        *rate.Limiter
@@ -104,6 +106,7 @@ type torrentInfo struct {
 	Progress       float64              `json:"progress"`
 	CheckProgress  float64              `json:"checkProgress,omitempty"` // 0..1 while the files are being checked
 	Status         string               `json:"status"`
+	Error          string               `json:"error,omitempty"` // macOS: why the torrent was not started
 	DownSpeed      int64                `json:"downSpeed"`
 	UpSpeed        int64                `json:"upSpeed"`
 	ETA            int64                `json:"eta"`
@@ -178,6 +181,9 @@ func (e *torrentEngine) watchDone(stop chan struct{}) {
 			return
 		case <-t.C:
 			e.list(false)
+			if torrentNoReplace {
+				e.markStep()
+			}
 			e.mu.Lock()
 			e.queueStepLocked()
 			e.mu.Unlock()
@@ -253,7 +259,7 @@ func (e *torrentEngine) list(withPending bool) []torrentInfo {
 	now := time.Now()
 	for _, t := range e.orderedLocked() {
 		h := t.InfoHash().HexString()
-		if e.pending[h] && !withPending {
+		if e.pending[h] && !withPending && !e.verifying[h] && e.failed[h] == "" {
 			continue
 		}
 		st := t.Stats()
@@ -323,7 +329,7 @@ func (e *torrentEngine) list(withPending bool) []torrentInfo {
 					fp = float64(f.BytesCompleted()) / float64(f.Length())
 				}
 				chk := 0.0
-				if e.checking[h] {
+				if e.checking[h] || e.verifying[h] {
 					b, en := f.BeginPieceIndex(), f.EndPieceIndex()
 					if en > b {
 						chk = float64(e.checkDone[h]-b) / float64(en-b)
@@ -338,7 +344,9 @@ func (e *torrentEngine) list(withPending bool) []torrentInfo {
 			ti.Pieces = fmt.Sprintf("%d x %d KiB", t.NumPieces(), t.Info().PieceLength/1024)
 			ti.Comment, ti.Creator = e.metaText[h][0], e.metaText[h][1]
 			switch {
-			case e.checking[h]:
+			case e.failed[h] != "":
+				ti.Status, ti.Error = "error", e.failed[h]
+			case e.checking[h] || e.verifying[h]:
 				ti.Status = "checking"
 				if n := t.NumPieces(); n > 0 {
 					ti.CheckProgress = float64(e.checkDone[h]) / float64(n)
@@ -388,33 +396,6 @@ func (e *torrentEngine) list(withPending bool) []torrentInfo {
 		case "seeding":
 			e.seedLimitLocked(h, t, ti)
 			ti.NoUpload = e.noUpload[h]
-			if torrentNoReplace && t.Info() != nil && e.marked[h] != ti.Dir {
-				// macOS: the finished files get the downloaded-from-the-internet mark, as direct downloads do; once per
-				// torrent and folder in a session (a file that has the mark already is left alone).
-				if e.marked == nil {
-					e.marked = map[string]string{}
-				}
-				e.marked[h] = ti.Dir
-				var paths []string
-				for _, f := range t.Files() {
-					if f.Priority() == torrent.PiecePriorityNone {
-						continue
-					}
-					if p, err := safeTorrentPath(ti.Dir, f.Path()); err == nil {
-						paths = append(paths, p)
-					}
-				}
-				go func(h, dir string) {
-					if !markTorrentDownloaded(paths) {
-						// A file was not there yet (or is gone): try again at the next sample.
-						e.mu.Lock()
-						if e.marked[h] == dir {
-							delete(e.marked, h)
-						}
-						e.mu.Unlock()
-					}
-				}(h, ti.Dir)
-			}
 			if e.working[h] {
 				delete(e.working, h)
 				if e.onDone != nil {
@@ -529,6 +510,13 @@ func (e *torrentEngine) RemoveFiles(hash string, del bool) { e.RemoveWith(hash, 
 func (e *torrentEngine) RemoveWith(hash string, delData, delTorrent bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.verifying[hash] || e.failed[hash] != "" {
+		// macOS: the files at the torrent's names were there before it and are not its own; they are never deleted.
+		delData = false
+		delete(e.verifying, hash)
+		delete(e.failed, hash)
+	}
+	delete(e.marked, hash)
 	if t := e.find(hash); t != nil {
 		var paths []string
 		base := e.dirOf(hash)
