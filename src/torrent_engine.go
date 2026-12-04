@@ -55,6 +55,7 @@ type torrentEngine struct {
 	onDone      func(name string) // called once when a torrent that was downloading finishes
 	working     map[string]bool
 	marked      map[string]map[string]bool // macOS: per torrent, the file paths that carry the downloaded mark
+	found       map[string]map[string]bool // macOS: per torrent, files that were already in the folder (never marked)
 	seedSince   map[string]time.Time       // when a torrent was first seen seeding in this session
 	limitHit    map[string]bool            // seeding stopped by the ratio or time limit; the user may turn it back on
 	metaText    map[string][2]string       // comment and creator read from the .torrent file when it was added
@@ -294,6 +295,12 @@ func (e *torrentEngine) list(withPending bool) []torrentInfo {
 		if t.Info() != nil {
 			ti.Size = t.Length()
 			done := t.BytesCompleted()
+			// macOS: a torrent that was not added yet, whose files are being checked or did not match, has nothing
+			// of its own on disk: what is at its names was there before it.
+			unproven := torrentNoReplace && (e.pending[h] || e.failed[h] != "" || e.verifying[h])
+			if unproven {
+				done = 0
+			}
 			var want int64
 			if e.queued[h] {
 				want, _ = e.wantLocked(t, h)
@@ -326,7 +333,7 @@ func (e *torrentEngine) list(withPending bool) []torrentInfo {
 					want += f.Length()
 				}
 				fp := 0.0
-				if f.Length() > 0 {
+				if !unproven && f.Length() > 0 {
 					fp = float64(f.BytesCompleted()) / float64(f.Length())
 				}
 				chk := 0.0
@@ -489,6 +496,10 @@ func (e *torrentEngine) Start(hash string, skip map[int]bool, dir string) error 
 		e.dirs[hash] = dir
 	}
 	delete(e.pending, hash)
+	if torrentNoReplace {
+		// macOS: the torrent was held while it was looked at (Inspect) or its files were checked (StartPlaced).
+		e.releaseTorrentDataLocked(hash, t)
+	}
 	e.applyTrackerList(t)
 	for i, f := range t.Files() {
 		if skip[i] {
@@ -518,6 +529,7 @@ func (e *torrentEngine) RemoveWith(hash string, delData, delTorrent bool) {
 		delete(e.failed, hash)
 	}
 	delete(e.marked, hash)
+	delete(e.found, hash)
 	delete(e.relocating, hash) // a Set location check that is running sees this and gives up
 	if t := e.find(hash); t != nil {
 		var paths []string
@@ -594,6 +606,16 @@ func (e *torrentEngine) Close() {
 func (e *torrentEngine) Inspect(magnet string, data []byte) (torrentInfo, error) {
 	var hash string
 	var err error
+	known := map[string]bool{}
+	if torrentNoReplace {
+		e.mu.Lock()
+		if e.client != nil {
+			for _, t := range e.client.Torrents() {
+				known[t.InfoHash().HexString()] = true
+			}
+		}
+		e.mu.Unlock()
+	}
 	if magnet != "" {
 		hash, err = e.AddMagnet(magnet)
 	} else {
@@ -608,6 +630,11 @@ func (e *torrentEngine) Inspect(magnet string, data []byte) (torrentInfo, error)
 		e.pending = map[string]bool{}
 	}
 	e.pending[hash] = true
+	if torrentNoReplace && t != nil && !known[hash] {
+		// macOS: until the user adds it, the torrent neither downloads nor uploads: files of the right size already at
+		// its names in the default folder are not its own and are never served to peers.
+		holdTorrentData(t)
+	}
 	e.mu.Unlock()
 	if t == nil {
 		return torrentInfo{}, errors.New("torrent not found")
@@ -735,7 +762,9 @@ func (e *torrentEngine) SetSeeding(hash string, on bool) error {
 		e.noUpload = map[string]bool{}
 	}
 	e.noUpload[hash] = !on
-	if on {
+	if on && torrentNoReplace && e.pending[hash] {
+		// macOS: a torrent that was not added (or whose files are being checked or did not match) stays held.
+	} else if on {
 		t.AllowDataUpload()
 	} else {
 		t.DisallowDataUpload()
@@ -941,6 +970,9 @@ func (e *torrentEngine) applyPauseNetLocked(hash string, t *torrent.Torrent, pau
 	n := e.set.MaxConns
 	if n <= 0 {
 		n = 50
+	}
+	if torrentNoReplace && e.pending[hash] {
+		return // macOS: a torrent that was not added stays held (see holdTorrentData)
 	}
 	t.SetMaxEstablishedConns(n)
 	t.AllowDataDownload()

@@ -245,6 +245,10 @@ func (e *torrentEngine) StartPlaced(hash string, skip map[int]bool, dir string, 
 	for _, f := range t.Files() {
 		f.SetPriority(torrent.PiecePriorityNone)
 	}
+	// Nothing is served either: the files at its names (here or in the default folder) are not proven to be its own.
+	// It also keeps no peer connections, so it tells no peer which pieces it has.
+	holdTorrentData(t)
+	t.SetMaxEstablishedConns(0)
 	if e.dirs == nil {
 		e.dirs = map[string]string{}
 	}
@@ -282,6 +286,18 @@ func (e *torrentEngine) StartPlaced(hash string, skip map[int]bool, dir string, 
 			e.failed[hash] = verr.Error()
 			e.dirs[hash] = dir
 		}
+		if still && verr == nil {
+			// The files that were already there are the user's own: they are used, but never marked as downloaded.
+			if e.found == nil {
+				e.found = map[string]map[string]bool{}
+			}
+			e.found[hash] = map[string]bool{}
+			for i := range existing {
+				if p, err := safeTorrentPath(dir, t.Files()[i].Path()); err == nil {
+					e.found[hash][p] = true
+				}
+			}
+		}
 		e.mu.Unlock()
 		if !still || verr != nil {
 			return
@@ -293,6 +309,28 @@ func (e *torrentEngine) StartPlaced(hash string, skip map[int]bool, dir string, 
 		after()
 	}()
 	return nil
+}
+
+// holdTorrentData stops a torrent that was not added (macOS) from downloading or uploading any data.
+func holdTorrentData(t *torrent.Torrent) {
+	t.DisallowDataDownload()
+	t.DisallowDataUpload()
+}
+
+// releaseTorrentDataLocked lets a torrent that was held (holdTorrentData) transfer again when it is added: download,
+// peer connections, and upload unless the user switched uploading off for it. e.mu is held.
+func (e *torrentEngine) releaseTorrentDataLocked(hash string, t *torrent.Torrent) {
+	n := e.set.MaxConns
+	if n <= 0 {
+		n = 50
+	}
+	t.SetMaxEstablishedConns(n)
+	t.AllowDataDownload()
+	if e.noUpload[hash] {
+		t.DisallowDataUpload()
+	} else {
+		t.AllowDataUpload()
+	}
 }
 
 // blockedLocked is the reason nothing but Remove may be done with a torrent: it is being checked, or its folder holds
@@ -355,7 +393,7 @@ func (e *torrentEngine) markStep() {
 					continue
 				}
 				p, err := safeTorrentPath(dir, f.Path())
-				if err != nil || e.marked[h][p] {
+				if err != nil || e.marked[h][p] || e.found[h][p] {
 					continue
 				}
 				jobs = append(jobs, job{h, p})

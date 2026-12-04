@@ -5,6 +5,7 @@ import (
 	"github.com/anacrolix/torrent/storage"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/bencode"
@@ -13,17 +14,18 @@ import (
 
 // Saved torrents survive a restart: one small JSON list plus a copy of each .torrent file.
 type savedTorrent struct {
-	Hash     string `json:"hash"`
-	Paused   bool   `json:"paused"`
-	NoUpload bool   `json:"noUpload"`
-	Skip     []int  `json:"skip"`
-	Name     string `json:"name,omitempty"`
-	Dir      string `json:"dir,omitempty"`
-	Seq      bool   `json:"seq,omitempty"`
-	Down     int64  `json:"down,omitempty"`
-	Up       int64  `json:"up,omitempty"`
-	Cat      string `json:"cat,omitempty"`
-	File     string `json:"file,omitempty"` // .torrent file saved next to the download
+	Hash     string   `json:"hash"`
+	Paused   bool     `json:"paused"`
+	NoUpload bool     `json:"noUpload"`
+	Skip     []int    `json:"skip"`
+	Name     string   `json:"name,omitempty"`
+	Dir      string   `json:"dir,omitempty"`
+	Seq      bool     `json:"seq,omitempty"`
+	Down     int64    `json:"down,omitempty"`
+	Up       int64    `json:"up,omitempty"`
+	Cat      string   `json:"cat,omitempty"`
+	File     string   `json:"file,omitempty"`  // .torrent file saved next to the download
+	Found    []string `json:"found,omitempty"` // macOS: files that were already in the folder; never marked as downloaded
 }
 
 func (e *torrentEngine) storePath() string { return filepath.Join(e.stateDir, "torrents.json") }
@@ -44,6 +46,10 @@ func (e *torrentEngine) persistLocked() {
 			os.WriteFile(filepath.Join(e.stateDir, "torrents", h+".torrent"), b, 0o600)
 		}
 		st := savedTorrent{Hash: h, Paused: e.paused[h], NoUpload: e.noUpload[h], Name: e.names[h], Dir: e.dirs[h], Seq: e.seq[h], Down: e.limits[h][0], Up: e.limits[h][1], Cat: e.cats[h], File: e.torrentFile[h]}
+		for p := range e.found[h] {
+			st.Found = append(st.Found, p)
+		}
+		sort.Strings(st.Found)
 		for i, f := range t.Files() {
 			if f.Priority() == torrent.PiecePriorityNone && !e.paused[h] && !e.queued[h] {
 				st.Skip = append(st.Skip, i)
@@ -172,6 +178,15 @@ func (e *torrentEngine) Restore() {
 				e.torrentFile = map[string]string{}
 			}
 			e.torrentFile[s.Hash] = s.File
+		}
+		if len(s.Found) > 0 {
+			if e.found == nil {
+				e.found = map[string]map[string]bool{}
+			}
+			e.found[s.Hash] = map[string]bool{}
+			for _, p := range s.Found {
+				e.found[s.Hash][p] = true
+			}
 		}
 		if s.Cat != "" {
 			if e.cats == nil {

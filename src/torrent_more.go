@@ -148,6 +148,14 @@ func (e *torrentEngine) Relocate(hash, newDir string, move bool) error {
 		e.mu.Unlock()
 		return errors.New("torrent not ready")
 	}
+	if torrentNoReplace {
+		// macOS: a torrent that is being checked, or whose folder holds different files, is never moved or re-added;
+		// the check and what follows happen under this one hold of e.mu.
+		if err := e.blockedLocked(hash); err != nil {
+			e.mu.Unlock()
+			return err
+		}
+	}
 	oldDir := e.dirOf(hash)
 	if newDir == "" {
 		newDir = oldDir
@@ -166,9 +174,6 @@ func (e *torrentEngine) Relocate(hash, newDir string, move bool) error {
 		// moved by hand) are used only when every piece that touches them matches. Otherwise the torrent stays
 		// where it is. A file already there keeps its place; the torrent's own copy is then left in the old folder.
 		existing, err := torrentPlacement(t, newDir, skip)
-		if err == nil && len(existing) > 0 {
-			err = e.blockedLocked(hash)
-		}
 		if err != nil {
 			e.mu.Unlock()
 			return err

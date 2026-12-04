@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/anacrolix/torrent"
+	"github.com/anacrolix/torrent/metainfo"
+	"github.com/anacrolix/torrent/storage"
 	"golang.org/x/sys/unix"
 )
 
@@ -519,5 +521,180 @@ func TestPlaceCheckIgnoresAReAddedTorrent(t *testing.T) {
 	close(gates[1])
 	if ti := ps.waitFor("error", nil); ti.Error != errTorrentFilesDiffer || ti.Dir != dir {
 		t.Fatalf("new torrent state: %+v", ti)
+	}
+}
+
+// leecher is a client with an empty folder that wants the whole torrent and asks only the engine for it.
+func (ps *placeSwarm) leecher(mb []byte) *torrent.Torrent {
+	ps.t.Helper()
+	d := ps.t.TempDir()
+	cfg := torrent.NewDefaultClientConfig()
+	cfg.DataDir = d
+	cfg.DefaultStorage = storage.NewFile(d)
+	cfg.NoDHT, cfg.DisableTrackers, cfg.DisableIPv6 = true, true, true
+	cfg.ListenPort = 0
+	c, err := torrent.NewClient(cfg)
+	if err != nil {
+		ps.t.Fatal(err)
+	}
+	ps.t.Cleanup(func() { c.Close() })
+	mi, err := metainfo.Load(bytes.NewReader(mb))
+	if err != nil {
+		ps.t.Fatal(err)
+	}
+	lt, err := c.AddTorrent(mi)
+	if err != nil {
+		ps.t.Fatal(err)
+	}
+	<-lt.GotInfo()
+	lt.DownloadAll()
+	return lt
+}
+
+// askEngine has the leecher ask the engine for pieces for a while; it fails when the engine sent any data.
+func (ps *placeSwarm) askEngine(lt *torrent.Torrent, when string) {
+	ps.t.Helper()
+	for i := 0; i < 20; i++ {
+		ps.e.mu.Lock()
+		var addr torrent.PeerRemoteAddr
+		if ps.e.client != nil && len(ps.e.client.ListenAddrs()) > 0 {
+			addr = ps.e.client.ListenAddrs()[0]
+		}
+		et := ps.e.find(ps.hash)
+		ps.e.mu.Unlock()
+		if addr != nil {
+			lt.AddPeers([]torrent.PeerInfo{{Addr: addr, Trusted: true}})
+		}
+		time.Sleep(200 * time.Millisecond)
+		if et != nil {
+			st := et.Stats()
+			if n := st.BytesWrittenData.Int64(); n > 0 {
+				ps.t.Fatalf("%s: the engine uploaded %d bytes", when, n)
+			}
+		}
+		if n := lt.BytesCompleted(); n > 0 {
+			ps.t.Fatalf("%s: a peer got %d bytes", when, n)
+		}
+	}
+}
+
+func (ps *placeSwarm) shown(when string) torrentInfo {
+	ps.t.Helper()
+	for _, ti := range ps.e.list(true) {
+		if ti.Hash == ps.hash {
+			if ti.Progress != 0 {
+				ps.t.Fatalf("%s: progress %v", when, ti.Progress)
+			}
+			for _, f := range ti.Files {
+				if f.Progress != 0 {
+					ps.t.Fatalf("%s: file progress %+v", when, f)
+				}
+			}
+			return ti
+		}
+	}
+	ps.t.Fatalf("%s: not in the list", when)
+	return torrentInfo{}
+}
+
+// A torrent looked at in the Add window, or whose folder holds a same-size file with other content, never uploads
+// that file to peers and shows no progress: the file is the user's own, not the torrent's.
+func TestHeldTorrentNeverUploads(t *testing.T) {
+	ps := newPlaceSwarm(t)
+	mb, _, err := ps.e.Export(ps.hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ps.e.Remove(ps.hash)
+	def := ps.e.dir
+	os.MkdirAll(filepath.Join(def, "pack"), 0o755)
+	mine := bytes.Repeat([]byte("mine"), len(ps.data)/4)
+	user := filepath.Join(def, "pack", "movie.mkv")
+	os.WriteFile(user, mine, 0o644)
+	os.WriteFile(filepath.Join(def, "pack", "other.bin"), bytes.Repeat([]byte("o"), len(ps.other())), 0o644)
+	if _, err := ps.e.Inspect("", mb); err != nil {
+		t.Fatal(err)
+	}
+	lt := ps.leecher(mb)
+	ps.shown("after Inspect")
+	ps.askEngine(lt, "after Inspect")
+
+	ps.confirm(def, nil)
+	if ti := ps.waitFor("error", nil); ti.Error != errTorrentFilesDiffer {
+		t.Fatalf("error %q", ti.Error)
+	}
+	ps.shown("after add-confirm")
+	ps.askEngine(lt, "after add-confirm")
+	ps.shown("later")
+	if b, _ := os.ReadFile(user); !bytes.Equal(b, mine) {
+		t.Fatal("the user's file changed")
+	}
+}
+
+// Set location refuses a torrent whose files are being checked, whatever the move: the check and the refusal happen
+// under one hold of the engine lock, also without a move and into a folder with nothing in it.
+func TestRelocateRefusesAVerifyingTorrent(t *testing.T) {
+	ps := newPlaceSwarm(t)
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "pack"), 0o755)
+	os.WriteFile(filepath.Join(dir, "pack", "movie.mkv"), ps.data, 0o644)
+	started, release := holdVerify(t, &placeVerify)
+	ps.confirm(dir, nil)
+	waitStarted(t, started)
+	for name, c := range map[string]struct {
+		dir  string
+		move bool
+	}{
+		"reannounce":   {"", false},
+		"same folder":  {dir, true},
+		"empty folder": {t.TempDir(), true},
+		"no move":      {t.TempDir(), false},
+	} {
+		if err := ps.e.Relocate(ps.hash, c.dir, c.move); err == nil || err.Error() != errTorrentChecking {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	release()
+	ps.waitFor("seeding", nil)
+	if ps.e.dirOf(ps.hash) != dir {
+		t.Fatal("the torrent moved")
+	}
+}
+
+// Files that were already in the folder and matched are the user's own: they are used but never marked as downloaded.
+// The files Sail downloads are marked, and the difference survives a restart.
+func TestFoundFilesAreNotMarked(t *testing.T) {
+	ps := newPlaceSwarm(t)
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "pack"), 0o755)
+	movie := filepath.Join(dir, "pack", "movie.mkv")
+	other := filepath.Join(dir, "pack", "other.bin")
+	os.WriteFile(movie, ps.data, 0o644)
+	ps.confirm(dir, nil)
+	ps.waitFor("seeding", func() bool {
+		b, _ := os.ReadFile(other)
+		return bytes.Equal(b, ps.other()) && hasQuarantine(other)
+	})
+	for i := 0; i < 3; i++ {
+		ps.e.markStep()
+	}
+	if hasQuarantine(movie) {
+		t.Fatal("the user's own file was marked as downloaded")
+	}
+	b, _ := os.ReadFile(ps.e.storePath())
+	var saved []savedTorrent
+	if err := json.Unmarshal(b, &saved); err != nil || len(saved) != 1 || len(saved[0].Found) != 1 || saved[0].Found[0] != movie {
+		t.Fatalf("saved: %s", b)
+	}
+	// After a restart the file is still not marked.
+	ps.e.Close()
+	e2 := &torrentEngine{dir: t.TempDir(), stateDir: ps.e.stateDir, local: true}
+	t.Cleanup(e2.Close)
+	e2.Restore()
+	for i := 0; i < 3; i++ {
+		e2.markStep()
+	}
+	if hasQuarantine(movie) || !hasQuarantine(other) {
+		t.Fatal("marks wrong after a restart")
 	}
 }
