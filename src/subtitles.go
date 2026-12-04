@@ -1,0 +1,811 @@
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Subtitles from the web for the player. The user brings his own key for each service (SubSource, SubDL,
+// OpenSubtitles); Sail ships none. Keys are stored sealed (Windows DPAPI) in the Sail data folder and are never
+// sent back to the page. A search uses the video's file name only.
+
+var (
+	subSourceBase = "https://api.subsource.net/api/v1"
+	subDLBase     = "https://api.subdl.com/api/v1"
+	subDLDownload = "https://dl.subdl.com"
+	openSubBase   = "https://api.opensubtitles.com/api/v1"
+	subUserAgent  = "Sail v0.9.0"
+)
+
+const maxSubBytes = 5 << 20
+
+type subKeys struct{ SubSource, SubDL, OpenSubtitles string }
+
+var subServices = []string{"subsource", "subdl", "opensubtitles"}
+
+func subKeysFile(dir string) string { return filepath.Join(dir, "subtitle-keys.dat") }
+
+func loadSubKeys(dir string) subKeys {
+	var k subKeys
+	b, err := os.ReadFile(subKeysFile(dir))
+	if err != nil {
+		return k
+	}
+	if p, err := unprotectLocal(b); err == nil {
+		_ = json.Unmarshal(p, &k)
+	}
+	return k
+}
+
+func saveSubKeys(dir string, k subKeys) error {
+	b, _ := json.Marshal(k)
+	sealed, err := protectLocal(b)
+	if err != nil {
+		return err
+	}
+	tmp := subKeysFile(dir) + ".tmp"
+	if err := os.WriteFile(tmp, sealed, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, subKeysFile(dir))
+}
+
+func (k subKeys) get(service string) string {
+	switch service {
+	case "subsource":
+		return k.SubSource
+	case "subdl":
+		return k.SubDL
+	case "opensubtitles":
+		return k.OpenSubtitles
+	}
+	return ""
+}
+
+func (k *subKeys) set(service, v string) bool {
+	switch service {
+	case "subsource":
+		k.SubSource = v
+	case "subdl":
+		k.SubDL = v
+	case "opensubtitles":
+		k.OpenSubtitles = v
+	default:
+		return false
+	}
+	return true
+}
+
+var subKeyPattern = regexp.MustCompile(`^[A-Za-z0-9._\-]{8,200}$`)
+
+// subLang holds the names each service uses for one language.
+type subLang struct{ Code, SubSource, SubDL, OpenSub string }
+
+var subLangs = []subLang{
+	{"en", "english", "EN", "en"},
+	{"ar", "arabic", "AR", "ar"},
+	{"fa", "farsi_persian", "FA", "fa"},
+	{"de", "german", "DE", "de"},
+	{"es", "spanish", "ES", "es"},
+	{"fr", "french", "FR", "fr"},
+	{"pt", "portuguese", "PT", "pt-PT"},
+	{"ru", "russian", "RU", "ru"},
+	{"tr", "turkish", "TR", "tr"},
+	{"it", "italian", "IT", "it"},
+	{"hi", "hindi", "HI", "hi"},
+	{"id", "indonesian", "ID", "id"},
+}
+
+func findSubLang(code string) subLang {
+	for _, l := range subLangs {
+		if l.Code == code {
+			return l
+		}
+	}
+	return subLangs[0]
+}
+
+func validSubLang(code string) bool {
+	for _, l := range subLangs {
+		if l.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+// subQuery is what a file name says about the video.
+type subQuery struct {
+	Title           string
+	Year            int
+	Season, Episode int
+}
+
+var (
+	reSxxExx = regexp.MustCompile(`(?i)\bs(\d{1,2})[ ._-]?e(\d{1,3})\b`)
+	reNxNN   = regexp.MustCompile(`(?i)\b(\d{1,2})x(\d{2,3})\b`)
+	reYear   = regexp.MustCompile(`[ ._(\[]((?:19|20)\d{2})(?:[ ._)\]]|$)`)
+	reJunk   = regexp.MustCompile(`(?i)\b(2160p|1080p|720p|480p|4k|uhd|bluray|blu-ray|brrip|bdrip|webrip|web-dl|webdl|web|hdtv|hdrip|dvdrip|x264|x265|h264|h265|hevc|av1|10bit|aac|ac3|dts|ddp?5?\.?1?|atmos|remux|proper|repack|extended|unrated|multi)\b`)
+)
+
+func parseSubQuery(file string) subQuery {
+	name := path.Base(strings.ReplaceAll(file, "\\", "/"))
+	name = strings.TrimSuffix(name, filepath.Ext(name))
+	var q subQuery
+	cut := len(name)
+	if m := reSxxExx.FindStringSubmatchIndex(name); m != nil {
+		q.Season, _ = strconv.Atoi(name[m[2]:m[3]])
+		q.Episode, _ = strconv.Atoi(name[m[4]:m[5]])
+		cut = m[0]
+	} else if m := reNxNN.FindStringSubmatchIndex(name); m != nil {
+		q.Season, _ = strconv.Atoi(name[m[2]:m[3]])
+		q.Episode, _ = strconv.Atoi(name[m[4]:m[5]])
+		cut = m[0]
+	}
+	if m := reYear.FindStringSubmatchIndex(name); m != nil && m[0] < cut {
+		q.Year, _ = strconv.Atoi(name[m[2]:m[3]])
+		cut = m[0]
+	}
+	title := name[:cut]
+	if cut == len(name) {
+		if m := reJunk.FindStringIndex(title); m != nil {
+			title = title[:m[0]]
+		}
+	}
+	title = strings.NewReplacer(".", " ", "_", " ", "-", " ", "[", " ", "]", " ", "(", " ", ")", " ").Replace(title)
+	q.Title = strings.Join(strings.Fields(title), " ")
+	return q
+}
+
+// subCand is one subtitle a service offers.
+type subCand struct {
+	Service string `json:"service"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Lang    string `json:"lang"`
+	HI      bool   `json:"hi,omitempty"`
+	score   int
+}
+
+var subHTTP = &http.Client{Timeout: 25 * time.Second}
+
+func subGet(ctx context.Context, u string, hdr map[string]string, limit int64) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("User-Agent", subUserAgent)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	resp, err := subHTTP.Do(req)
+	if err != nil {
+		return nil, 0, errors.New("The subtitle service could not be reached.")
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, resp.StatusCode, err
+	}
+	if int64(len(b)) > limit {
+		return nil, resp.StatusCode, errors.New("The subtitle download is too large.")
+	}
+	return b, resp.StatusCode, nil
+}
+
+func subStatusErr(service string, code int) error {
+	switch {
+	case code == 401 || code == 403:
+		return fmt.Errorf("%s did not accept the key. Check it in Settings.", service)
+	case code == 429:
+		return fmt.Errorf("%s says you used up the limit for now. Try again later.", service)
+	case code >= 400:
+		return fmt.Errorf("%s answered with an error (%d).", service, code)
+	}
+	return nil
+}
+
+// score ranks a candidate name against the file name: shared words count, so a matching release tag wins.
+func subScore(file, cand string) int {
+	words := func(s string) map[string]bool {
+		m := map[string]bool{}
+		for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z') }) {
+			if len(w) > 1 {
+				m[w] = true
+			}
+		}
+		return m
+	}
+	a, b := words(file), words(cand)
+	n := 0
+	for w := range a {
+		if b[w] {
+			n++
+		}
+	}
+	return n
+}
+
+func searchSubSource(ctx context.Context, key string, q subQuery, lang subLang, file string) ([]subCand, error) {
+	h := map[string]string{"X-API-Key": key}
+	v := url.Values{"searchType": {"text"}, "q": {strings.ToLower(q.Title)}}
+	if q.Season > 0 {
+		v.Set("season", strconv.Itoa(q.Season))
+	}
+	b, code, err := subGet(ctx, subSourceBase+"/movies/search?"+v.Encode(), h, 2<<20)
+	if err != nil {
+		return nil, err
+	}
+	if e := subStatusErr("SubSource", code); e != nil {
+		return nil, e
+	}
+	var ms struct {
+		Data []struct {
+			MovieID     json.Number `json:"movieId"`
+			Title       string      `json:"title"`
+			ReleaseYear json.Number `json:"releaseYear"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(b, &ms) != nil {
+		return nil, errors.New("SubSource sent an answer Sail could not read.")
+	}
+	id := ""
+	for _, m := range ms.Data {
+		if !strings.Contains(strings.ToLower(m.Title), strings.ToLower(q.Title)) {
+			continue
+		}
+		if y, _ := m.ReleaseYear.Int64(); q.Year > 0 && y != 0 && int(y) != q.Year {
+			continue
+		}
+		id = m.MovieID.String()
+		break
+	}
+	if id == "" {
+		return nil, nil
+	}
+	sv := url.Values{"language": {lang.SubSource}, "limit": {"100"}, "page": {"1"}, "movieId": {id}}
+	if q.Season > 0 {
+		sv.Set("seasonNumber", strconv.Itoa(q.Season))
+		sv.Set("episodeNumber", strconv.Itoa(q.Episode))
+	}
+	b, code, err = subGet(ctx, subSourceBase+"/subtitles?"+sv.Encode(), h, 4<<20)
+	if err != nil {
+		return nil, err
+	}
+	if e := subStatusErr("SubSource", code); e != nil {
+		return nil, e
+	}
+	var res struct {
+		Data []struct {
+			SubtitleID      json.Number     `json:"subtitleId"`
+			Language        string          `json:"language"`
+			ReleaseInfo     json.RawMessage `json:"releaseInfo"`
+			HearingImpaired bool            `json:"hearingImpaired"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(b, &res) != nil {
+		return nil, errors.New("SubSource sent an answer Sail could not read.")
+	}
+	var out []subCand
+	for _, d := range res.Data {
+		name := ""
+		var list []string
+		if json.Unmarshal(d.ReleaseInfo, &list) == nil {
+			name = strings.Join(list, ", ")
+		} else {
+			_ = json.Unmarshal(d.ReleaseInfo, &name)
+		}
+		if q.Season > 0 {
+			// Keep the right episode or a season pack.
+			if m := reSxxExx.FindStringSubmatch(name); m != nil {
+				if s, _ := strconv.Atoi(m[1]); s != q.Season {
+					continue
+				}
+				if e, _ := strconv.Atoi(m[2]); e != q.Episode {
+					continue
+				}
+			}
+		}
+		out = append(out, subCand{Service: "subsource", ID: d.SubtitleID.String(), Name: name, Lang: lang.Code, HI: d.HearingImpaired, score: subScore(file, name)})
+	}
+	return out, nil
+}
+
+func searchSubDL(ctx context.Context, key string, q subQuery, lang subLang, file string) ([]subCand, error) {
+	v := url.Values{"api_key": {key}, "film_name": {q.Title}, "languages": {lang.SubDL}, "subs_per_page": {"30"}}
+	if q.Season > 0 {
+		v.Set("type", "tv")
+		v.Set("season_number", strconv.Itoa(q.Season))
+		v.Set("episode_number", strconv.Itoa(q.Episode))
+	} else {
+		v.Set("type", "movie")
+	}
+	if q.Year > 0 {
+		v.Set("year", strconv.Itoa(q.Year))
+	}
+	b, code, err := subGet(ctx, subDLBase+"/subtitles?"+v.Encode(), nil, 4<<20)
+	if err != nil {
+		return nil, err
+	}
+	if e := subStatusErr("SubDL", code); e != nil {
+		return nil, e
+	}
+	var res struct {
+		Subtitles []struct {
+			ReleaseName string `json:"release_name"`
+			Name        string `json:"name"`
+			Lang        string `json:"lang"`
+			URL         string `json:"url"`
+			HI          bool   `json:"hi"`
+		} `json:"subtitles"`
+	}
+	if json.Unmarshal(b, &res) != nil {
+		return nil, errors.New("SubDL sent an answer Sail could not read.")
+	}
+	var out []subCand
+	for _, s := range res.Subtitles {
+		if !strings.HasPrefix(s.URL, "/subtitle/") || strings.Contains(s.URL, "..") {
+			continue
+		}
+		n := s.ReleaseName
+		if n == "" {
+			n = s.Name
+		}
+		out = append(out, subCand{Service: "subdl", ID: s.URL, Name: n, Lang: lang.Code, HI: s.HI, score: subScore(file, n)})
+	}
+	return out, nil
+}
+
+func searchOpenSubtitles(ctx context.Context, key string, q subQuery, lang subLang, file string) ([]subCand, error) {
+	v := url.Values{"query": {q.Title}, "languages": {lang.OpenSub}}
+	if q.Season > 0 {
+		v.Set("season_number", strconv.Itoa(q.Season))
+		v.Set("episode_number", strconv.Itoa(q.Episode))
+	}
+	if q.Year > 0 && q.Season == 0 {
+		v.Set("year", strconv.Itoa(q.Year))
+	}
+	b, code, err := subGet(ctx, openSubBase+"/subtitles?"+v.Encode(), map[string]string{"Api-Key": key}, 4<<20)
+	if err != nil {
+		return nil, err
+	}
+	if e := subStatusErr("OpenSubtitles", code); e != nil {
+		return nil, e
+	}
+	var res struct {
+		Data []struct {
+			Attributes struct {
+				Release         string `json:"release"`
+				HearingImpaired bool   `json:"hearing_impaired"`
+				Files           []struct {
+					FileID   int64  `json:"file_id"`
+					FileName string `json:"file_name"`
+				} `json:"files"`
+			} `json:"attributes"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(b, &res) != nil {
+		return nil, errors.New("OpenSubtitles sent an answer Sail could not read.")
+	}
+	var out []subCand
+	for _, d := range res.Data {
+		if len(d.Attributes.Files) == 0 {
+			continue
+		}
+		n := d.Attributes.Release
+		if n == "" {
+			n = d.Attributes.Files[0].FileName
+		}
+		out = append(out, subCand{Service: "opensubtitles", ID: strconv.FormatInt(d.Attributes.Files[0].FileID, 10), Name: n, Lang: lang.Code, HI: d.Attributes.HearingImpaired, score: subScore(file, n)})
+	}
+	return out, nil
+}
+
+// searchSubtitles asks every service that has a key. A service that fails is skipped; its message is returned only
+// when no service gave anything, so one bad key does not hide good results from the others.
+func searchSubtitles(ctx context.Context, keys subKeys, file, langCode string) ([]subCand, error) {
+	q := parseSubQuery(file)
+	if q.Title == "" {
+		return nil, errors.New("Sail could not tell the title from the file name.")
+	}
+	lang := findSubLang(langCode)
+	type fn func(context.Context, string, subQuery, subLang, string) ([]subCand, error)
+	fns := map[string]fn{"subsource": searchSubSource, "subdl": searchSubDL, "opensubtitles": searchOpenSubtitles}
+	var all []subCand
+	var firstErr error
+	have := false
+	for _, s := range subServices {
+		k := keys.get(s)
+		if k == "" {
+			continue
+		}
+		have = true
+		c, err := fns[s](ctx, k, q, lang, file)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		all = append(all, c...)
+	}
+	if !have {
+		return nil, errors.New("Add a subtitle key in Settings first.")
+	}
+	sort.SliceStable(all, func(i, j int) bool {
+		if all[i].HI != all[j].HI {
+			return !all[i].HI
+		}
+		return all[i].score > all[j].score
+	})
+	if len(all) == 0 && firstErr != nil {
+		return nil, firstErr
+	}
+	return all, nil
+}
+
+var subtitleExts = map[string]bool{".srt": true, ".ass": true, ".ssa": true, ".vtt": true, ".sub": true}
+
+// pickSubtitleFile returns the subtitle inside a zip. In a season pack it takes the file for the wanted episode.
+func pickSubtitleFile(zr *zip.Reader, q subQuery) (name string, data []byte, err error) {
+	var best *zip.File
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() || !subtitleExts[strings.ToLower(path.Ext(f.Name))] || f.UncompressedSize64 > maxSubBytes {
+			continue
+		}
+		if q.Season > 0 {
+			if m := reSxxExx.FindStringSubmatch(f.Name); m != nil {
+				s, _ := strconv.Atoi(m[1])
+				e, _ := strconv.Atoi(m[2])
+				if s == q.Season && e == q.Episode {
+					best = f
+					break
+				}
+				continue
+			}
+		}
+		if best == nil {
+			best = f
+		}
+	}
+	if best == nil {
+		return "", nil, errors.New("There was no subtitle file in the download.")
+	}
+	rc, err := best.Open()
+	if err != nil {
+		return "", nil, err
+	}
+	defer rc.Close()
+	data, err = io.ReadAll(io.LimitReader(rc, maxSubBytes+1))
+	if err != nil || len(data) > maxSubBytes {
+		return "", nil, errors.New("The subtitle file is too large.")
+	}
+	return path.Base(best.Name), data, nil
+}
+
+func subFromArchiveOrText(b []byte, q subQuery) (string, []byte, error) {
+	if len(b) > 4 && b[0] == 'P' && b[1] == 'K' {
+		zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+		if err != nil {
+			return "", nil, errors.New("The subtitle download could not be opened.")
+		}
+		return pickSubtitleFile(zr, q)
+	}
+	return "subtitle.srt", b, nil
+}
+
+// downloadSubtitle fetches one candidate and returns the subtitle file name and bytes.
+func downloadSubtitle(ctx context.Context, keys subKeys, c subCand, file string) (string, []byte, error) {
+	q := parseSubQuery(file)
+	switch c.Service {
+	case "subsource":
+		b, code, err := subGet(ctx, subSourceBase+"/subtitles/"+url.PathEscape(c.ID)+"/download", map[string]string{"X-API-Key": keys.SubSource}, 8<<20)
+		if err != nil {
+			return "", nil, err
+		}
+		if e := subStatusErr("SubSource", code); e != nil {
+			return "", nil, e
+		}
+		return subFromArchiveOrText(b, q)
+	case "subdl":
+		if !strings.HasPrefix(c.ID, "/subtitle/") || strings.Contains(c.ID, "..") {
+			return "", nil, errors.New("Invalid subtitle")
+		}
+		b, code, err := subGet(ctx, subDLDownload+c.ID, nil, 8<<20)
+		if err != nil {
+			return "", nil, err
+		}
+		if e := subStatusErr("SubDL", code); e != nil {
+			return "", nil, e
+		}
+		return subFromArchiveOrText(b, q)
+	case "opensubtitles":
+		fid, err := strconv.ParseInt(c.ID, 10, 64)
+		if err != nil {
+			return "", nil, errors.New("Invalid subtitle")
+		}
+		body, _ := json.Marshal(map[string]interface{}{"file_id": fid})
+		req, _ := http.NewRequestWithContext(ctx, "POST", openSubBase+"/download", bytes.NewReader(body))
+		req.Header.Set("User-Agent", subUserAgent)
+		req.Header.Set("Api-Key", keys.OpenSubtitles)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		resp, err := subHTTP.Do(req)
+		if err != nil {
+			return "", nil, errors.New("The subtitle service could not be reached.")
+		}
+		rb, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		resp.Body.Close()
+		if e := subStatusErr("OpenSubtitles", resp.StatusCode); e != nil {
+			if resp.StatusCode == 406 {
+				return "", nil, errors.New("OpenSubtitles: the daily download limit is used up.")
+			}
+			return "", nil, e
+		}
+		var dl struct {
+			Link     string `json:"link"`
+			FileName string `json:"file_name"`
+		}
+		if json.Unmarshal(rb, &dl) != nil || !strings.HasPrefix(dl.Link, "https://") {
+			return "", nil, errors.New("OpenSubtitles sent an answer Sail could not read.")
+		}
+		b, code, err := subGet(ctx, dl.Link, nil, maxSubBytes)
+		if err != nil {
+			return "", nil, err
+		}
+		if e := subStatusErr("OpenSubtitles", code); e != nil {
+			return "", nil, e
+		}
+		name := path.Base(dl.FileName)
+		if !subtitleExts[strings.ToLower(path.Ext(name))] {
+			name = "subtitle.srt"
+		}
+		return name, b, nil
+	}
+	return "", nil, errors.New("Unknown subtitle service")
+}
+
+// subtitle cache: candidates found for the video that is playing, so the player's key can step through them.
+type subSession struct {
+	File  string
+	Lang  string
+	Cands []subCand
+}
+
+var subSessions struct {
+	sync.Mutex
+	m map[string]*subSession
+}
+
+func setSubSession(hash string, s *subSession) {
+	subSessions.Lock()
+	defer subSessions.Unlock()
+	if subSessions.m == nil {
+		subSessions.m = map[string]*subSession{}
+	}
+	subSessions.m[hash] = s
+}
+
+func getSubSession(hash string) *subSession {
+	subSessions.Lock()
+	defer subSessions.Unlock()
+	return subSessions.m[hash]
+}
+
+func clearOldSubtitleFiles(dir string) {
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > 14*24*time.Hour {
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+// subtitleDir is where downloaded subtitles are kept for the player.
+func (a *App) subtitleDir() string { return filepath.Join(a.dir, "subtitles") }
+
+// fetchSubtitleFile downloads candidate k of the session to disk and returns its path.
+func (a *App) fetchSubtitleFile(ctx context.Context, hash string, k int) (string, error) {
+	s := getSubSession(hash)
+	if s == nil || k < 0 || k >= len(s.Cands) {
+		return "", errors.New("no more subtitles")
+	}
+	name, data, err := downloadSubtitle(ctx, loadSubKeys(a.dir), s.Cands[k], s.File)
+	if err != nil {
+		return "", err
+	}
+	dir := a.subtitleDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	clearOldSubtitleFiles(dir)
+	ext := strings.ToLower(path.Ext(name))
+	if !subtitleExts[ext] {
+		ext = ".srt"
+	}
+	p := filepath.Join(dir, fmt.Sprintf("%s-%d-%s%s", safeHashPart(hash), k, s.Cands[k].Lang, ext))
+	if err := os.WriteFile(p, data, 0o600); err != nil {
+		return "", err
+	}
+	return p, nil
+}
+
+func safeHashPart(h string) string {
+	if len(h) > 40 {
+		h = h[:40]
+	}
+	return strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' || r >= 'a' && r <= 'f' || r >= 'A' && r <= 'F' {
+			return r
+		}
+		return -1
+	}, h)
+}
+
+// torrentSubtitleHTTP serves route "subtitle-auto/<hash>/<n>/sub" for the player's subtitle key.
+func (a *App) torrentSubtitleHTTP(w http.ResponseWriter, r *http.Request, route string) {
+	parts := strings.Split(strings.TrimPrefix(route, "subtitle-auto/"), "/")
+	if len(parts) != 3 || r.Method != "GET" {
+		http.NotFound(w, r)
+		return
+	}
+	k, err := strconv.Atoi(parts[1])
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	p, err := a.fetchSubtitleFile(ctx, parts[0], k)
+	if err != nil {
+		http.Error(w, err.Error(), 404)
+		return
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	io.Copy(w, f)
+}
+
+// autoSubtitle looks for subtitles when the player starts and returns the path of the best one, or "".
+func (a *App) autoSubtitle(hash, file string) (path string, count int) {
+	p, n, _ := a.autoSubtitleNote(hash, file)
+	return p, n
+}
+
+// autoSub is one subtitle file Sail downloaded for the player.
+type autoSub struct{ Path, Lang, Service string }
+
+// autoSubtitleNote is autoSubtitle plus a short code the player shows at the start when something went wrong:
+// "none" (the services answered but had nothing) or "error" (a search or download failed). "" means nothing to say.
+func (a *App) autoSubtitleNote(hash, file string) (path string, count int, note string) {
+	subs, n, note := a.autoSubtitles(hash, file)
+	if len(subs) > 0 {
+		return subs[0].Path, n, note
+	}
+	return "", n, note
+}
+
+// autoSubtitles searches the chosen language and the optional second and third languages (best 2 per site loaded, 10 per site listed), downloads them and
+// returns the files in that order. Every failure is logged and reported with a note code.
+// subPreloadPerSite results per site and language are downloaded at the start; subListPerSite are listed in the T menu.
+const (
+	subPreloadPerSite = 2
+	subListPerSite    = 10
+)
+
+func (a *App) autoSubtitles(hash, file string) (subs []autoSub, count int, note string) {
+	a.mu.Lock()
+	cfg := a.state.TorrentCfg
+	a.mu.Unlock()
+	keys := loadSubKeys(a.dir)
+	if cfg.NoSubAuto || (keys == subKeys{}) {
+		return nil, 0, ""
+	}
+	lang := cfg.SubLang
+	if !validSubLang(lang) {
+		lang = "en"
+	}
+	langs := []string{lang}
+	for _, l := range []string{cfg.SubLang2, cfg.SubLang3} {
+		dup := false
+		for _, have := range langs {
+			dup = dup || have == l
+		}
+		if l != "" && validSubLang(l) && !dup {
+			langs = append(langs, l)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	var all, rest []subCand
+	var firstErr error
+	for i, l := range langs {
+		c, err := searchSubtitles(ctx, keys, file, l)
+		if err != nil {
+			sailLogC("SUBS", "automatic subtitle search failed (language %s): %v", l, err)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		_ = i
+		// The best two results of every connected site, so each site and language shows several options.
+		// The next ones, up to subListPerSite in all, are only listed: choosing one in the T menu downloads it then,
+		// so a long list costs no download quota or time at the start.
+		perSvc := map[string]int{}
+		var take []subCand
+		for _, x := range c {
+			switch n := perSvc[x.Service]; {
+			case n < subPreloadPerSite:
+				perSvc[x.Service]++
+				take = append(take, x)
+			case n < subListPerSite:
+				perSvc[x.Service]++
+				rest = append(rest, x)
+			}
+		}
+		all = append(all, take...)
+	}
+	if len(all) == 0 {
+		if firstErr != nil {
+			return nil, 0, "error"
+		}
+		sailLogC("SUBS", "automatic subtitle search found nothing (languages %v)", langs)
+		return nil, 0, "none"
+	}
+	picked := len(all)
+	all = append(all, rest...)
+	setSubSession(hash, &subSession{File: file, Lang: lang, Cands: all})
+	type res struct {
+		p   string
+		err error
+	}
+	results := make([]res, picked)
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for k := 0; k < picked; k++ {
+		wg.Add(1)
+		go func(k int) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			p, err := a.fetchSubtitleFile(ctx, hash, k)
+			results[k] = res{p, err}
+		}(k)
+	}
+	wg.Wait()
+	for k, r := range results {
+		if r.err != nil {
+			sailLogC("SUBS", "a subtitle could not be downloaded: %v", r.err)
+			continue
+		}
+		subs = append(subs, autoSub{Path: r.p, Lang: all[k].Lang, Service: all[k].Service})
+	}
+	if len(subs) == 0 {
+		return nil, len(all), "error"
+	}
+	sailLogC("SUBS", "automatic subtitle search found %d options, %d loaded", len(all), len(subs))
+	return subs, len(all), ""
+}

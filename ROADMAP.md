@@ -18,17 +18,17 @@ A short look at the direction. These are goals, not promised dates, and they can
 - Start with Windows
 - Automatic video tools download
 
-## In progress now (25%)
+## Available as a first Beta (50%)
 
 | Item | Progress | Status |
 |---|---|---|
-| Mac version | ![25%](assets/progress/mac.svg) | A first Beta (DMG) does direct downloads. Video tools, saved logins and Apple signing are still missing. |
+| Mac version | ![50%](assets/progress/mac.svg) | The first Beta is out (DMG for macOS 13 or newer), built by Morsy ([@morsyv](https://github.com/morsyv)). Not yet confirmed by testers. |
 
 ## Built, not yet confirmed (50%)
 
 | Item | Progress | Status |
 |---|---|---|
-| Torrents | ![50%](assets/progress/torrent.svg) | Built, with a test build for Windows. Not yet confirmed on Windows. Some player features, such as online subtitle search and a next-episode button, are still being built. |
+| Torrents | ![50%](assets/progress/torrent.svg) | In 0.9.0 Beta build 1 (a pre-release until the Mac version is released): Torrents tab, Watch now and Stream only, online subtitles, Subtitle look and a player with keys. Tested on Windows by the owner. Still to confirm: full screen, aspect ratio and next episode in the player. |
 | FTP downloads | ![50%](assets/progress/ftp.svg) | Code exists, switched off until confirmed. |
 | Optional proxy and site sign-in | ![50%](assets/progress/proxy-login.svg) | Code exists, switched off until confirmed. |
 

@@ -1,6 +1,6 @@
 # Sail user guide
 
-For Sail 0.8.2 Beta build 2, Windows 10 and 11, 64-bit.
+For Sail 0.9.0 Beta build 1, Windows 10 and 11, 64-bit.
 
 > **Beta, tested on Windows, still waiting for feedback.** Please report anything that behaves differently (see the end).
 
@@ -128,6 +128,9 @@ Right-click works across the program. The Actions button on a row opens the same
 ![The Settings side list](images/guide-settings-nav.png)
 
 The program is available in eleven languages: Arabic (right-to-left), English, German, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese. Choose it in **Settings**.
+
+### Torrents (test build)
+Version 0.9.0 Beta build 1 adds a **Torrents** tab. Paste a magnet link in the box and press **Add torrent**, or drop a .torrent file on the page. The Add torrent window opens by itself, even on top of your browser. Choose the files you want, the folder (Browse or Recent folders), and optionally a category, speed limits or a start time, then press **Download**. Select a torrent to see General, Files, Peers, Trackers and Speed, and right-click it for more actions. Edit trackers lets you paste a whole list. Settings, Torrents has speed limits, the number of active torrents, the incoming port, a watch folder and a switch to hide the tab. Public trackers are off unless you give a list address. Other peers and trackers can see your IP address when you download or share a torrent. A VPN can help, but Sail cannot check that your VPN works. This part has been tested on Linux only, so please tell us what you find on Windows. **Watch now** plays the video while it downloads, and **Stream only (not saved)** plays it without keeping it (nothing is uploaded, and Sail asks to keep or delete when you close the player). Both use mpv. The first time, Sail downloads it for you (about 34 MB, checked against its SHA-256) into the Sail tools folder, together with its GPL license texts. You can also put your own mpv.exe in that folder.
 
 ## 9. Updates
 

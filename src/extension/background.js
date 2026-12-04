@@ -1,4 +1,4 @@
-importScripts('locale.js', 'host-match.js', 'media.js','file-types.js','discover.js');
+importScripts('locale.js', 'host-match.js', 'media.js','file-types.js','discover.js','torrent-bg.js');
 self.addEventListener('unhandledrejection',e=>SailLocale.report('background rejection',e.reason));
 self.addEventListener('error',e=>SailLocale.report('background error',e.error||e.message));
 // Browser bytes stay paused as a fallback until Sail has finalized the whole file.
@@ -62,7 +62,10 @@ async function probeConnection() {
     const s = await chrome.storage.local.get('connection');
     if (!s.connection) return setConnected(false);
     const r = await fetch(s.connection + 'state', { headers: { 'X-Sail': '1' }, signal: AbortSignal.timeout(4000) });
-    if (r.ok) return setConnected(true);
+    if (r.ok) {
+      try { const j = await r.json(); chrome.storage.local.set({ torrentCapture: j.torrentCapture !== false }); } catch (e3) {}
+      return setConnected(true);
+    }
     throw Error('Sail did not accept the saved link');
   } catch (e) {
     // The saved link may point to a port Sail has left. Look for Sail in its port block with the same private link.

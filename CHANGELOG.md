@@ -7,6 +7,30 @@ Version numbers only.
 ### Highlights
 - macOS (Beta): Sail.app and a DMG for macOS 13 or newer, Apple Silicon and Intel. It supports direct downloads, queues, schedules, categories, batch links, checksums, the browser extension and a menu-bar icon. Video and audio downloads, saved logins, clipboard watch, completion sounds, start at login and in-app Download and install are not in the Mac Beta yet. The app is not signed with a paid Apple certificate, so the first start needs **Open Anyway** in System Settings, Privacy & Security.
 
+## 0.9.0 Beta build 1 🎉
+
+🥳 Big news: Sail now has TORRENTS! 🧲🌊
+
+### 🚀 Headline: the Torrents tab
+- 🧲 Add magnet links and .torrent files, choose which files you want, see peers with country flags 🏳️, edit trackers (paste a whole list), set speed limits, use a queue and a watch folder. The browser extension can send magnet and .torrent links to Sail. Prefer not to use it? Switch the tab off in Settings.
+- 🍿 Watch now and Stream only: play a torrent in mpv while it downloads. mpv is downloaded for you the first time (checked against its SHA-256). Stream only uses a private cache and uploads nothing, and when you close the player Sail asks whether to keep the video or delete it.
+- 💬 Subtitles: search SubSource, SubDL and OpenSubtitles with your own free keys (stored encrypted on your computer). Choose up to three languages. Up to 10 results per site and language are listed in the player's T menu, and the best 2 per site are loaded at the start.
+- 🎹 Player keys: Left/Right skip 10 s (Shift 15 s), A aspect ratio, N next episode, T subtitle list, U more online subtitles, plus picture keys for brightness, contrast and saturation.
+- 🎨 New Subtitle look settings: font (Arial by default, covers Arabic), size, height, colors, outline, box, shadow and opacity, with a live preview.
+- ⚙️ Torrents & Streaming is its own Settings page: random port, router port opening, DHT, PEX, local discovery, uTP and TCP, encryption mode, connections per torrent and stop seeding at a ratio.
+- ✨ UI and UX polish across the new screens, in light, dark and right-to-left.
+
+### 🎁 Also
+- 🪟 Add torrent is its own window with Browse, Recent folders, Category, speed limits and a start time. Set location also moves unfinished files.
+- ⏹️ Force stop in the torrent menu and one "Remove..." entry. Pause stops upload and download and shows 0 speed and 0 peers.
+- 🔒 Public trackers are off by default; Settings can load a list from an address you choose.
+- 🔔 Finished torrents show a notification.
+- 🌐 Links to other sites open in your default browser. The player window opens in front of other windows.
+- 🐞 Fixed: peers over uTP get a country flag, paused torrents no longer show every file as Skip, tracker messages stay inside the table.
+
+### 🧪 Honest status
+Beta, tested on Windows, still waiting for feedback. The torrent engine, Watch now and subtitles were tested by hand on Windows by the owner and by automated tests on Linux. Not tested on a real Windows machine yet: full screen in the player, the visible aspect-ratio change and the next-episode switch. Please tell us what you find! 💙
+
 ## 0.8.2 Beta build 2
 
 ### Highlights

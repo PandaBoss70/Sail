@@ -1,6 +1,6 @@
 # Sail: install it and connect your browser
 
-For Sail 0.8.2 Beta, Windows 10 and 11, 64-bit. Mac users: see section 8. This guide is in English.
+For Sail 0.9.0 Beta, Windows 10 and 11, 64-bit. Mac users: see section 8. This guide is in English.
 
 > **Beta, tested on Windows, still waiting for feedback.** Expect some rough edges and please report them (see the end).
 

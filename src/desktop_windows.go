@@ -64,6 +64,9 @@ func runDesktop(address, dir string, hidden bool) error {
 	if strings.Contains(address, "#preflight=") {
 		kind = "preflight"
 	}
+	if strings.Contains(address, "#torrentadd=") {
+		kind = "torrentadd"
+	}
 	if strings.Contains(address, "#complete=") {
 		kind = "complete"
 	}

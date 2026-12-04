@@ -39,7 +39,7 @@ func (a *App) viewReport(w http.ResponseWriter, r *http.Request, route string) {
 		return
 	}
 	switch q.Kind {
-	case "preflight", "progress", "quality", "complete", "playlistdone":
+	case "preflight", "progress", "quality", "complete", "playlistdone", "torrentadd":
 	default:
 		http.Error(w, "Invalid request", 400)
 		return

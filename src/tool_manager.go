@@ -39,7 +39,7 @@ type toolProviderRelease struct {
 	Assets            []toolReleaseAsset
 }
 
-var toolProviders = map[string]string{"yt-dlp": "yt-dlp/yt-dlp", "deno": "denoland/deno", "ffmpeg": "GyanD/codexffmpeg", "m3u8dl": "nilaoda/N_m3u8DL-RE"}
+var toolProviders = map[string]string{"yt-dlp": "yt-dlp/yt-dlp", "deno": "denoland/deno", "ffmpeg": "GyanD/codexffmpeg", "m3u8dl": "nilaoda/N_m3u8DL-RE", "mpv": "shinchiro/mpv-winbuild-cmake"}
 var toolProbeMu sync.Mutex
 
 func toolReleaseAssetMatches(id, name string) bool {
@@ -50,6 +50,8 @@ func toolReleaseAssetMatches(id, name string) bool {
 		return name == "deno-x86_64-pc-windows-msvc.zip"
 	case "ffmpeg":
 		return strings.HasPrefix(name, "ffmpeg-") && strings.HasSuffix(name, "-full_build-shared.zip")
+	case "mpv":
+		return mpvAssetRe.MatchString(name)
 	case "m3u8dl":
 		return regexp.MustCompile(`^N_m3u8DL-RE_v[0-9]+\.[0-9]+\.[0-9]+(-beta)?_win-x64_[0-9]{8}\.zip$`).MatchString(name)
 	}
@@ -60,7 +62,7 @@ func trustedToolAssetURL(raw, repo string) bool {
 	return e == nil && u.Scheme == "https" && u.Host == "github.com" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && !strings.Contains(u.EscapedPath(), "%") && !strings.Contains(u.Path, "/../") && !strings.Contains(u.Path, "/./") && strings.HasPrefix(u.Path, "/"+repo+"/releases/download/")
 }
 func stableToolTag(id, tag string) bool {
-	pattern := map[string]string{"yt-dlp": `^20[0-9]{2}\.[0-9]{2}\.[0-9]{2}$`, "deno": `^v[0-9]+\.[0-9]+\.[0-9]+$`, "ffmpeg": `^[0-9]+\.[0-9]+(\.[0-9]+)?$`, "m3u8dl": `^v[0-9]+\.[0-9]+\.[0-9]+(-beta)?$`}[id]
+	pattern := map[string]string{"yt-dlp": `^20[0-9]{2}\.[0-9]{2}\.[0-9]{2}$`, "deno": `^v[0-9]+\.[0-9]+\.[0-9]+$`, "ffmpeg": `^[0-9]+\.[0-9]+(\.[0-9]+)?$`, "m3u8dl": `^v[0-9]+\.[0-9]+\.[0-9]+(-beta)?$`, "mpv": `^[0-9]{8}$`}[id]
 	return pattern != "" && regexp.MustCompile(pattern).MatchString(tag)
 }
 func selectToolReleases(id string, raw []toolProviderRelease) []ToolRelease {
@@ -220,7 +222,14 @@ func localToolStatusesFor(ctx context.Context, rt *VideoToolRuntime) []ToolStatu
 		}
 		out = append(out, s)
 	}
-	return out
+	// mpv plays torrents. It is listed with the other tools; its version is the release Sail recorded when it installed it.
+	ms := ToolStatus{ID: "mpv", Name: "mpv", Path: mpvPath()}
+	if v := mpvInstalledVersion(); v != "" {
+		ms.Version = v
+	} else {
+		ms.Error = "Not installed"
+	}
+	return append(out, ms)
 }
 func (a *App) toolsAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-Sail") != "1" {
@@ -235,6 +244,8 @@ func (a *App) toolsAPI(w http.ResponseWriter, r *http.Request) {
 		Action, ID            string
 		ExpectedSettingsToken string
 		Selection             map[string]string
+		Update, Append, Mpv   bool
+		MpvVersion            string
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&q) != nil {
 		http.Error(w, "Invalid request", 400)
@@ -380,6 +391,14 @@ func (a *App) toolsAPI(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		// mpv goes through the same install run, so it has its own row and counts in the overall total.
+		wantMpv := q.Mpv && (mpvInstalledVersion() == "" || q.Update || q.MpvVersion != "" && q.MpvVersion != mpvInstalledVersion())
+		if wantMpv {
+			planGroups = append(planGroups, "mpv")
+			if rels, fe := fetchToolReleases(r.Context(), "mpv"); fe == nil && len(rels) > 0 {
+				planSizes["mpv"] = rels[0].Size
+			}
+		}
 		toolProgressBegin(planGroups, planSizes)
 		progressErr := "Tools could not be installed"
 		defer func() {
@@ -438,7 +457,31 @@ func (a *App) toolsAPI(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Verified packages were kept, but the profile was not changed. "+e.Error(), 409)
 			return
 		}
+		if wantMpv {
+			if e := installMpv(r.Context(), q.MpvVersion, q.Update, false); e != nil {
+				progressErr = e.Error()
+				http.Error(w, e.Error(), 400)
+				return
+			}
+		}
 		progressErr = ""
+		jsonOut(w, map[string]interface{}{"ok": true})
+	case "mpv-install":
+		if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
+			http.Error(w, "Managed releases currently target Windows x64", 400)
+			return
+		}
+		if !a.toolApplyMu.TryLock() {
+			http.Error(w, "Another external-tools change is in progress", 409)
+			return
+		}
+		defer a.toolApplyMu.Unlock()
+		if e := installMpv(r.Context(), q.MpvVersion, q.Update, q.Append); e != nil {
+			toolProgressEnd(e.Error())
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		toolProgressEnd("")
 		jsonOut(w, map[string]interface{}{"ok": true})
 	case "releases":
 		if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {

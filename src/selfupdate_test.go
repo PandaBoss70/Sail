@@ -20,18 +20,18 @@ func TestSelectSailRelease(t *testing.T) {
 	d := "sha256:" + strings.Repeat("ab", 32)
 	raw := []sailProviderRelease{
 		relFor("v0.8.0-beta.6", "Sail-0.8.0-Beta-Build6-Portable.zip", d),
-		relFor("v0.8.2-beta.9", "Sail-0.8.2-Beta-Build9-Portable.zip", d),
+		relFor("v9.0.0-beta.9", "Sail-9.0.0-Beta-Build9-Portable.zip", d),
 		relFor("v0.8.0-beta.8", "Sail-0.8.0-Beta-Build8-Portable.zip", "sha256:zz"), // no usable digest
 		relFor("nightly", "Sail-x-Portable.zip", d),
 	}
-	raw[1].Assets[0].URL = "https://evil.example/Sail-0.8.2-Beta-Build9-Portable.zip"
+	raw[1].Assets[0].URL = "https://evil.example/Sail-9.0.0-Beta-Build9-Portable.zip"
 	rel, newer, ok := selectSailReleaseFor(raw, "windows")
 	if !ok || rel.Tag != "v0.8.0-beta.6" || newer {
 		t.Fatal("untrusted or unverifiable releases must be skipped", rel.Tag, newer, ok)
 	}
-	raw[1].Assets[0].URL = "https://github.com/" + sailRepo + "/releases/download/v0.8.2-beta.9/Sail-0.8.2-Beta-Build9-Portable.zip"
+	raw[1].Assets[0].URL = "https://github.com/" + sailRepo + "/releases/download/v9.0.0-beta.9/Sail-9.0.0-Beta-Build9-Portable.zip"
 	rel, newer, ok = selectSailReleaseFor(raw, "windows")
-	if !ok || rel.Tag != "v0.8.2-beta.9" || !newer || rel.SumsURL == "" {
+	if !ok || rel.Tag != "v9.0.0-beta.9" || !newer || rel.SumsURL == "" {
 		t.Fatal(rel.Tag, newer, ok)
 	}
 	raw[1].Draft = true
@@ -39,7 +39,7 @@ func TestSelectSailRelease(t *testing.T) {
 		t.Fatal("draft used")
 	}
 	// Final release beats betas; a lower build is not newer.
-	if !sailPartsNewer(func() [4]int { v, _ := sailTagParts("v0.8.2"); return v }(), currentSailParts()) {
+	if !sailPartsNewer(func() [4]int { v, _ := sailTagParts("v9.0.0"); return v }(), currentSailParts()) {
 		t.Fatal("final should be newer than a beta build")
 	}
 	v, _ := sailTagParts("v0.8.0-beta.1")

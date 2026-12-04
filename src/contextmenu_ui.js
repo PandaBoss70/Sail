@@ -365,6 +365,8 @@
     const editable = editableOf(t);
     if (editable) { editMenu(editable, x, y); return; }
     if (t.closest('#sailMenu,#sailSubMenu')) return;
+    // The Torrents tab has its own menu; it must be the only one that shows.
+    if (t.closest('#trMenu')) return;
     const jobRow = t.closest('#jobs tr[data-job-id]');
     if (jobRow && !t.closest('article.job')) { downloadsMenuFor(jobRow.dataset.jobId, x, y); return; }
     const queueJob = t.closest('[data-queue-job]');

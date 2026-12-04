@@ -3,4 +3,6 @@ Sail video tools (not legal advice)
 From build 7 the Sail package does not contain yt-dlp, Deno, FFmpeg or ffprobe. Sail downloads them on the user's
 request from the official release pages (github.com/yt-dlp/yt-dlp, github.com/denoland/deno, github.com/GyanD/codexffmpeg)
 and checks each file against the SHA-256 digest published with the release before it is used. Sail does not
-redistribute them. See THIRD_PARTY.md and SOURCE-OFFER.txt at the top of the repository.
+redistribute them. mpv (Windows x64 build, GNU GPL) is downloaded the first time Watch now or Stream only is used, from
+github.com/shinchiro/mpv-winbuild-cmake, checked against the SHA-256 digest GitHub reports for the release file; only
+mpv.exe is kept, with mpv-LICENSE.GPL, mpv-Copyright.txt and mpv-NOTICE.txt beside it. See THIRD_PARTY.md and SOURCE-OFFER.txt at the top of the repository.

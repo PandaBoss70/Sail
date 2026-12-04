@@ -80,6 +80,7 @@ func TestAuxWindowTitle(t *testing.T) {
 		"playlistdone": "Sail · " + nativeText(d, "Playlist finished"),
 		"progress":     "Sail · " + nativeText(d, "Download progress"),
 		"quality":      "Sail · " + nativeText(d, "Video "),
+		"torrentadd":   "Sail · " + nativeText(d, "Add torrent"),
 	} {
 		if got := auxWindowTitle(d, kind); got != want {
 			t.Fatalf("%s: %q want %q", kind, got, want)

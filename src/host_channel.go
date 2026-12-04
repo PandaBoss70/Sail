@@ -71,7 +71,7 @@ func hostWaitQuit(r io.Reader) string {
 }
 
 // auxWindowTitle is the window title for a kind of window: "main", "preflight", "complete", "playlistdone",
-// "progress" or "quality".
+// "progress", "quality" or "torrentadd".
 func auxWindowTitle(dir, kind string) string {
 	switch kind {
 	case "preflight":
@@ -84,6 +84,8 @@ func auxWindowTitle(dir, kind string) string {
 		return "Sail · " + nativeText(dir, "Download progress")
 	case "quality":
 		return "Sail · " + nativeText(dir, "Video ")
+	case "torrentadd":
+		return "Sail · " + nativeText(dir, "Add torrent")
 	}
 	return nativeText(dir, "Sail Downloads")
 }

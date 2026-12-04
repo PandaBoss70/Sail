@@ -1,35 +1,36 @@
 'use strict';
 // The DOM exists before app.js loads this separate settings surface.
 let toolSaved={},toolReleases={},toolRetained={},toolBusy=false,toolToken=null;
+function toolAllGroups(){return toolGroupList().concat(['mpv'])}
 // The stream tool is only offered while stream downloads are available in this build (they are off by default).
 function toolGroupList(){return typeof state!=='undefined'&&state&&state.streamAvailable?['yt-dlp','deno','ffmpeg','m3u8dl']:['yt-dlp','deno','ffmpeg']}
 function toolsRenderChoices(draft){
  const root=el('toolChoices');root.replaceChildren();
- for(const id of toolGroupList()){
-  const label=text('label','',id==='deno'?'Deno':id==='ffmpeg'?'FFmpeg + ffprobe':id==='m3u8dl'?'N_m3u8DL-RE':'yt-dlp');root.append(label);
+ for(const id of toolAllGroups()){
+  const label=text('label','',id==='deno'?'Deno':id==='mpv'?'mpv':id==='ffmpeg'?'FFmpeg + ffprobe':id==='m3u8dl'?'N_m3u8DL-RE':'yt-dlp');root.append(label);
   const select=document.createElement('select');select.id='toolChoice-'+id;
   select.append(new Option(st('Bundled tools'),''));
   const versions=new Set((toolReleases[id]||[]).map(r=>r.Version));for(const r of toolRetained[id]||[])versions.add(r.Version);if(toolSaved[id])versions.add(toolSaved[id]);
   for(const v of versions)select.append(new Option(v,v));select.value=draft[id]||'';select.disabled=toolBusy;root.append(select);
  }
 }
-function toolsDraft(){return Object.fromEntries(toolGroupList().map(id=>[id,el('toolChoice-'+id)?.value||'']))}
-function toolsControls(){for(const id of ['toolsCheck','toolsDefault','toolsApply','toolsCancel','toolsReset'])el(id).disabled=toolBusy;for(const id of toolGroupList())if(el('toolChoice-'+id))el('toolChoice-'+id).disabled=toolBusy}
+function toolsDraft(){return Object.fromEntries(toolAllGroups().map(id=>[id,el('toolChoice-'+id)?.value||'']))}
+function toolsControls(){for(const id of ['toolsCheck','toolsDefault','toolsApply','toolsCancel','toolsReset'])el(id).disabled=toolBusy;for(const id of toolAllGroups())if(el('toolChoice-'+id))el('toolChoice-'+id).disabled=toolBusy}
 async function toolsTransaction(fn){if(toolBusy)return;toolBusy=true;toolsControls();try{await fn()}catch(e){toast(SailLocale.errorText(e.message),true)}finally{toolBusy=false;toolsControls()}}
 async function toolsRefresh(){
  let s;try{s=await api('tools',{Action:'status'})}catch(e){el('toolInventory').replaceChildren();throw e}
- toolToken=s.selectionToken;toolSaved=s.selection||{};toolRetained=s.retained||{};
+ toolToken=s.selectionToken;toolSaved=Object.assign({},s.selection||{});{const mp=(s.tools||[]).find(t=>t.ID==='mpv');if(mp&&!mp.Error&&mp.Version!=='installed')toolSaved.mpv=mp.Version}toolRetained=s.retained||{};
  const root=el('toolInventory');root.replaceChildren();
  for(const t of s.tools){root.append(text('p','code',t.Name+': '+(t.Version||SailLocale.errorText(t.Error))));}
  el('toolsApply').dataset.supported=s.supported?'1':'0';el('toolPlatform').textContent=s.platform;
  toolsRenderChoices(toolSaved);
  return s;
 }
-async function toolsCatalog(){for(const id of toolGroupList()){const r=await api('tools',{Action:'releases',ID:id});toolReleases[id]=r.releases||[];if(!toolReleases[id].length)throw Error('No stable releases available')};}
+async function toolsCatalog(){for(const id of toolAllGroups()){const r=await api('tools',{Action:'releases',ID:id});toolReleases[id]=r.releases||[];if(!toolReleases[id].length)throw Error('No stable releases available')};}
 el('toolsCheck').onclick=()=>toolsTransaction(async()=>{const d=toolsDraft();await toolsCatalog();toolsRenderChoices(d);toast(st('Release list refreshed. Nothing was installed.'))});
-el('toolsDefault').onclick=()=>toolsTransaction(async()=>{await toolsCatalog();toolsRenderChoices(Object.fromEntries(toolGroupList().map(id=>[id,toolReleases[id][0].Version])));toast(st('Latest stable releases staged. Apply installs and switches the profile.'))});
+el('toolsDefault').onclick=()=>toolsTransaction(async()=>{await toolsCatalog();toolsRenderChoices(Object.fromEntries(toolAllGroups().map(id=>[id,toolReleases[id][0].Version])));toast(st('Latest stable releases staged. Apply installs and switches the profile.'))});
 el('toolsCancel').onclick=()=>toolsTransaction(async()=>{await toolsRefresh()});
-el('toolsApply').onclick=()=>toolsTransaction(async()=>{if(el('toolsApply').dataset.supported!=='1')throw Error('Managed releases currently target Windows x64');el('toolStatus').textContent=st('Installing verified packages. Keep this window open.');try{await api('tools',{Action:'apply',ExpectedSettingsToken:toolToken,Selection:toolsDraft()});await toolsRefresh();toast(st('External tools applied.'))}finally{el('toolStatus').textContent=''}});
+el('toolsApply').onclick=()=>toolsTransaction(async()=>{if(el('toolsApply').dataset.supported!=='1')throw Error('Managed releases currently target Windows x64');el('toolStatus').textContent=st('Installing verified packages. Keep this window open.');try{const d=toolsDraft(),mv=d.mpv||'';delete d.mpv;const wantMpv=!!mv&&mv!==toolSaved.mpv;await api('tools',{Action:'apply',ExpectedSettingsToken:toolToken,Selection:d,Mpv:wantMpv,MpvVersion:mv});await toolsRefresh();toast(st('External tools applied.'))}finally{el('toolStatus').textContent=''}});
 for(const b of document.querySelectorAll('[data-tab="tools"]'))b.addEventListener('click',()=>toolsTransaction(async()=>{const s=await toolsRefresh();if(s&&(s.tools||[]).some(t=>toolRequired.includes(t.ID)&&t.Error))await toolsLaunchCheck()}));
 toolsRenderChoices({});
 
@@ -38,7 +39,7 @@ el('toolsReset').onclick=()=>toolsTransaction(async()=>{if(!confirm(st('Restore 
 
 // Launch check: Sail ships no third-party tools. Once per start it looks for missing tools and for newer stable releases
 // of the tools it installed itself, and offers a one-click download through the same verified install as External tools.
-const toolRequired=['yt-dlp','deno','ffmpeg','ffprobe'];
+const toolRequired=['yt-dlp','deno','ffmpeg','ffprobe','mpv'];
 function toolGroupOf(id){return id==='ffprobe'?'ffmpeg':id}
 function toolsBannerShow(paragraphs,buttons){
  const b=el('toolsBanner');b.replaceChildren();
@@ -71,12 +72,14 @@ async function toolsInstallLatest(groups,s){
  toolsProgressRender(panel,{tools:[],done:0,total:0});
  let polling=true;const poll=async()=>{while(polling){try{toolsProgressRender(panel,await api('tools',{Action:'progress'}))}catch(e){}await new Promise(r=>setTimeout(r,500))}};poll();
  try{
+  const wantMpv=groups.includes('mpv');groups=groups.filter(g=>g!=='mpv');
   const sel={};
-  for(const id of toolGroupList()){
+  if(groups.length||!wantMpv)for(const id of toolGroupList()){
    if(groups.includes(id)){const r=await api('tools',{Action:'releases',ID:id});if(!(r.releases||[]).length)throw Error('No stable releases available');sel[id]=r.releases[0].Version}
    else sel[id]=(s.selection||{})[id]||'';
   }
-  await api('tools',{Action:'apply',ExpectedSettingsToken:s.selectionToken,Selection:sel});
+  if(groups.length||!wantMpv)await api('tools',{Action:'apply',ExpectedSettingsToken:s.selectionToken,Selection:sel,Mpv:wantMpv,Update:!!(s.tools||[]).find(t=>t.ID==='mpv'&&!t.Error)});
+  else await api('tools',{Action:'mpv-install',Update:!!(s.tools||[]).find(t=>t.ID==='mpv'&&!t.Error),Append:false});
   toolsLastError='';toast(st('Tools are ready.'));
  }catch(e){toolsLastError=SailLocale.errorText(e.message);toast(toolsLastError,true)}
  polling=false;
@@ -95,7 +98,7 @@ async function toolsLaunchCheck(manual){
  const open=()=>{el('toolsBanner').hidden=true;tab('tools')};
  const later=()=>{el('toolsBanner').hidden=true};
  if(bad.length){
-  const groups=[...new Set(bad.map(t=>toolGroupOf(t.ID)))].filter(g=>toolGroupList().includes(g));
+  const groups=[...new Set(bad.map(t=>toolGroupOf(t.ID)))].filter(g=>g==='mpv'||toolGroupList().includes(g));
   const all=bad.length>=toolRequired.length;
   const lines=[st('Sail needs some tools to download video and audio, and they are not included in the download. Missing or not working: {tools}.').replace('{tools}',bad.map(t=>t.Name).join(', '))];
   if(all&&!toolsLastError)lines.push(st('Sail does not include these tools. Download them once and Sail keeps them up to date. Each file comes from the tool\'s official release page and is checked against its published checksum before it is used.'));
@@ -115,9 +118,10 @@ async function toolsLaunchCheck(manual){
    const r=await api('tools',{Action:'releases',ID:g});const top=(r.releases||[])[0];
    if(top&&top.Version!==cur&&toolVersionIsNewer(top.Version,cur))old.push(g);
   }
+  if(mp&&!mp.Error&&mp.Version!=='installed'){const r=await api('tools',{Action:'releases',ID:'mpv'});const top=(r.releases||[])[0];if(top&&top.Version!==mp.Version&&toolVersionIsNewer(top.Version,mp.Version))old.push('mpv')}
  }catch(e){return}
  if(old.length){
-  const names={'yt-dlp':'yt-dlp',deno:'Deno',ffmpeg:'FFmpeg + ffprobe',m3u8dl:'N_m3u8DL-RE'};
+  const names={'yt-dlp':'yt-dlp',deno:'Deno',ffmpeg:'FFmpeg + ffprobe',m3u8dl:'N_m3u8DL-RE',mpv:'mpv'};
   toolsBannerShow([st('Tool updates are available: {tools}.').replace('{tools}',old.map(g=>names[g]).join(', '))],[[st('Update tools'),()=>toolsInstallLatest(old,s),'primary'],[st('Open External tools'),open],[st('Not now'),later]]);
  }
 }

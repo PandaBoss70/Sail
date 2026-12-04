@@ -12,6 +12,8 @@ func fitWindow(kind string, left, top, workWidth, workHeight, dpi int) windowBou
 	switch kind {
 	case "preflight":
 		width, height = 700, 700
+	case "torrentadd":
+		width, height = 700, 760
 	case "progress":
 		width, height = 780, 720
 	case "quality":

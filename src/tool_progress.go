@@ -29,6 +29,20 @@ var toolProgress struct {
 	err    string
 }
 
+// toolProgressAppend adds one more row to the list that is already showing.
+func toolProgressAppend(group, name string, total int64) {
+	toolProgress.mu.Lock()
+	defer toolProgress.mu.Unlock()
+	toolProgress.active, toolProgress.err = true, ""
+	for i := range toolProgress.rows {
+		if toolProgress.rows[i].ID == group {
+			toolProgress.rows[i] = toolProgressRow{ID: group, Name: name, State: "waiting", Total: total}
+			return
+		}
+	}
+	toolProgress.rows = append(toolProgress.rows, toolProgressRow{ID: group, Name: name, State: "waiting", Total: total})
+}
+
 var toolProgressNames = map[string]string{"yt-dlp": "yt-dlp", "deno": "Deno", "ffmpeg": "FFmpeg"}
 
 // toolProgressBegin lists the groups that will be downloaded, with their known sizes, all waiting.
