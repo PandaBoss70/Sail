@@ -188,6 +188,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // Sail coming to the front (NSApplication.didBecomeActiveNotification) reports who opens magnet links and .torrent
+    // files again, so a change made elsewhere (Finder's Get Info › Open with › Change All) shows in Settings without a
+    // restart. Not while a change of Sail's own is running: its report comes when that change finishes.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard ready, !quitting, !association.isBusy else { return }
+        engine?.send(association.stateLine())
+    }
+
     // MARK: Opened links and files
 
     // Magnet links and .torrent files (also the ones Sail was launched to open, which can arrive before the engine

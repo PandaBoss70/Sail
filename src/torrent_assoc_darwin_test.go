@@ -112,7 +112,15 @@ func TestMacAssocPendingExpires(t *testing.T) {
 	m := &macAssoc{now: func() time.Time { return now }}
 	m.report("other", "none")
 	m.Set("/x", true)
-	now = now.Add(9 * time.Second)
+	// The host may take up to 60 s for each of its two steps: the change stays shown for longer than both.
+	if assocPendingFor < 120*time.Second {
+		t.Fatalf("assocPendingFor %v is shorter than the host's two 60 s steps", assocPendingFor)
+	}
+	now = now.Add(120 * time.Second)
+	if st, _ := m.Get("/x"); st != "on" || !m.Pending() {
+		t.Fatalf("still fresh after 120 s: %q %v", st, m.Pending())
+	}
+	now = now.Add(assocPendingFor - 120*time.Second - time.Second)
 	if st, _ := m.Get("/x"); st != "on" || !m.Pending() {
 		t.Fatalf("still fresh: %q %v", st, m.Pending())
 	}

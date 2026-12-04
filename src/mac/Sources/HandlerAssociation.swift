@@ -66,6 +66,9 @@ final class HandlerAssociation {
         #"assoc-state {"magnet":""# + value(.magnet) + #"","torrent":""# + value(.torrent) + #""}"#
     }
 
+    // True while a change is running (macOS may still be asking the user).
+    var isBusy: Bool { busy }
+
     // MARK: Change
 
     // Starts a change; one runs at a time and only the latest waiting request is kept.

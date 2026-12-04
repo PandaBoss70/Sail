@@ -19,8 +19,9 @@ type macAssoc struct {
 	now             func() time.Time // a test replaces it
 }
 
-// assocPendingFor is how long a requested change is shown before the last report is shown again.
-const assocPendingFor = 10 * time.Second
+// assocPendingFor is how long a requested change is shown before the last report is shown again. The host waits up to
+// 60 s for each of its two steps (magnet links, then .torrent files) while macOS may ask the user, so this is longer.
+const assocPendingFor = 130 * time.Second
 
 func (m *macAssoc) clock() time.Time {
 	if m.now != nil {
