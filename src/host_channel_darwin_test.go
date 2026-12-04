@@ -107,7 +107,8 @@ func TestHostLinkOpensAddTorrentWindowOnMacHost(t *testing.T) {
 	a := testApp(t)
 	a.desktop = true
 	hostReadLoop(strings.NewReader(`link {"url":"magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567"}`+"\n"), appHostInput{a})
-	deadline := time.Now().Add(5 * time.Second)
+	// The host sends links only after "ready", so there is no start-up wait.
+	deadline := time.Now().Add(700 * time.Millisecond)
 	for time.Now().Before(deadline) && !strings.Contains(buf.String(), `"kind":"torrentadd"`) {
 		time.Sleep(50 * time.Millisecond)
 	}

@@ -2,7 +2,10 @@
 
 package main
 
-import "sync"
+import (
+	"sync"
+	"time"
+)
 
 // On macOS the host app sets who opens magnet links and .torrent files (NSWorkspace) and reports who does. The engine
 // asks for a change with the host op "assoc" and shows the host's last report, or the requested value while the
@@ -12,6 +15,26 @@ type macAssoc struct {
 	mu              sync.Mutex
 	magnet, torrent string // last report: "sail", "other", "none" ("" before the first one)
 	pending         *bool  // requested by Set and not yet answered by a report
+	pendingAt       time.Time
+	now             func() time.Time // a test replaces it
+}
+
+// assocPendingFor is how long a requested change is shown before the last report is shown again.
+const assocPendingFor = 10 * time.Second
+
+func (m *macAssoc) clock() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
+}
+
+// pendingLocked is the requested value while it is still fresh, else nil. m.mu is held.
+func (m *macAssoc) pendingLocked() *bool {
+	if m.pending != nil && m.clock().Sub(m.pendingAt) >= assocPendingFor {
+		m.pending = nil
+	}
+	return m.pending
 }
 
 var theMacAssoc = &macAssoc{}
@@ -37,8 +60,8 @@ func (m *macAssoc) report(magnet, torrent string) {
 func (m *macAssoc) Get(exe string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.pending != nil {
-		if *m.pending {
+	if p := m.pendingLocked(); p != nil {
+		if *p {
 			return "on", nil
 		}
 		return "off", nil
@@ -56,12 +79,18 @@ func (m *macAssoc) Get(exe string) (string, error) {
 func (m *macAssoc) Pending() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.pending != nil
+	return m.pendingLocked() != nil
 }
 
 func (m *macAssoc) Set(exe string, on bool) error {
 	m.mu.Lock()
-	m.pending = &on
+	m.pending, m.pendingAt = &on, m.clock()
 	m.mu.Unlock()
-	return hostEmit(hostOut, hostMessage{Op: "assoc", On: &on})
+	if e := hostEmit(hostOut, hostMessage{Op: "assoc", On: &on}); e != nil {
+		m.mu.Lock()
+		m.pending = nil // the host did not get the request, so it will not answer
+		m.mu.Unlock()
+		return e
+	}
+	return nil
 }

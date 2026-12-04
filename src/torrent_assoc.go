@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -66,7 +67,10 @@ func (a *App) assocView() map[string]interface{} {
 func (a *App) assocSet(on bool) error {
 	bk := a.assocBk()
 	if bk == nil {
-		return errors.New("Opening magnet links and .torrent files with Sail is only available on Windows.")
+		if runtime.GOOS == "windows" {
+			return errors.New("Opening magnet links and .torrent files with Sail is only available on Windows.")
+		}
+		return errors.New("Opening magnet links and .torrent files with Sail is not available here.")
 	}
 	exe := a.assocExe()
 	if strings.ContainsAny(exe, "\"\r\n") || !filepath.IsAbs(exe) {

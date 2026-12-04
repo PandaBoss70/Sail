@@ -30,3 +30,24 @@ func TestDarwinInstalledFontsHasArial(t *testing.T) {
 		t.Fatalf("fallback %v", got)
 	}
 }
+
+func TestDarwinInstalledFontsCached(t *testing.T) {
+	oldRead, oldList := macFontsRead, macFontsList
+	defer func() { macFontsMu.Lock(); macFontsRead, macFontsList = oldRead, oldList; macFontsMu.Unlock() }()
+	reads := 0
+	macFontsMu.Lock()
+	macFontsRead = func() []string { reads++; return []string{"Arial", "Helvetica"} }
+	macFontsList = nil
+	macFontsMu.Unlock()
+	a, b := installedFonts(), installedFonts()
+	if reads != 1 || len(a) != 2 || &a[0] != &b[0] {
+		t.Fatalf("reads %d, %v %v", reads, a, b)
+	}
+	macFontsMu.Lock()
+	macFontsAt = macFontsAt.Add(-macFontsTTL)
+	macFontsMu.Unlock()
+	installedFonts()
+	if reads != 2 {
+		t.Fatalf("not re-read after the TTL: %d", reads)
+	}
+}

@@ -4,8 +4,10 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMacAssocGetSetStates(t *testing.T) {
@@ -80,5 +82,42 @@ func TestMacAssocOnlyUnderHost(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), `"op":"assoc"`) {
 		t.Fatalf("no op: %q", buf.String())
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("host gone") }
+
+func TestMacAssocEmitErrorClearsPending(t *testing.T) {
+	old := hostOut
+	hostOut = failWriter{}
+	defer func() { hostOut = old }()
+	m := &macAssoc{}
+	m.report("none", "none")
+	if e := m.Set("/x", true); e == nil {
+		t.Fatal("emit error not returned")
+	}
+	if st, _ := m.Get("/x"); st != "off" || m.Pending() {
+		t.Fatalf("after failed emit: %q pending %v", st, m.Pending())
+	}
+}
+
+func TestMacAssocPendingExpires(t *testing.T) {
+	var buf bytes.Buffer
+	old := hostOut
+	hostOut = &buf
+	defer func() { hostOut = old }()
+	now := time.Unix(1000, 0)
+	m := &macAssoc{now: func() time.Time { return now }}
+	m.report("other", "none")
+	m.Set("/x", true)
+	now = now.Add(9 * time.Second)
+	if st, _ := m.Get("/x"); st != "on" || !m.Pending() {
+		t.Fatalf("still fresh: %q %v", st, m.Pending())
+	}
+	now = now.Add(time.Second)
+	if st, _ := m.Get("/x"); st != "other" || m.Pending() {
+		t.Fatalf("expired: %q %v", st, m.Pending())
 	}
 }

@@ -8,18 +8,37 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf16"
 )
 
-func init() {
-	installedFonts = func() []string {
+// The font list is read at most once per macFontsTTL; the fonts endpoint asks for it on every request.
+const macFontsTTL = 5 * time.Minute
+
+var (
+	macFontsMu   sync.Mutex
+	macFontsList []string
+	macFontsAt   time.Time
+	macFontsRead = func() []string { // a test replaces it
 		dirs := []string{"/System/Library/Fonts", "/Library/Fonts"}
 		if home, e := os.UserHomeDir(); e == nil {
 			dirs = append(dirs, filepath.Join(home, "Library", "Fonts"))
 		}
 		return macFontFamilies(dirs)
 	}
+)
+
+func macInstalledFonts() []string {
+	macFontsMu.Lock()
+	defer macFontsMu.Unlock()
+	if macFontsList == nil || time.Since(macFontsAt) >= macFontsTTL {
+		macFontsList, macFontsAt = macFontsRead(), time.Now()
+	}
+	return macFontsList
 }
+
+func init() { installedFonts = macInstalledFonts }
 
 // macFontFamilies lists the family names of the .ttf, .ttc and .otf files in dirs (and one level of folders below
 // them, such as /System/Library/Fonts/Supplemental). With none readable it gives the fallback list. Arial is always in.

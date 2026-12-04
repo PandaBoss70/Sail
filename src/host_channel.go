@@ -143,10 +143,11 @@ var hostAssocReport = func(magnet, torrent string) {}
 // appHostInput passes the host's lines to the app.
 type appHostInput struct{ a *App }
 
-// Link opens the Add torrent window the same way as a link Sail was started with.
+// Link opens the Add torrent window the same way as a link Sail was started with, but at once: the host sends links
+// only after "ready". queueTorrentAdd takes the locks it needs; the read loop holds none.
 func (h appHostInput) Link(l torrentLink) {
 	sailLogC("APP", "macOS host: link received (magnet %v)", l.Magnet != "")
-	h.a.openLinkAtStart(&l)
+	go h.a.queueTorrentAdd(l.Magnet, l.TorrentB64, true)
 }
 
 func (h appHostInput) AssocState(magnet, torrent string) {
