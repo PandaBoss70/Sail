@@ -2,6 +2,29 @@
 
 Version numbers only.
 
+## 0.10.0 Beta build 2 🎉
+
+🧠 Smart download rules and better file names! ✨
+
+### 🚀 Highlights
+- 📐 Download rules: a new screen in Settings where you decide, once, where and when downloads go. Each rule has an on and off switch, Edit and Delete.
+- 🏷️ Downloads from links like a "download for Windows" button now keep their real file name and extension.
+
+### 📐 Download rules
+- 🎯 Conditions: file type, site (a site or all its subdomains) and a size above or below a number of megabytes.
+- 📁 Actions: save into a folder, put into a named queue, or start only between two times, overnight windows included.
+- ⚡ A rule runs on its own when a download is added. The first matching rule wins over the default folder and queue, and a choice you make in the review window wins over the rule.
+- 🔎 The download list and the review window show which rule applied.
+- 🌍 All new text is in all 11 languages.
+
+### 🏷️ File names
+- 🔗 The name now comes from the server's file name first, then from the address, then from the address the link was redirected to, and the right extension is added from the file type when the name has none.
+- 🧩 The same applies to the review window and to downloads handed over by the browser.
+- 🛡️ A name that already has an extension, or that you typed, is never changed, and an existing file is never overwritten (the new one gets (2)).
+
+### ✅ Checked
+- Beta, tested on Windows, still waiting for feedback.
+
 ## 0.10.0 Beta build 1 🎉
 
 🎬 Sail now plays what you download, knows what you are watching and finds subtitles for it! ✨
