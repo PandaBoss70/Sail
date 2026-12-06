@@ -2,6 +2,33 @@
 
 Version numbers only.
 
+## 0.10.0 Beta build 1 🎉
+
+🎬 Sail now plays what you download, knows what you are watching and finds subtitles for it! ✨
+
+### 🚀 Headline: the Sail Player
+- 🎮 The Sail Player: its own skin, a seek bar that shows what has downloaded, previous and next video cards, a subtitle panel and quick buttons for audio, speed and aspect ratio. The top bar has back, title and fullscreen; the bottom bar has seek, skip, play, next, volume and the quick buttons, drawn in the Inter typeface Sail brings, so it looks the same on every PC.
+- 🟦 Seek bar: the bright part is what can play now, the part behind it is what has downloaded. Hold a skip button to keep seeking.
+- ⏩ Skip that speeds up: +5 s more every 3 quick taps with a "+15 s" flash, on the buttons, Left and Right, and the mouse wheel.
+- ⏮️⏭️ Previous and next video: edge arrows with hover cards (thumbnail, "Next - 5 of 10", episode title and a short summary).
+- 💬 Subtitles panel: embedded tracks, online subtitles that appear while you watch, delay, size and position steppers, a close button, V to show or hide and C to cycle. The tracks panel on T has the audio tracks, a volume slider and mute.
+- ⏱️ Speed: a slider from 0.25 to 3 times and chips 0.5, 0.75, 1.0, 1.25, 1.5, 2.0. 📐 Aspect ratio: Auto, Fill and fixed ratios (A to step, Shift+A to reset). 🎛️ Picture: brightness (3, 4), contrast (1, 2), saturation (7, 8), B to reset.
+- ➕ More menu: Screenshot, Always on top, Video info, Stream and download info, Settings.
+- 🙈 Hide button: clears every control and ignores keys and mouse until you click it again.
+- ⌨️ Keys: Space or K, F, M, Esc, N, P, U, T, V, C, A, arrows, Ctrl+arrows for the subtitle text, B.
+- 🌄 Loading: big artwork and live progress while it gets ready, a spinner when a seek waits for data, a clear message if a video cannot play.
+
+### 🎁 Also
+- 🎬 The wide card: press Watch now and a wide status window opens at once, with the title's big backdrop and logo behind it, saying in plain words what is happening (getting torrent info, connecting to peers, then "Downloading the start of the video... 12%" counting up live). When there is enough video the player opens and the card closes by itself. No artwork found? The same text on a dark card.
+- 🍿 Movie and series info: poster, title, rating, plot and cast on the Add torrent card, and a picture, name, rating and summary for every episode file. Nine sources work together: Cinemeta, TVmaze, MyAnimeList and AniList need no key; TMDB, MDBList, TVDB, Fanart.tv and OMDb join with your free keys, checked as you enter them. If one is slow or down, the others fill in. Release names are read properly (title, year, season, episode, quality, source, codec, audio, group), and Pick the right title opens a search and reads a pasted release name.
+- 💿 A Setup version next to the Portable ZIP: a wizard in Sail's own look, in all eleven languages (it follows your Windows language), with Welcome, Install folder, your options, Installing and Finish with Start Sail now. It adds a Desktop shortcut, start with Windows and magnet and .torrent file associations if you tick them, a Start menu entry and an entry in Windows Installed apps with the version. It installs for your Windows user only, with no admin needed, and your downloads and settings are not touched. Updates swap the new version in place and the Installed apps version follows. Uninstall removes the program, shortcuts, startup and file associations, and asks whether to also delete SailData (the default keeps it). If Sail is running, Setup asks you to close it first, also from the tray icon.
+- 🧲 Streamed-only torrents show in the list, marked Streaming, with Keep or Delete. When a torrent finds no peers, Sail tells you what it measured, and the listen port is random by default.
+- 🗂️ Same file name in the review window: Rename, Overwrite or Cancel. Seeking to a part that is not downloaded yet fetches it at once. Windows remember their size and taskbar progress, and stray browser keys are gone.
+- ⚠️ Peers and trackers can see your IP address when you download or share a torrent. A VPN can help.
+
+### 🧪 Honest status
+Beta. Tested on Windows, still waiting for feedback. Please tell us what you find! 💙
+
 ## 0.9.0 Beta build 1 🎉
 
 🥳 Big news: Sail now has TORRENTS! 🧲🌊
