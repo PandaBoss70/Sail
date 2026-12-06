@@ -2,6 +2,30 @@
 
 Version numbers only.
 
+## 0.10.0 Beta build 3 🎉
+
+🔧 Fixes, and the torrent port in your hands! ✨
+
+### 🧲 Add torrent window
+- 🪟 The window opens correctly again. Part of it failed to draw because the page started before its scripts had loaded.
+
+### 🌐 Torrent port
+- 🔌 Settings now offers three choices: a port that changes at every start, a fixed port Sail picks once and keeps, or a port you type.
+- 📋 The port Sail is really listening on is shown in Settings, so you can open it on the router.
+- 🛟 A port that cannot be opened falls back to one from the system instead of stopping torrents.
+
+### 🎬 Player
+- 🙈 Hiding the interface hides all of it, not only the buttons: the video stays on screen alone and everything comes back when you move the mouse.
+
+### 🎞️ Metadata
+- ⏱️ MyAnimeList gets a longer timeout, so its results arrive with the other sources instead of being cut off.
+
+### 🏷️ Version
+- 🏷️ The version reads the same everywhere; a dialog used to say 0.10.0-beta.2.
+
+### ✅ Checked
+- Beta, tested on Windows, still waiting for feedback.
+
 ## 0.9.0 Beta build 1.9 🎉
 
 🖼️ Never an empty art area! ✨
