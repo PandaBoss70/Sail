@@ -12,6 +12,7 @@ A short look at the direction. These are goals, not promised dates, and they can
 - Multi-part downloads with pause and resume
 - Video downloads with a quality picker
 - Torrents tab: add magnet links and .torrent files, Watch now and Stream in the Sail Player, movie and series info
+- Download rules (by file type, site and size)
 - Update from inside the program
 - Tray mode and Start with Windows
 - Automatic video tools download
