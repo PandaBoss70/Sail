@@ -33,7 +33,7 @@ func tmdbPoster(p string) string {
 }
 
 func (p tmdbProvider) Search(ctx context.Context, title string, year int) ([]metaCandidate, error) {
-	u := tmdbBase + "/search/multi?api_key=" + url.QueryEscape(p.key) + "&query=" + url.QueryEscape(title)
+	u := tmdbBase + "/search/multi?api_key=" + url.QueryEscape(p.key) + "&query=" + url.QueryEscape(title) + "&include_adult=false"
 	b, _, err := metaGet(ctx, u, nil, 3<<20)
 	if err != nil {
 		return nil, err
@@ -47,6 +47,7 @@ func (p tmdbProvider) Search(ctx context.Context, title string, year int) ([]met
 			Release   string `json:"release_date"`
 			FirstAir  string `json:"first_air_date"`
 			Poster    string `json:"poster_path"`
+			Adult     bool   `json:"adult"`
 		} `json:"results"`
 	}
 	if json.Unmarshal(b, &r) != nil {
@@ -63,7 +64,7 @@ func (p tmdbProvider) Search(ctx context.Context, title string, year int) ([]met
 		default:
 			continue
 		}
-		out = append(out, metaCandidate{Source: "tmdb", ID: kind + ":" + fmt.Sprint(x.ID), Kind: kind, Title: t, Year: yearOf(d), Poster: tmdbPoster(x.Poster)})
+		out = append(out, metaCandidate{Source: "tmdb", ID: kind + ":" + fmt.Sprint(x.ID), Kind: kind, Title: t, Year: yearOf(d), Poster: tmdbPoster(x.Poster), Mature: x.Adult})
 	}
 	return out, nil
 }

@@ -43,6 +43,7 @@ func TestMetaSearchScoresAndFilters(t *testing.T) {
 	p := &fakeProvider{name: "fake", cands: []metaCandidate{
 		{Source: "fake", ID: "1", Kind: "movie", Title: "Dune", Year: "1984"},
 		{Source: "fake", ID: "2", Kind: "movie", Title: "Dune", Year: "2021"},
+		{Source: "fake", ID: "3", Kind: "movie", Title: "Dune", Year: "2021", Mature: true},
 		{Source: "fake", ID: "4", Kind: "movie", Title: "Completely Different"},
 	}}
 	down := &fakeProvider{name: "down", searchErr: errors.New("service down")}
@@ -51,6 +52,9 @@ func TestMetaSearchScoresAndFilters(t *testing.T) {
 		t.Fatalf("best match must be the 2021 Dune, got %+v", got)
 	}
 	for _, c := range got {
+		if c.Mature {
+			t.Fatal("a mature-tagged candidate must never reach the list")
+		}
 		if c.ID == "4" {
 			t.Fatal("unrelated title must not score")
 		}

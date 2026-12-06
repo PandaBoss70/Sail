@@ -56,6 +56,9 @@ type metaCandidate struct {
 	Title  string `json:"title"`
 	Year   string `json:"year,omitempty"`
 	Poster string `json:"poster,omitempty"`
+	// Mature marks a candidate the providers tag as adult. It is never sent to the window: such a
+	// candidate is dropped in metaSearch, so it can never appear in a list or be picked.
+	Mature bool `json:"-"`
 	score  int
 }
 
@@ -410,6 +413,9 @@ func metaSearch(ctx context.Context, providers []metaProvider, raw, title string
 	var scored []metaCandidate
 	seen := map[string]bool{}
 	for _, c := range out {
+		if c.Mature {
+			continue
+		}
 		key := c.Source + "|" + c.ID
 		if seen[key] {
 			continue
