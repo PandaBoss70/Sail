@@ -54,6 +54,7 @@ Sail is inspired by well-known download managers. It is built with the help of A
 | Right-click menus | Right-click works across the program: downloads, queues, text fields, selected text and more. |
 | Queues and schedules | Queues, start times, speed limits and a daily quota. |
 | Categories | Sort files by type into folders you choose. |
+| Download rules | Decide once where and when downloads go: by file type, site or size, save into a folder, put into a queue, or start only between two times. |
 | Batch | Add many links at once, including numbered ranges. |
 | Checksums | Verify a finished file against a SHA-256 or other checksum. |
 | Separate windows | Quality choice, progress and completion open in their own small windows, like the download managers you know. |
