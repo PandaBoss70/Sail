@@ -6,7 +6,7 @@ Thank you for wanting to help. Sail is free and built for people, and every kind
 - **Test.** Use the Beta on Windows and report what you find (screenshot, Windows version, what you were doing, and when it happened).
 - **Suggest.** Open an issue with an idea. Say what problem it solves.
 - **Translate.** Fix or improve a language. All eleven languages must stay complete.
-- **Build.** macOS, Linux, 32-bit and ARM64 versions, torrent support and faster video downloads are the big open areas.
+- **Build.** macOS features, Linux, 32-bit and ARM64 versions and faster video downloads are the big open areas.
 
 ## Before you send code
 1. Open an issue first for anything large, so we can agree on the direction.
