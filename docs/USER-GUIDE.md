@@ -1,12 +1,12 @@
 # Sail user guide
 
-For Sail 0.10.0 Beta build 1, Windows 10 and 11, 64-bit.
+For Sail 0.10.0 Beta build 2, Windows 10 and 11, 64-bit.
 
 > **Beta, tested on Windows, still waiting for feedback.** Please report anything that behaves differently (see the end).
 
 ## 1. What Sail is
 
-Sail is a free download manager for Windows. It splits a file into several connections, resumes after a pause or a lost connection, takes over downloads from your browser, and saves video and audio from many sites. It has no ads, no account and no activation. It is portable: there is no installer.
+Sail is a free download manager for Windows. It splits a file into several connections, resumes after a pause or a lost connection, takes over downloads from your browser, and saves video and audio from many sites. It has no ads, no account and no activation. It comes as a Setup installer and as a portable ZIP.
 
 ## 2. Install and first start
 
@@ -122,6 +122,7 @@ Right-click works across the program. The Actions button on a row opens the same
 
 - **Queues.** Create queues with their own folder and number of simultaneous files. Start a queue, hold it after the active files, or stop the active files. Move downloads between queues from the row menu.
 - **Categories** sort finished files into folders by file type.
+- **Download rules** (in Settings) decide once where and when downloads go. A rule has conditions (file type, site or all its subdomains, size above or below a number of megabytes) and actions (save into a folder, put into a named queue, or start only between two times, overnight windows included). Each rule has an on and off switch, Edit and Delete. A rule runs on its own when a download is added, the first matching rule wins over the default folder and queue, and a choice you make in the review window wins over the rule. The download list and the review window show which rule applied.
 - **Settings** has a side list of sections: Settings (language, default folder, speed limit, connections, notifications), Theme, Customize toolbar, Download list appearance, Temporary storage, Categories, Direct-file proxy, Download byte quota and Manual download user agent. Changes on those sections apply after you select **Apply**.
 - **Notifications.** In **Settings**, turn off "Show notifications" to stop the download-complete and playlist-finished notifications.
 
@@ -130,11 +131,11 @@ Right-click works across the program. The Actions button on a row opens the same
 The program is available in eleven languages: Arabic (right-to-left), English, German, Spanish, Latin American Spanish, French, Hindi, Latin, Portuguese, Russian and Simplified Chinese. Choose it in **Settings**.
 
 ### Torrents
-Version 0.10.0 Beta build 1 has a **Torrents** tab. Paste a magnet link in the box and press **Add torrent**, or drop a .torrent file on the page. The Add torrent window opens by itself, even on top of your browser. Choose the files you want, the folder (Browse or Recent folders), and optionally a category, speed limits or a start time, then press **Download**. Select a torrent to see General, Files, Peers, Trackers and Speed, and right-click it for more actions. Edit trackers lets you paste a whole list. Settings, Torrents has speed limits, the number of active torrents, the incoming port, a watch folder and a switch to hide the tab. Public trackers are off unless you give a list address. Other peers and trackers can see your IP address when you download or share a torrent. A VPN can help, but Sail cannot check that your VPN works. The torrent engine, Watch now and subtitles have been tested by hand on Windows and by automated tests on Linux, but full screen in the player, the visible aspect-ratio change and the next-episode switch have not been tested on a real Windows machine yet, so please tell us what you find. **Watch now** plays the video while it downloads, and **Stream only (not saved)** plays it without keeping it (nothing is uploaded, and Sail asks to keep or delete when you close the player). Both use mpv. The first time, Sail downloads it for you (about 34 MB, checked against its SHA-256) into the Sail tools folder, together with its GPL license texts. You can also put your own mpv.exe in that folder.
+Sail has a **Torrents** tab. Paste a magnet link in the box and press **Add torrent**, or drop a .torrent file on the page. The Add torrent window opens by itself, even on top of your browser. Choose the files you want, the folder (Browse or Recent folders), and optionally a category, speed limits or a start time, then press **Download**. Select a torrent to see General, Files, Peers, Trackers and Speed, and right-click it for more actions. Edit trackers lets you paste a whole list. Settings, Torrents has speed limits, the number of active torrents, the incoming port, a watch folder and a switch to hide the tab. Public trackers are off unless you give a list address. Other peers and trackers can see your IP address when you download or share a torrent. A VPN can help, but Sail cannot check that your VPN works. The torrent engine, Watch now and subtitles have been tested by hand on Windows and by automated tests on Linux, but full screen in the player, the visible aspect-ratio change and the next-episode switch have not been tested on a real Windows machine yet, so please tell us what you find. **Watch now** plays the video while it downloads, and **Stream only (not saved)** plays it without keeping it (nothing is uploaded, and Sail asks to keep or delete when you close the player). Both use mpv. The first time, Sail downloads it for you (about 34 MB, checked against its SHA-256) into the Sail tools folder, together with its GPL license texts. You can also put your own mpv.exe in that folder.
 
 ### Watching a torrent: the Sail Player
 
-![The Sail Player, all panels](docs/images/sail-player-0.10.0-all-screens.png)
+![The Sail Player, all panels](images/sail-player-0.10.0-all-screens.png)
 Sail plays a torrent with mpv and its own skin, the Sail Player. In the Add torrent window choose **Watch now** (plays while it downloads and saves the file) or **Stream only (not saved)**. The first time, Sail downloads mpv for you (see section 3).
 
 While the video loads, a window shows the title's wide artwork and what is happening: getting torrent info, connecting to peers, downloading the start of the video with a live percentage. If nothing can be played, the player says why.
@@ -223,7 +224,7 @@ Sail picks a random listen port by default. A port you save in **Settings, Torre
 If a torrent finds no peers, Sail now says what it measured: no tracker answered, no seeders reported, seeders but no address to dial, or peers dialed that never answered. If none of a magnet's own trackers answers, it also tries a short list of well-known web trackers (never for private torrents). sail.log lists, per tracker, how long it took and what it reported, the DHT node count, the ports it listens on, and a plain connection test to a few peers. The Add torrent window shows "Getting torrent info..." with a live counter, and the reason if it fails. Peers and trackers can see your IP address; a VPN can help, but Sail cannot check that your VPN works.
 
 ### The Setup version (install wizard)
-Each release has two files: the Portable ZIP and `Sail-0.10.0-Beta-Build1-Setup.exe`. Use Setup if you want Sail installed like any Windows program; use the ZIP if you want to run it from a folder.
+Each release has two files: the Portable ZIP and `Sail-0.10.0-Beta-Build2-Setup.exe`. Use Setup if you want Sail installed like any Windows program; use the ZIP if you want to run it from a folder.
 
 **Steps.** Setup has the Sail look (dark navy window, mint buttons and checkboxes with hover and pressed states, a dark title bar, an animated progress bar). It speaks all eleven languages and follows your Windows language.
 1. **Welcome.** Says which version it installs and that your downloads and settings are not touched.
