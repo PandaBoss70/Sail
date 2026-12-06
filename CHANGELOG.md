@@ -8,7 +8,7 @@ Version numbers only.
 
 ### 🚀 Highlights
 - 📐 Download rules: a new screen in Settings where you decide, once, where and when downloads go. Each rule has an on and off switch, Edit and Delete.
-- 🏷️ Downloads from links like a "download for Windows" button now keep their real file name and extension.
+- 🐞 Fixed: a download link that used to save as "windows" now saves with its real name and extension.
 
 ### 📐 Download rules
 - 🎯 Conditions: file type, site (a site or all its subdomains) and a size above or below a number of megabytes.
