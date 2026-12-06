@@ -20,6 +20,11 @@ func testApp(t *testing.T) *App {
 		t.Fatal(e)
 	}
 	a.state.Folder = filepath.Join(t.TempDir(), "files")
+	// A test app starts with no download rules and no tracker list, so a download goes where the test says. The
+	// built-in rules and the default tracker list are seeded by newApp and are covered by their own test.
+	a.state.SmartRules = nil
+	a.state.SmartRulesSeeded = true
+	a.state.TrackerListURL = ""
 	a.host = "127.0.0.1:12345"
 	a.token = "abc"
 	return a

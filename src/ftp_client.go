@@ -50,7 +50,11 @@ func ftpDial(ctx context.Context, addr string) (*ftpConn, error) {
 	}
 	host, _, _ := net.SplitHostPort(c.RemoteAddr().String())
 	f := &ftpConn{c: c, text: textproto.NewConn(c), host: host}
-	go func() { <-ctx.Done(); c.Close() }()
+	// Close the control connection when the caller's context ends. A context that can never end (Background)
+	// gets no watcher at all: the goroutine would park on a nil channel and never release anything.
+	if done := ctx.Done(); done != nil {
+		go func() { <-done; c.Close() }()
+	}
 	c.SetDeadline(time.Now().Add(ftpTimeout))
 	if _, _, e := f.text.ReadResponse(220); e != nil {
 		c.Close()

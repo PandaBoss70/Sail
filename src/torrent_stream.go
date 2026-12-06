@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/anacrolix/torrent"
@@ -221,6 +224,73 @@ func (e *torrentEngine) streamInfo(hash string) (state string, closed bool) {
 }
 
 // streamReader opens the file for the local player.
+// rangeStart is the byte offset a Range request begins at; 0 when the request has no usable range.
+func rangeStart(r *http.Request) int64 {
+	rg := r.Header.Get("Range")
+	i := strings.Index(rg, "=")
+	if i < 0 {
+		return 0
+	}
+	rest := rg[i+1:]
+	if j := strings.IndexAny(rest, "-,"); j > 0 {
+		if v, err := strconv.ParseInt(rest[:j], 10, 64); err == nil && v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
+// seekPieces raises the pieces under a range request to now priority and returns them so they can be
+// lowered again. Now priority jumps the request order, so a forward seek, a backward seek or a burst
+// of them all start downloading from the new position immediately.
+func (e *torrentEngine) seekPieces(hash string, idx int, offset int64, n int) []int {
+	e.mu.Lock()
+	t := e.find(hash)
+	e.mu.Unlock()
+	if t == nil || t.Info() == nil || n <= 0 {
+		return nil
+	}
+	files := t.Files()
+	if idx < 0 || idx >= len(files) {
+		return nil
+	}
+	pl := t.Info().PieceLength
+	if pl <= 0 {
+		return nil
+	}
+	first := int((files[idx].Offset() + offset) / pl)
+	last := int(t.NumPieces()) - 1
+	var raised []int
+	for i := first; i < first+n && i <= last; i++ {
+		if i < 0 {
+			continue
+		}
+		t.Piece(i).SetPriority(torrent.PiecePriorityNow)
+		raised = append(raised, i)
+	}
+	return raised
+}
+
+// releasePieces lowers the pieces a range request raised back to normal, so nothing stays pinned at
+// now priority after the read is done.
+func (e *torrentEngine) releasePieces(hash string, pieces []int) {
+	if len(pieces) == 0 {
+		return
+	}
+	e.mu.Lock()
+	t := e.find(hash)
+	e.mu.Unlock()
+	if t == nil || t.Info() == nil {
+		return
+	}
+	last := int(t.NumPieces()) - 1
+	for _, i := range pieces {
+		if i >= 0 && i <= last {
+			t.Piece(i).SetPriority(torrent.PiecePriorityNormal)
+		}
+	}
+}
+
 func (e *torrentEngine) streamReader(hash string, idx int) (torrent.Reader, string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -257,7 +327,61 @@ func (a *App) torrentStreamNextHTTP(w http.ResponseWriter, r *http.Request, rout
 		http.Error(w, err.Error(), 404)
 		return
 	}
+	a.refreshPnJSON(hash, idx)
+	go a.capturePnThumbs(hash, idx)
 	http.Redirect(w, r, fmt.Sprintf("/%s/torrent-stream/%s/%d", a.token, hash, idx), http.StatusFound)
+}
+
+// torrentStreamPrevHTTP is what the player's Previous episode key opens: it moves the stream back one video file
+// and sends the player on to it.
+func (a *App) torrentStreamPrevHTTP(w http.ResponseWriter, r *http.Request, route string) {
+	hash := strings.TrimPrefix(route, "torrent-stream-prev/")
+	if hash == "" || strings.Contains(hash, "/") || (r.Method != "GET" && r.Method != "HEAD") {
+		http.NotFound(w, r)
+		return
+	}
+	idx, err := a.torrentEngine().StreamPrev(hash)
+	if err != nil {
+		http.Error(w, err.Error(), 404)
+		return
+	}
+	a.refreshPnJSON(hash, idx)
+	go a.capturePnThumbs(hash, idx)
+	http.Redirect(w, r, fmt.Sprintf("/%s/torrent-stream/%s/%d", a.token, hash, idx), http.StatusFound)
+}
+
+// torrentSubFileHTTP serves route "torrent-sub-file/<hash>/<file index>": a subtitle file stored inside the
+// torrent, for the skin's subtitle panel. Only subtitle extensions are served.
+func (a *App) torrentSubFileHTTP(w http.ResponseWriter, r *http.Request, route string) {
+	parts := strings.Split(strings.TrimPrefix(route, "torrent-sub-file/"), "/")
+	if len(parts) != 2 || (r.Method != "GET" && r.Method != "HEAD") {
+		http.NotFound(w, r)
+		return
+	}
+	idx, err := strconv.Atoi(parts[1])
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	e := a.torrentEngine()
+	e.mu.Lock()
+	t := e.find(parts[0])
+	e.mu.Unlock()
+	if t == nil || t.Info() == nil || idx < 0 || idx >= len(t.Files()) {
+		http.NotFound(w, r)
+		return
+	}
+	f := t.Files()[idx]
+	if !subtitleExts[strings.ToLower(filepath.Ext(f.DisplayPath()))] {
+		http.NotFound(w, r)
+		return
+	}
+	f.SetPriority(torrent.PiecePriorityNormal)
+	rd := f.NewReader()
+	defer rd.Close()
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	io.Copy(w, rd)
 }
 
 // torrentStreamHTTP serves route "torrent-stream/<hash>/<file index>" with Range support, for the local player.
@@ -285,11 +409,19 @@ func (a *App) torrentStreamHTTP(w http.ResponseWriter, r *http.Request, route st
 		http.Error(w, err.Error(), 404)
 		return
 	}
+	// Every seek opens a new range request. Raise the pieces under it to now priority before the read
+	// starts, so the client re-targets the download to where the player is now instead of finishing a
+	// request order built for the old position. That is what made a backward seek sit in buffering
+	// and, when the queue never came round to the new position, stop altogether.
+	raised := e.seekPieces(parts[0], idx, rangeStart(r), 8)
+	defer e.releasePieces(parts[0], raised)
 	done := make(chan struct{})
 	defer close(done)
+	ctxReq, cancelReq := context.WithCancel(r.Context())
+	defer cancelReq()
 	go func() {
 		select {
-		case <-r.Context().Done():
+		case <-ctxReq.Done():
 			rd.Close()
 		case <-done:
 		}
@@ -301,7 +433,138 @@ func (a *App) torrentStreamHTTP(w http.ResponseWriter, r *http.Request, route st
 		w.Header().Set("Content-Type", "application/octet-stream")
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	http.ServeContent(w, r, name, time.Time{}, rd)
+	// One line when a request starts and one every five seconds while it runs, so the log shows where the
+	// player asked to read, how long the first byte took, and whether the swarm was delivering at all.
+	short := parts[0]
+	if len(short) > 12 {
+		short = short[:12]
+	}
+	from := rangeStart(r)
+	began := time.Now()
+	sw := &streamLogWriter{ResponseWriter: w, began: began, lastWrite: began}
+	// A seek makes the player open a new range request and walk away from the old one. The old reader
+	// keeps its read-ahead pinned at the old position and competes for the same peers, so the new
+	// position waits behind it. Close every older request on this file that has stopped moving.
+	supersedeStaleStreams(parts[0]+"/"+parts[1], sw, cancelReq, from)
+	sailLogC("TORRENT", "stream %s: request from %d MB (range %q), %d piece(s) raised to now priority", short, from>>20, r.Header.Get("Range"), len(raised))
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		tick := time.NewTicker(5 * time.Second)
+		defer tick.Stop()
+		var last int64
+		lastAt := began
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				e.mu.Lock()
+				t := e.find(parts[0])
+				var st torrent.TorrentStats
+				if t != nil {
+					st = t.Stats()
+				}
+				e.mu.Unlock()
+				sent := sw.sent()
+				rate := float64(sent-last) / time.Since(lastAt).Seconds() / 1024
+				last, lastAt = sent, time.Now()
+				sailLogC("TORRENT", "stream %s: from %d MB, %.0fs in, %d KB served (%.0f KB/s to the player), first byte %s, peers %d connected %d half-open %d total",
+					short, from>>20, time.Since(began).Seconds(), sent>>10, rate, sw.firstByte(), st.ActivePeers, st.HalfOpenPeers, st.TotalPeers)
+			}
+		}
+	}()
+	http.ServeContent(sw, r, name, time.Time{}, rd)
+	sw.mu.Lock()
+	sw.finished = true
+	sw.mu.Unlock()
+	sailLogC("TORRENT", "stream %s: request from %d MB ended after %.1fs, %d KB served", short, from>>20, time.Since(began).Seconds(), sw.sent()>>10)
+}
+
+// streamLogWriter counts what a stream response sent and when its first byte went out.
+type streamLogWriter struct {
+	http.ResponseWriter
+	began time.Time
+	mu    sync.Mutex
+	n     int64
+	first time.Duration
+	// lastWrite is when the last byte went to the player.
+	lastWrite time.Time
+	finished  bool
+}
+
+var (
+	activeStreamsMu sync.Mutex
+	activeStreams   = map[string][]*activeStream{}
+)
+
+type activeStream struct {
+	w      *streamLogWriter
+	cancel context.CancelFunc
+	from   int64
+}
+
+// supersedeStaleStreams registers a new request and closes the older ones on the same file that have
+// not delivered a byte for two seconds, which is what a request the player abandoned looks like.
+func supersedeStaleStreams(key string, w *streamLogWriter, cancel context.CancelFunc, from int64) {
+	activeStreamsMu.Lock()
+	defer activeStreamsMu.Unlock()
+	var keep []*activeStream
+	for _, o := range activeStreams[key] {
+		o.w.mu.Lock()
+		idle := time.Since(o.w.lastWrite)
+		fin := o.w.finished
+		o.w.mu.Unlock()
+		if fin {
+			continue
+		}
+		if o.from != from && idle > 2*time.Second {
+			sailLogC("TORRENT", "stream: closing the old request from %d MB, idle %.0fs, the player moved to %d MB", o.from>>20, idle.Seconds(), from>>20)
+			o.cancel()
+			continue
+		}
+		keep = append(keep, o)
+	}
+	keep = append(keep, &activeStream{w: w, cancel: cancel, from: from})
+	if len(keep) > 8 {
+		keep = keep[len(keep)-8:]
+	}
+	activeStreams[key] = keep
+}
+
+func (w *streamLogWriter) Write(b []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(b)
+	w.mu.Lock()
+	if w.first == 0 && n > 0 {
+		w.first = time.Since(w.began)
+	}
+	w.n += int64(n)
+	if n > 0 {
+		w.lastWrite = time.Now()
+	}
+	w.mu.Unlock()
+	return n, err
+}
+
+func (w *streamLogWriter) sent() int64 {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.n
+}
+
+func (w *streamLogWriter) firstByte() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.first == 0 {
+		return "not yet"
+	}
+	return fmt.Sprintf("after %d ms", w.first.Milliseconds())
+}
+
+func (w *streamLogWriter) Flush() {
+	if f, ok := w.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 // mpvPath is where Sail looks for the player: mpv.exe in the Sail tools folder.
@@ -329,13 +592,15 @@ var startTorrentPlayer = func(url, title string, x playerExtra) (<-chan struct{}
 	if _, err := os.Stat(p); err != nil {
 		return nil, errors.New(errMpvMissing)
 	}
-	input, script, _ := writeMpvControls(mpvPlayerDir())
+	input, script, skin, _ := writeMpvControls(mpvPlayerDir())
 	writeMpvSubList(mpvPlayerDir(), x.SubCands, x.AutoSubs)
-	cmd := exec.Command(p, mpvPlayerArgs(url, title, input, script, x)...)
+	cmd := exec.Command(p, mpvPlayerArgs(url, title, input, script, skin, x)...)
 	quietProcess(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("The player could not start: %v", err)
 	}
+	go bringPlayerToFront(cmd.Process.Pid)
+	go bringPlayerToFront(cmd.Process.Pid)
 	go bringPlayerToFront(cmd.Process.Pid)
 	ch := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(ch) }()
@@ -371,19 +636,17 @@ func (a *App) watchTorrentWithSub(hash string, idx int, temp bool, title, localS
 	style := subStyleArgs(a.state.TorrentCfg)
 	a.mu.Unlock()
 	x := playerExtra{NextURL: nextURL, Style: style}
+	watchName := ""
 	if localSub != "" {
 		x.SubFile = localSub
 	} else if names := e.videoNames(hash); idx >= 0 && idx < len(names) {
-		subs, n, note := a.autoSubtitles(hash, names[idx])
-		x.SubNote = note
-		x.AutoSubs = subs
-		if n > 0 {
-			x.SubURL = fmt.Sprintf("http://%s/%s/subtitle-auto/%s", a.host, a.token, hash)
-			x.SubStart = len(subs)
-		} else if loadSubKeys(a.dir) != (subKeys{}) {
-			// Keys exist but nothing was found yet: the U key can still search again later.
+		watchName = names[idx]
+		if loadSubKeys(a.dir) != (subKeys{}) {
+			// Keys exist: the player opens at once and the search runs in the background, then
+			// the results are pushed to the running player (see streamSubtitlesLive). The U key
+			// can search again later.
 			if getSubSession(hash) == nil {
-				setSubSession(hash, &subSession{File: names[idx], Lang: findSubLang(a.subLangSetting()).Code})
+				setSubSession(hash, &subSession{File: watchName, Lang: findSubLang(a.subLangSetting()).Code})
 			}
 			x.SubURL = fmt.Sprintf("http://%s/%s/subtitle-auto/%s", a.host, a.token, hash)
 		}
@@ -405,5 +668,155 @@ func (a *App) watchTorrentWithSub(hash string, idx int, temp bool, title, localS
 			go raiseMain() // the window shows the Keep or Delete question
 		}
 	}()
+	// The player's loading screen takes the title's artwork, and the hover cards take frames of the videos
+	// beside this one. Both run after the player is up, so neither delays playback.
+	go a.preparePlayerArt(hash, idx)
+	go a.capturePnThumbs(hash, idx)
+	// The downloaded range on the player's seek bar follows the real download while the player lives.
+	go a.streamProgressLive(hash, idx, done)
+	// A stream that stops downloading writes one tagged line to the Sail log with the torrent state, the file
+	// being played, the peers, the DHT and every tracker's last announce result, so a stall can be read later.
+	go a.streamStallWatchdog(hash, idx, mpvPlayerDir(), done)
+	if localSub == "" && watchName != "" {
+		// Online subtitles search after launch: the player never waits for it. Results are written
+		// next to the player controls, where the skin and the track menu pick them up live.
+		go a.streamSubtitlesLive(hash, watchName, x.SubLangs, x.SubFiles)
+	}
 	return nil
+}
+
+// streamProgressLive rewrites sail-progress.json next to the player controls about once a second with the
+// completed fraction of the file being played, so the skin can draw the downloaded range on the seek bar.
+func (a *App) streamProgressLive(hash string, idx int, done <-chan struct{}) {
+	dir := mpvPlayerDir()
+	write := func() {
+		frac, ok := a.torrentEngine().streamFileProgress(hash, idx)
+		if !ok {
+			return
+		}
+		b, err := json.Marshal(map[string]any{"loaded": frac, "done": frac >= 1})
+		if err != nil {
+			return
+		}
+		tmp := filepath.Join(dir, "sail-progress.tmp")
+		if os.WriteFile(tmp, b, 0o600) == nil {
+			_ = os.Rename(tmp, filepath.Join(dir, "sail-progress.json"))
+		}
+	}
+	write()
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			write()
+			return
+		case <-tick.C:
+			write()
+		}
+	}
+}
+
+// pnThumbMu keeps sail-pn.json rewrites whole when a hop and the background hover-card frame capture
+// update it at the same time.
+var pnThumbMu sync.Mutex
+
+// refreshPnJSON rewrites sail-pn.json for the video the stream is on now, so the player's arrows and its
+// position memory follow every hop between episodes.
+func (a *App) refreshPnJSON(hash string, cur int) {
+	e := a.torrentEngine()
+	names := e.videoNames(hash)
+	vids := videoOrder(names)
+	x := playerExtra{VidCount: len(vids)}
+	for k, v := range vids {
+		if v.i != cur {
+			continue
+		}
+		if k+1 < len(vids) {
+			x.NextURL = "yes"
+			x.NextName = vids[k+1].n
+			x.NextPos = k + 2
+			x.NextDirect = fmt.Sprintf("http://%s/%s/torrent-stream/%s/%d", a.host, a.token, hash, vids[k+1].i)
+			x.NextThumb = a.siblingThumb(hash, vids[k+1].i)
+			x.NextEp = episodeLabel(vids[k+1].n)
+			_, x.NextPlot = a.metaEpisodeFields(hash, vids[k+1].n)
+		}
+		if k > 0 {
+			x.PrevURL = "yes"
+			x.PrevName = vids[k-1].n
+			x.PrevPos = k
+			x.PrevDirect = fmt.Sprintf("http://%s/%s/torrent-stream/%s/%d", a.host, a.token, hash, vids[k-1].i)
+			x.PrevThumb = a.siblingThumb(hash, vids[k-1].i)
+			x.PrevEp = episodeLabel(vids[k-1].n)
+			_, x.PrevPlot = a.metaEpisodeFields(hash, vids[k-1].n)
+		}
+		break
+	}
+	// The title's own artwork, once it has been fetched for this player session; a hop keeps it.
+	x.ArtBG, x.ArtLogo = a.playerArtCached(hash)
+	pnThumbMu.Lock()
+	defer pnThumbMu.Unlock()
+	_ = writeMpvPnFile(mpvPlayerDir(), x, fmt.Sprintf("http://%s/%s/torrent-stream/%s/%d", a.host, a.token, hash, cur))
+}
+
+// siblingVideoOnDisk is the path of one video file of a torrent when that file is already complete on this
+// disk, and "" when it is not (nothing downloaded yet, a bad index, or no engine at all). The path is built
+// from the engine's own folder and the file's own name inside the torrent, never from anything else.
+func (a *App) siblingVideoOnDisk(hash string, file int) string {
+	a.torrentMu.Lock()
+	e := a.torrents
+	a.torrentMu.Unlock()
+	if e == nil || file < 0 {
+		return ""
+	}
+	e.mu.Lock()
+	t := e.find(hash)
+	dir := e.dir
+	e.mu.Unlock()
+	if t == nil || dir == "" {
+		return ""
+	}
+	files := t.Files()
+	if file >= len(files) {
+		return ""
+	}
+	f := files[file]
+	if f.Length() <= 0 || f.BytesCompleted() < f.Length() {
+		return ""
+	}
+	name := f.Path()
+	if name == "" {
+		return ""
+	}
+	return filepath.Join(dir, filepath.FromSlash(name))
+}
+
+func (e *torrentEngine) StreamPrev(hash string) (int, error) {
+	names := e.videoNames(hash)
+	e.mu.Lock()
+	st := e.streams[hash]
+	e.mu.Unlock()
+	if st == nil || len(names) == 0 {
+		return -1, errors.New("not streaming")
+	}
+	prev := prevVideoIndex(names, st.File)
+	if prev < 0 {
+		return -1, errors.New("no previous video")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := e.find(hash)
+	if t == nil || t.Info() == nil {
+		return -1, errors.New("torrent not ready")
+	}
+	files := t.Files()
+	if st.Temp {
+		if files[prev].Length() > int64(e.set.cacheGB())<<30 {
+			return -1, errors.New("The previous file is larger than the streaming cache size in Settings.")
+		}
+		files[st.File].SetPriority(torrent.PiecePriorityNone)
+	}
+	files[prev].SetPriority(torrent.PiecePriorityNormal)
+	st.File = prev
+	return prev, nil
 }

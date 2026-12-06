@@ -34,6 +34,7 @@ type torrentEngine struct {
 	prev        map[string]torrentSample
 	paused      map[string]bool
 	lastPeers   map[string][]torrent.PeerInfo // peers a paused torrent was connected to, tried again on resume
+	addedPeers  map[string][]torrent.PeerInfo // peers handed to the engine, kept so a storage move can carry them over
 	checking    map[string]bool
 	checkDone   map[string]int // pieces verified so far in a running recheck
 	pending     map[string]bool
@@ -63,6 +64,8 @@ type torrentEngine struct {
 	forced      map[string]bool
 	streams     map[string]*torrentStreamState
 	listURL     func() string // public tracker list address chosen in Settings, empty = off
+	incomingSeen bool // a peer has connected in from outside this session: the port works
+	incomingPort int  // the port that connection arrived on; a different port starts over
 }
 
 type torrentFileInfo struct {
@@ -158,10 +161,23 @@ func (e *torrentEngine) start() (*torrent.Client, error) {
 		cfg.DisableIPv6 = true
 	}
 	c, err := torrent.NewClient(cfg)
+	if err != nil && cfg.ListenPort != 0 {
+		// A fixed port another program already holds must not stop torrents: Sail asks the system for one
+		// instead, says so in the log, and Settings shows the port it really got.
+		sailLogC("TORRENT", "listen port %d could not be opened (%v), asking the system for another one", cfg.ListenPort, err)
+		cfg.ListenPort = 0
+		c, err = torrent.NewClient(cfg)
+	}
 	if err != nil {
 		return nil, err
 	}
 	e.client = c
+	e.incomingSeen, e.incomingPort = false, 0 // a new listener has not been reached yet
+	// One line at start so the log says what the engine is allowed to do, instead of leaving it to inference
+	// when a magnet later finds no peers.
+	sailLogC("TORRENT", "engine started: listen port %d, dht %v, trackers %v, ipv6 %v, port mode %s settings port %d dht-off %v no-port-forward %v max-conns %d",
+		c.LocalPort(), !cfg.NoDHT, !cfg.DisableTrackers, !cfg.DisableIPv6,
+		e.set.PortMode, e.set.Port, e.set.NoDHT, e.set.NoPortForward, e.set.MaxConns)
 	e.watchStop = make(chan struct{})
 	go e.watchDone(e.watchStop)
 	return c, nil
@@ -171,6 +187,7 @@ func (e *torrentEngine) start() (*torrent.Client, error) {
 func (e *torrentEngine) watchDone(stop chan struct{}) {
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
+	ticks := 0
 	for {
 		select {
 		case <-stop:
@@ -180,7 +197,59 @@ func (e *torrentEngine) watchDone(stop chan struct{}) {
 			e.mu.Lock()
 			e.queueStepLocked()
 			e.mu.Unlock()
+			ticks++
+			if ticks%12 == 0 {
+				e.topUpPeers()
+			}
 		}
+	}
+}
+
+// peerTopUpAt remembers when a torrent was last asked for peers again, so a torrent with none does not re-announce
+// on every tick.
+var peerTopUpAt = struct {
+	sync.Mutex
+	m map[string]time.Time
+}{m: map[string]time.Time{}}
+
+// topUpPeers keeps peer discovery going while a download runs. The library announces on its own schedule and
+// re-dials what it knows, but a swarm it found nothing in stays quiet for a long time; adding the torrent's own
+// trackers again asks them for peers now. Only a torrent that is still missing data, has fewer than three
+// connected peers and has not been asked in the last two minutes is touched, so this never becomes a loop of
+// announces.
+func (e *torrentEngine) topUpPeers() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.client == nil {
+		return
+	}
+	for _, t := range e.client.Torrents() {
+		if t.Info() == nil || t.BytesMissing() == 0 {
+			continue
+		}
+		if t.Stats().ActivePeers >= 3 {
+			continue
+		}
+		hash := t.InfoHash().HexString()
+		peerTopUpAt.Lock()
+		last := peerTopUpAt.m[hash]
+		if time.Since(last) < 2*time.Minute {
+			peerTopUpAt.Unlock()
+			continue
+		}
+		peerTopUpAt.m[hash] = time.Now()
+		peerTopUpAt.Unlock()
+		var tier []string
+		for _, u := range trackerList(t) {
+			if validTrackerURL(u) {
+				tier = append(tier, u)
+			}
+		}
+		if len(tier) == 0 {
+			continue
+		}
+		t.AddTrackers([][]string{tier})
+		sailLogC("TORRENT", "%s: %d peers while %d bytes are still missing, asked its %d trackers for peers again", hash, t.Stats().ActivePeers, t.BytesMissing(), len(tier))
 	}
 }
 
@@ -209,6 +278,7 @@ func (e *torrentEngine) AddMagnet(uri string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	ensureFallbackTrackers(t, uri)
 	return t.InfoHash().HexString(), nil
 }
 
@@ -442,6 +512,23 @@ func (e *torrentEngine) find(hash string) *torrent.Torrent {
 	return nil
 }
 
+// AddPeers gives a torrent more peers and remembers them. Start re-adds a torrent that gets its own
+// save folder, and the dropped handle would take peers it was given with it; the remembered ones are
+// handed to the new handle there.
+func (e *torrentEngine) AddPeers(hash string, pp []torrent.PeerInfo) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := e.find(hash)
+	if t == nil {
+		return
+	}
+	if e.addedPeers == nil {
+		e.addedPeers = map[string][]torrent.PeerInfo{}
+	}
+	e.addedPeers[hash] = append(e.addedPeers[hash], pp...)
+	t.AddPeers(pp)
+}
+
 // SetTorrentFile remembers the .torrent file saved next to a download so Remove can offer to delete it.
 func (e *torrentEngine) SetTorrentFile(hash, path string) {
 	e.mu.Lock()
@@ -462,7 +549,14 @@ func (e *torrentEngine) Start(hash string, skip map[int]bool, dir string) error 
 		return errors.New("torrent not ready")
 	}
 	if dir != "" && filepath.Clean(dir) != filepath.Clean(e.dir) {
-		// Use another save folder for this torrent: re-add it with its own storage.
+		// Use another save folder for this torrent: re-add it with its own storage. The dropped
+		// handle takes its peers with it, so carry over the ones it knows or was given.
+		var keep []torrent.PeerInfo
+		keep = append(keep, e.addedPeers[hash]...)
+		keep = append(keep, e.lastPeers[hash]...)
+		for _, c := range t.PeerConns() {
+			keep = append(keep, torrent.PeerInfo{Addr: c.RemoteAddr})
+		}
 		mi := t.Metainfo()
 		spec := specFromMeta(&mi)
 		spec.Storage = storage.NewFile(dir)
@@ -472,6 +566,9 @@ func (e *torrentEngine) Start(hash string, skip map[int]bool, dir string) error 
 			return err
 		}
 		<-nt.GotInfo()
+		if len(keep) > 0 {
+			nt.AddPeers(keep)
+		}
 		t = nt
 		if e.dirs == nil {
 			e.dirs = map[string]string{}
@@ -543,6 +640,7 @@ func (e *torrentEngine) RemoveWith(hash string, delData, delTorrent bool) {
 		delete(e.queued, hash)
 		delete(e.qSkip, hash)
 		delete(e.forced, hash)
+		delete(e.addedPeers, hash)
 		e.persistLocked()
 	}
 	if e.client != nil && len(e.client.Torrents()) == 0 {
@@ -594,11 +692,44 @@ func (e *torrentEngine) Inspect(magnet string, data []byte) (torrentInfo, error)
 	if t == nil {
 		return torrentInfo{}, errors.New("torrent not found")
 	}
-	select {
-	case <-t.GotInfo():
-	case <-time.After(90 * time.Second):
-		e.Remove(hash)
-		return torrentInfo{}, errors.New("could not get the torrent info in time")
+	// The log masker hides any run of 24 or more hex characters, so the full info hash would reach the log as
+	// "(hidden)" and every line would be untraceable. The short form stays readable and still names the torrent.
+	shortHash := hash
+	if len(shortHash) > 12 {
+		shortHash = shortHash[:12]
+	}
+	// A magnet that reaches no peer sits here for the whole wait with nothing on screen to show for it. The
+	// peer state goes to the log every few seconds, and the error names what actually happened, so a dead link
+	// and a slow swarm give different answers instead of one silent 90 seconds.
+	waitStart := time.Now()
+	tick := time.NewTicker(5 * time.Second)
+	defer tick.Stop()
+	deadline := time.NewTimer(90 * time.Second)
+	defer deadline.Stop()
+	// Ask every tracker of the magnet straight away and record the answers, so the log and the final error can
+	// name what peer discovery actually did instead of guessing.
+	outcome := &announceOutcome{}
+	go e.logTrackers(hash, t, outcome)
+	for waiting := true; waiting; {
+		select {
+		case <-t.GotInfo():
+			waiting = false
+		case <-tick.C:
+			st := t.Stats()
+			sailLogC("TORRENT", "inspect %s: %.0fs waiting for the file list, peers %d connected, %d half-open, %d pending, %d total, %s",
+				hash, time.Since(waitStart).Seconds(), st.ActivePeers, st.HalfOpenPeers, st.PendingPeers, st.TotalPeers, e.dhtStatus())
+		case <-deadline.C:
+			st := t.Stats()
+			answered, failed, seeds := outcome.snapshot()
+			nodes, nodesKnown := e.dhtNodeCount()
+			sailLogC("TORRENT", "inspect %s: gave up after %.0fs, peers %d connected, %d half-open, %d pending, %d total, %s, trackers answered %d of %d with %d seeder(s)",
+				hash, time.Since(waitStart).Seconds(), st.ActivePeers, st.HalfOpenPeers, st.PendingPeers, st.TotalPeers, e.dhtStatus(), answered, answered+failed, seeds)
+			e.Remove(hash)
+			if st.ActivePeers+st.HalfOpenPeers+st.PendingPeers+st.TotalPeers == 0 {
+				return torrentInfo{}, errors.New(magnetNoPeerMessage(answered, failed, seeds, nodes, nodesKnown))
+			}
+			return torrentInfo{}, errors.New("Peers were found but none sent the file list in time. Try again, or use a .torrent file instead.")
+		}
 	}
 	e.mu.Lock()
 	for _, f := range t.Files() {
@@ -933,4 +1064,24 @@ func (e *torrentEngine) applyPauseNetLocked(hash string, t *torrent.Torrent, pau
 	if !e.noUpload[hash] {
 		t.AllowDataUpload()
 	}
+}
+
+// streamFileProgress reports the completed fraction of one file of a torrent (0..1), for the player's
+// downloaded-range display. ok is false when the torrent or file is gone.
+func (e *torrentEngine) streamFileProgress(hash string, idx int) (frac float64, ok bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := e.find(hash)
+	if t == nil || t.Info() == nil {
+		return 0, false
+	}
+	files := t.Files()
+	if idx < 0 || idx >= len(files) {
+		return 0, false
+	}
+	f := files[idx]
+	if f.Length() <= 0 {
+		return 1, true
+	}
+	return float64(f.BytesCompleted()) / float64(f.Length()), true
 }

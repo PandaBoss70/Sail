@@ -22,6 +22,9 @@ func fitWindow(kind string, left, top, workWidth, workHeight, dpi int) windowBou
 		width, height = 700, 560
 	case "playlistdone":
 		width, height = 700, 620
+	case "watch":
+		// The pre-player status card: wide enough for the title's backdrop to read, larger than the old card.
+		width, height = 960, 620
 	}
 	if workWidth <= 0 {
 		workWidth = 1024

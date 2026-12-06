@@ -164,6 +164,11 @@ func nameWithMIMEExtension(name, kind string) string {
 		"application/x-zip-compressed": ".zip", "application/x-7z-compressed": ".7z", "application/vnd.rar": ".rar",
 		"application/x-rar-compressed": ".rar", "application/gzip": ".gz", "application/pdf": ".pdf",
 		"application/x-msdownload": ".exe", "application/x-msi": ".msi", "application/json": ".json",
+		"application/vnd.microsoft.portable-executable": ".exe", "application/x-dosexec": ".exe", "application/x-msdos-program": ".exe",
+		"application/vnd.ms-cab-compressed": ".cab", "application/x-iso9660-image": ".iso", "application/x-tar": ".tar",
+		"application/x-xz": ".xz", "application/x-bzip2": ".bz2", "application/vnd.android.package-archive": ".apk",
+		"application/x-ms-installer": ".msi", "application/x-msix": ".msix", "application/msix": ".msix",
+		"application/vnd.ms-appx": ".appx",
 	}
 	ext := preferred[k]
 	if ext == "" {

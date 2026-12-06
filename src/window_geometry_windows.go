@@ -45,3 +45,53 @@ func nativeWindowBounds(kind string) windowBounds {
 func positionNativeWindow(hwnd uintptr, b windowBounds) {
 	syscall.NewLazyDLL("user32.dll").NewProc("SetWindowPos").Call(hwnd, 0, uintptr(b.X), uintptr(b.Y), uintptr(b.Width), uintptr(b.Height), 0x4|0x10)
 }
+
+type nativePlacement struct {
+	Length, Flags, ShowCmd uint32
+	MinPosition            trayPoint
+	MaxPosition            trayPoint
+	Normal                 nativeRect
+}
+
+// restoreMainPlacement puts the main window where it was when Sail last closed, when that place is still on a screen.
+// It returns true when the window was maximized. Nothing changes when there is no usable saved place.
+func restoreMainPlacement(hwnd uintptr, dir string, b windowBounds) (maximized bool) {
+	defer func() {
+		if recover() != nil {
+			maximized = false
+		}
+	}()
+	s, ok := loadSavedWindow(dir)
+	if !ok {
+		return false
+	}
+	user := syscall.NewLazyDLL("user32.dll")
+	onScreen := func(x, y, w, h int) bool {
+		r := nativeRect{int32(x), int32(y), int32(x + w), int32(y + h)}
+		mon, _, _ := user.NewProc("MonitorFromRect").Call(uintptr(unsafe.Pointer(&r)), 0)
+		return mon != 0
+	}
+	if !usableSavedWindow(s, b.MinWidth, b.MinHeight, onScreen) {
+		return false
+	}
+	user.NewProc("SetWindowPos").Call(hwnd, 0, uintptr(s.X), uintptr(s.Y), uintptr(s.Width), uintptr(s.Height), 0x4|0x10)
+	return s.Maximized
+}
+
+// saveMainPlacement remembers the window's normal (not maximized) size and position, and whether it is maximized.
+func saveMainPlacement(hwnd uintptr, dir string) {
+	defer func() { _ = recover() }()
+	if hwnd == 0 {
+		return
+	}
+	var p nativePlacement
+	p.Length = uint32(unsafe.Sizeof(p))
+	if ok, _, _ := syscall.NewLazyDLL("user32.dll").NewProc("GetWindowPlacement").Call(hwnd, uintptr(unsafe.Pointer(&p))); ok == 0 {
+		return
+	}
+	w, h := int(p.Normal.Right-p.Normal.Left), int(p.Normal.Bottom-p.Normal.Top)
+	if w <= 0 || h <= 0 {
+		return
+	}
+	storeSavedWindow(dir, savedWindow{X: int(p.Normal.Left), Y: int(p.Normal.Top), Width: w, Height: h, Maximized: p.ShowCmd == 3})
+}

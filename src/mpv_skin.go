@@ -1,7 +1,7 @@
 package main
 
 // mpvSkinLua is the Sail player skin (OSD replacement). It is written next to the player controls every
-// time the player starts. The design follows Ziad's "Sail Player - Desktop UI concept" export exactly.
+// time the player starts. The design follows the "Sail Player - Desktop UI concept" export exactly.
 const mpvSkinLua = `-- Sail player skin (replaces the built-in mpv OSC). Built to the Sail Player
 -- design export: navy #0B1220, panel #0D1421, mint #3DE8B4, text #E8EEF5,
 -- muted #8FA0B5, Inter, design space 1000x562.
@@ -49,7 +49,7 @@ local function sub_lang_name(code)
 end
 
 local state = {
-  visible = false, last_show = 0, hide_after = 1.5,
+  visible = false, last_show = 0, hide_after = 2.5,
   mouse = {x = -1, y = -1}, hit = {},
   osd_w = 1280, osd_h = 720,
   vol_drag = false, seek_drag = false, speed_drag = false,
@@ -1190,13 +1190,20 @@ end
 -- (a redraw, a re-layout, a click, the wheel) pushed the deadline back and the controls never faded.
 local hide_timer = nil
 local function arm_hide() end
+-- The pointer goes with the overlay: visible while the layout is up, hidden with it, so a still mouse leaves
+-- only the video on screen. mpv owns the cursor, so this only sets its idle rule.
+local function set_cursor(shown)
+  pcall(function() mp.set_property("cursor-autohide", shown and "no" or "1000") end)
+end
 local function try_hide()
   hide_timer = nil
   if not state.visible or state.locked or state.demo then return end
   if mp.get_property_bool("pause", false) then return end        -- stay up while paused
   if state.vol_drag or state.seek_drag or state.speed_drag then return end -- stay up while a control is used
+  if state.hover_id then return end                               -- stay up while the mouse is over a control
   if state.menu or state.preview then return end
   state.visible = false
+  set_cursor(false)
   lift_to(0)
   render()
 end
@@ -1208,6 +1215,7 @@ arm_hide = function()
 end
 local function show(permanent)
   state.visible = true
+  set_cursor(true)
   state.last_show = mp.get_time()
   lift_to(state.locked and 0 or 1)
   render()
@@ -1499,6 +1507,9 @@ local function vol_flash()
   show(false)
   mp.add_timeout(1.3, function() if state.visible then render() end end)
 end
+-- The player has no window frame, so the keyboard always offers a way out besides the skin's close button.
+mp.add_key_binding("ESC", "sail-quit", function() mp.commandv("quit") end)
+mp.add_key_binding("q", "sail-quit-key", function() mp.commandv("quit") end)
 mp.add_key_binding("SPACE", "sail-play-pause", function() if state.locked then return end mp.commandv("cycle", "pause") end, {repeatable = true})
 mp.add_key_binding("LEFT", "sail-skip-left", function() if state.locked then return end do_skip(-1) end, {repeatable = true})
 mp.add_key_binding("RIGHT", "sail-skip-right", function() if state.locked then return end do_skip(1) end, {repeatable = true})

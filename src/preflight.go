@@ -32,7 +32,7 @@ func (a *App) openAuxWindow(kind, id string) error {
 	if !a.desktop || runtime.GOOS != "windows" {
 		return nil
 	}
-	if kind != "preflight" && kind != "progress" && kind != "quality" && kind != "complete" && kind != "playlistdone" && kind != "torrentadd" {
+	if kind != "preflight" && kind != "progress" && kind != "quality" && kind != "complete" && kind != "playlistdone" && kind != "torrentadd" && kind != "watch" {
 		return errors.New("invalid window")
 	}
 	address := "http://" + a.host + "/" + a.token + "/#" + kind + "=" + url.QueryEscape(id)
@@ -90,6 +90,14 @@ func (a *App) prepareDownloadCredential(w http.ResponseWriter, raw, name, reques
 	j.Proxy = a.state.DownloadProxy
 	j.TempFolder = a.state.TemporaryFolder
 	a.suggestJobCategory(j, true)
+	if len(browserHints) > 0 && browserHints[0] != nil {
+		j.BrowserMetadata = browserHints[0]
+	}
+	ruleSize := int64(-1)
+	if j.BrowserMetadata != nil {
+		ruleSize = j.BrowserMetadata.TotalBytes
+	}
+	a.applySmartRules(j, ruleSize, folder != "", queue != "")
 	if requestID != "" {
 		j.Source = "Browser handoff"
 	}
@@ -177,6 +185,14 @@ func (a *App) decideDownloadQueueEffect(w http.ResponseWriter, id, action, folde
 			fail(errors.New("Choose start, queue, schedule, or cancel"))
 			return
 		}
+		// A rule with a start window decides when the download may begin: outside the window it is scheduled for the
+		// next opening, inside it starts as asked.
+		if action == "start" && !startWholeQueue && j.RuleFrom != "" {
+			if next, wait := ruleStartWait(j.RuleFrom, j.RuleTo, time.Now()); wait {
+				action = "schedule"
+				at = next.Unix()
+			}
+		}
 		description := j.Description
 		if len(reviewFields) > 1 && reviewFields[1] != nil {
 			description = *reviewFields[1]
@@ -220,9 +236,13 @@ func (a *App) decideDownloadQueueEffect(w http.ResponseWriter, id, action, folde
 			fail(errors.New("Dynamic destination is bound. Use dynamic publication retarget controls"))
 			return
 		}
-		if _, e := os.Stat(dest); e == nil {
-			fail(errors.New("A file already exists there. Choose another filename"))
-			return
+		replaceDest := false
+		if info, e := os.Stat(dest); e == nil {
+			if !a.overwriteOnce || !info.Mode().IsRegular() {
+				fail(errors.New("A file already exists there. Choose another filename"))
+				return
+			}
+			replaceDest = true
 		} else if !os.IsNotExist(e) {
 			fail(e)
 			return
@@ -240,6 +260,13 @@ func (a *App) decideDownloadQueueEffect(w http.ResponseWriter, id, action, folde
 		if e := os.MkdirAll(folder, 0700); e != nil {
 			fail(e)
 			return
+		}
+		if replaceDest {
+			// The user chose Overwrite: the old file goes only now, after every other check passed.
+			if e := os.Remove(dest); e != nil && !os.IsNotExist(e) {
+				fail(errors.New("The existing file could not be replaced"))
+				return
+			}
 		}
 		rollbackCLI := a.stateRollback()
 		old := *j

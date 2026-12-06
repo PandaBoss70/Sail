@@ -22,7 +22,7 @@ let state = null,
   auxID = '',
   lastVideo = '';
 const hash = new URLSearchParams(location.hash.slice(1));
-for (const k of ['preflight', 'progress', 'quality', 'complete', 'playlistdone', 'torrentadd']) if (hash.has(k)) {
+for (const k of ['preflight', 'progress', 'quality', 'complete', 'playlistdone', 'torrentadd', 'watch']) if (hash.has(k)) {
   auxKind = k;
   auxID = hash.get(k);
   document.body.classList.add('aux');
@@ -160,7 +160,7 @@ function resetLeftTab(t){
   if(t==='downloadProxy'){for(const id of ['proxyLoginUser','proxyLoginPass'])if(el(id))el(id).value=''}
   if(reload&&typeof refresh==='function')refresh();
 }
-const SETTINGS_GROUP=['settings','theme','toolbar','appearance','storage','categories','downloadProxy','downloadQuota','userAgent','torrentSettings'];
+const SETTINGS_GROUP=['settings','theme','toolbar','appearance','storage','categories','smartRules','downloadProxy','downloadQuota','userAgent','torrentSettings'];
 function tab(id) {
   if(id!==currentTabId){const left=currentTabId;currentTabId=id;try{resetLeftTab(left)}catch(e){}}
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === id));
@@ -169,7 +169,7 @@ function tab(id) {
   document.querySelector('nav [data-tab="settings"]')?.classList.toggle('active',inSettings);
   document.querySelector('main')?.classList.toggle('settings-mode',inSettings);
   if(el('settingsNav'))el('settingsNav').hidden=!inSettings;
-  if (id === 'torrentSettings') { try { loadSubFonts(); loadSubKeyState() } catch (e) {} }
+  if (id === 'torrentSettings') { try { loadSubFonts(); loadSubKeyState(); loadMetaKeyState() } catch (e) {} }
   if (id === 'help') el('helpFrame').src = base + 'help';
   if (id === 'developer' && typeof loadLogView === 'function') loadLogView();
 }
@@ -255,11 +255,21 @@ function fileAppearance(j) {
   info.append(fileTypeIcon(j), badge, label);
   return info;
 }
+function reviewRuleNote(name, from, to) {
+  let note = el('reviewRuleNote');
+  if (!note) {
+    note = text('p', 'meta', '');
+    note.id = 'reviewRuleNote';
+    el('reviewRecent').after(note);
+  }
+  note.textContent = name ? st('Rule applied: {v0}', { v0: name }) + (from ? ' · ' + st('Starts only between {v0} and {v1}', { v0: from, v1: to }) : '') : '';
+}
 function renderJob(j, box, aux = false) {
   const div = text('article', 'job', ''),
     head = text('div', 'row', '');
   head.append(text('div', 'filename', j.Name), text('span', 'pill', statusLabel(j.Status)+(j.BatchHeld?' · '+st('Batch held until explicit queue start'):'')));
   div.append(head);
+  if (j.RuleName) div.append(text('p', 'meta', st('Rule applied: {v0}', { v0: j.RuleName }) + (j.RuleFrom ? ' · ' + st('Starts only between {v0} and {v1}', { v0: j.RuleFrom, v1: j.RuleTo }) : '')));
   div.append(fileAppearance(j));
   if (j.BrowserMetadata && (j.BrowserMetadata.URL || j.BrowserMetadata.MIME) && auxKind !== 'complete') {
     const hint = j.BrowserMetadata;
@@ -505,14 +515,20 @@ function openReview(id) {
   }).then(r => {
     if (reviewID === j.ID) el('reviewMeta').textContent = st(r.type || "File") + ' · ' + (r.size >= 0 ? size(r.size) : st("Size unknown"));
     if (reviewID === j.ID && r.name && el('reviewName').value === j.Name) el('reviewName').value = r.name;
+    if (reviewID === j.ID && r.rule) {
+      if (r.rule.Folder && el('reviewFolder').value === (j.Folder || state.state.Folder)) el('reviewFolder').value = r.rule.Folder;
+      if (r.rule.QueueID && el('reviewQueue').value === (j.QueueID || 'main') && [...el('reviewQueue').options].some(o => o.value === r.rule.QueueID)) el('reviewQueue').value = r.rule.QueueID;
+      reviewRuleNote(r.rule.Name, r.rule.StartFrom, r.rule.StartTo);
+    }
   }).catch(() => {});
   populateCategories(el('reviewCategory'),j.CategoryID);reviewCategoryMemory();
   el('reviewFolder').value = j.Folder || state.state.Folder;
+  reviewRuleNote(j.RuleName, j.RuleFrom, j.RuleTo);
   fillRecentFolders();
   el('reviewSource').textContent = st(j.CredentialID ? "{v0} · No file is downloaded until you confirm." : "{v0} · No transfer starts until you confirm.", {
     v0: j.Source === 'Browser handoff' ? st('Browser handoff') : 'Sail'
   });
-  el('reviewError').textContent = '';
+  el('reviewError').textContent = '';if(el('reviewSameName'))el('reviewSameName').replaceChildren();
   let hint = el('reviewBrowserHint');
   if (!hint) {
     hint = text('p', 'meta', '');
@@ -538,16 +554,43 @@ async function decide(kind) {
       Name: el('reviewName').value,ReviewDescription:el('reviewDescription').value,
       ScheduledAt: at,
       CategoryID:el('reviewCategory').value,
-      QueueID: el('reviewQueue').value
+      QueueID: el('reviewQueue').value,
+      Overwrite: decideOverwrite
     });
     el('reviewDialog').close();
     await refresh();
     if(auxKind==='preflight'||auxKind==='quality')closeAuxiliaryView();
     if (auxKind === 'preflight') el('auxContent').replaceChildren(text('h1', '', kind === 'cancel' ? st("Download canceled") : kind === 'browser' ? st("Returned to browser") : st("Download accepted")), text('p', 'muted', kind === 'cancel' ? st("No automatic browser fallback will resume. This window can be closed.") : kind === 'browser' ? st("An existing browser download resumes. For an app-first direct link, the original link will start in the browser. This window can be closed.") : st("Progress is available in the separate progress window and the main app. This window can be closed.")));
   } catch (e) {
+    // The name is taken: offer both ways forward next to the message. Cancel is the dialog's own button.
+    if (['start','queue','schedule'].includes(kind) && /already exists there/i.test(String(e.message||''))) {
+      el('reviewError').textContent = SailLocale.errorText(e.message);
+      showSameNameChoices(kind);
+      return;
+    }
     el('reviewError').textContent = SailLocale.errorText(e.message);
   }
 }
+function showSameNameChoices(kind) {
+  let row = el('reviewSameName');
+  if (!row) { row = document.createElement('div'); row.id = 'reviewSameName'; row.className = 'actions'; el('reviewError').after(row); }
+  row.replaceChildren();
+  const num = document.createElement('button');
+  num.type = 'button'; num.textContent = st('Rename'); num.dataset.i18n = 'Rename';
+  num.onclick = async () => {
+    try {
+      const sug = await api('suggest-filename', { ID: reviewID, Name: el('reviewName').value, Folder: el('reviewFolder').value });
+      if (sug && sug.name) el('reviewName').value = sug.name;
+      row.replaceChildren(); el('reviewError').textContent = '';
+      await decide(kind);
+    } catch (e) { el('reviewError').textContent = SailLocale.errorText(e.message); }
+  };
+  const over = document.createElement('button');
+  over.type = 'button'; over.textContent = st('Overwrite'); over.dataset.i18n = 'Overwrite';
+  over.onclick = async () => { row.replaceChildren(); el('reviewError').textContent = ''; decideOverwrite = true; try { await decide(kind); } finally { decideOverwrite = false; } };
+  row.append(num, over);
+}
+let decideOverwrite = false;
 el('startNow').onclick = () => decide('start');
 el('scheduleDownload').onclick = () => decide('schedule');
 el('queueDownload').onclick = () => decide('queue');
@@ -637,7 +680,7 @@ function renderDownloadTable(jobs,box){if(columnDragKey)return;
  if(downloadSort)sorted.sort((a,b)=>{const val=j=>downloadSort==='Filename'?j.Name:downloadSort==='File size'?j.Total:downloadSort==='Status'?statusLabel(j.Status):downloadSort==='Transfer speed'?j.Speed:downloadSort==='Time left'?eta(j):downloadSort==='Queue'?queueName(state.state.Queues?.find(q=>q.ID===j.QueueID)):j.Total>0?j.Done/j.Total:-1;const x=val(a),y=val(b);return (typeof x==='string'?x.localeCompare(y,SailLocale.language):x-y)*(downloadSortDescending?-1:1)});
  for(const j of sorted){const tr=document.createElement('tr');tr.dataset.jobId=j.ID;tr.tabIndex=-1;if(j.ID===lastFoundID)tr.style.outline='2px solid var(--sail-color-4)';const selection=document.createElement('td'),check=document.createElement('input');check.type='checkbox';check.checked=selectedDownloads.has(j.ID);check.dataset.downloadFocus='select-'+j.ID;check.setAttribute('aria-label',st('Select download')+': '+j.Name);check.onchange=()=>{if(check.checked)selectedDownloads.add(j.ID);else selectedDownloads.delete(j.ID);downloadSelectionState();all.checked=visible.every(j=>selectedDownloads.has(j.ID));all.indeterminate=!all.checked&&visible.some(j=>selectedDownloads.has(j.ID))};selection.append(check);tr.append(selection);
  for(const column of appearance.Columns.filter(c=>c.Visible)){const key=column.Key,cell=document.createElement('td');cell.style.minWidth=column.Width+'px';cell.style.maxWidth=column.Width+'px';cell.style.overflow='hidden';cell.style.textOverflow='ellipsis';
- if(key==='Filename'){const name=text('span','filename',j.Name);cell.append(fileAppearance(j).firstChild,name);cell.title=j.Name}
+ if(key==='Filename'){const name=text('span','filename',j.Name);cell.append(fileAppearance(j).firstChild,name);cell.title=j.Name;if(j.RuleName){cell.append(text('span','meta rule-badge',' · '+st('Rule: {v0}',{v0:j.RuleName})));cell.title=j.Name+' · '+st('Rule: {v0}',{v0:j.RuleName})}}
  else if(key==='File size'){cell.textContent=j.Total>=0?(j.TotalEstimated?'~':'')+size(j.Total):j.VideoEstimate>0?'~'+size(j.VideoEstimate):st('Unknown size');cell.dir='ltr'}
  else if(key==='Status')cell.textContent=statusLabel(j.Status);
  else if(key==='Download progress'){const track=text('div','track',''),fill=text('div','fill','');const percent=j.Total>0?Math.min(100,j.Done/j.Total*100):j.Status==='complete'?100:0;fill.style.width=percent+'%';track.append(fill);cell.append(track,text('span','meta',(j.Total>0||j.Status==='complete')?percent.toFixed(1)+'%':size(j.Done)))}
@@ -692,7 +735,8 @@ async function refresh() {
       el('folder').dataset.loaded = '1';
     }
     if(!el('temporaryFolder').dataset.loaded){el('temporaryFolder').value=state.state.TemporaryFolder||'';el('temporaryFolder').dataset.loaded='1';resetEditToken('temporary-storage')}
-    refreshTheme();refreshToolbar();refreshUserAgent();refreshDownloadProxy();refreshServerDate();if(window.refreshScanSettings)window.refreshScanSettings();if(window.refreshCompletionSound)refreshCompletionSound();if(window.refreshQuotaWarn)refreshQuotaWarn();if(window.refreshVirusCheck)refreshVirusCheck();if(window.refreshClipboard)refreshClipboard();if(window.refreshWhenDone)refreshWhenDone();if(window.refreshStartup)refreshStartup();
+    if(typeof refreshTheme==="function")refreshTheme();refreshToolbar();refreshUserAgent();refreshDownloadProxy();refreshServerDate();if(window.refreshScanSettings)window.refreshScanSettings();if(window.refreshCompletionSound)refreshCompletionSound();if(window.refreshQuotaWarn)refreshQuotaWarn();if(window.refreshVirusCheck)refreshVirusCheck();if(window.refreshClipboard)refreshClipboard();if(window.refreshWhenDone)refreshWhenDone();if(window.refreshStartup)refreshStartup();
+    refreshPortInUse();
     refreshListAppearance();
     refreshCategoryUI();
  refreshDownloadQuota();
@@ -1227,8 +1271,21 @@ el('updateOpen').onclick=async()=>{try{await api('sail-update',{Action:'open-fol
 for(const b of document.querySelectorAll('[data-tab="about"]'))b.addEventListener('click',updateShowVersion);
 
 tabSnapshot();
-refresh();
-setInterval(refresh, 1500);
+// The first draw waits for the page to finish loading. app.js runs before the UI scripts that follow it, and a
+// state reply that arrived between two script tags used to reach this draw while helpers such as
+// refreshToolbar, refreshUserAgent and refreshServerDate were not defined yet, which threw and left the window
+// half drawn. DOMContentLoaded fires only after every script tag below this one has run.
+let refreshingStarted = false;
+const startRefreshing = () => {
+  if (refreshingStarted) return;
+  refreshingStarted = true;
+  refresh();
+  setInterval(refresh, 1500);
+};
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', startRefreshing, { once: true });
+  setTimeout(startRefreshing, 4000); // fallback if that event never comes
+} else startRefreshing();
 setTimeout(()=>{if(typeof toolsLaunchCheck==='function')toolsLaunchCheck()},1500);
 // Icons: Lucide (https://lucide.dev), ISC license; see About.
 const iconSvg = {
@@ -1241,6 +1298,7 @@ const iconSvg = {
  "toolbar": "<path d=\"M10 5H3\" /> <path d=\"M12 19H3\" /> <path d=\"M14 3v4\" /> <path d=\"M16 17v4\" /> <path d=\"M21 12h-9\" /> <path d=\"M21 19h-5\" /> <path d=\"M21 5h-7\" /> <path d=\"M8 10v4\" /> <path d=\"M8 12H3\" />",
  "appearance": "<rect width=\"7\" height=\"7\" x=\"3\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"3\" y=\"14\" rx=\"1\" /> <path d=\"M14 4h7\" /> <path d=\"M14 9h7\" /> <path d=\"M14 15h7\" /> <path d=\"M14 20h7\" />",
  "storage": "<path d=\"M10 16h.01\" /> <path d=\"M2.212 11.577a2 2 0 0 0-.212.896V18a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5.527a2 2 0 0 0-.212-.896L18.55 5.11A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z\" /> <path d=\"M21.946 12.013H2.054\" /> <path d=\"M6 16h.01\" />",
+ "smartRules": "<path d=\"M3 6h18\" /> <path d=\"M7 12h10\" /> <path d=\"M10 18h4\" />",
  "categories": "<rect width=\"7\" height=\"7\" x=\"3\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"14\" y=\"3\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"14\" y=\"14\" rx=\"1\" /> <rect width=\"7\" height=\"7\" x=\"3\" y=\"14\" rx=\"1\" />",
  "downloadProxy": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <path d=\"M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20\" /> <path d=\"M2 12h20\" />",
  "downloadQuota": "<path d=\"m12 14 4-4\" /> <path d=\"M3.34 19a10 10 0 1 1 17.32 0\" />",
@@ -1459,8 +1517,35 @@ let autoToolsPending=null;
 if (el('autoTools')) el('autoTools').onchange = async () => { const on = el('autoTools').checked; autoToolsPending = on; try { await api('auto-tools', { NoAutoTools: !on }); if (state.state) state.state.NoAutoTools = !on; } catch (e) { toast(SailLocale.errorText(e.message), true); el('autoTools').checked = !(state.state && state.state.NoAutoTools); } finally { autoToolsPending = null; } };
 let notificationsPending=null;
 let trCfgDirty=false;
-function loadTorrentCfg(){const c=(state.state&&state.state.TorrentCfg)||{};el('trDownKB').value=c.DownKB||0;el('trUpKB').value=c.UpKB||0;el('trMaxActive').value=c.MaxActive||0;el('trPort').value=c.Port||0;el('trWatchDir').value=c.WatchDir||'';el('trCacheGB').value=c.CacheGB||5;el('trDeleteCache').checked=!c.KeepCache;el('trRandomPort').checked=!!c.RandomPort;el('trPortForward').checked=!c.NoPortForward;el('trDHT').checked=!c.NoDHT;el('trPEX').checked=!c.NoPEX;el('trLSD').checked=!!c.LSD;el('trUTP').checked=!c.NoUTP;el('trTCP').checked=!c.NoTCP;el('trEncryption').value=c.Encryption||'';el('trAnon').checked=!!c.Anonymous;el('trMaxConns').value=c.MaxConns||0;el('trRatio').value=c.RatioLimit||0;el('trSeedMin').value=c.SeedMinutes||0;loadSubCfg(c)}
-for(const id of['trDownKB','trUpKB','trMaxActive','trPort','trWatchDir','trCacheGB','trDeleteCache','trRandomPort','trPortForward','trDHT','trPEX','trLSD','trUTP','trTCP','trEncryption','trAnon','trMaxConns','trRatio','trSeedMin'])el(id).addEventListener('input',()=>{trCfgDirty=true});
+// The listen port setting: "auto" is a new port at every start, "keep" is one port Sail picks once, "fixed" is
+// the number typed here. The line under it always shows the port the engine really opened.
+function portModeValue(){const s=el('trPortMode');return s&&['auto','keep','fixed'].includes(s.value)?s.value:'auto'}
+function setPortMode(mode,port){const s=el('trPortMode');if(!s)return;if(!['auto','keep','fixed'].includes(mode))mode='auto';s.value=mode;const p=el('trPort');if(p){p.value=port||0;p.disabled=mode!=='fixed'}}
+// Connectability, measured locally: a port is open, and whether a peer has ever connected in from outside.
+// Nothing here is an outside test, so the label never claims more than Sail can see.
+function connectLabel(k){return k==='online'?st('Reachable'):(k==='firewalled'?st('Listening, no incoming connection yet'):st('Offline'))}
+function connectDetail(k){
+  if(k==='online')return st('Reachable: a peer connected to your port from outside.');
+  if(k==='firewalled')return st('Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.');
+  return st('Not listening on the port yet.');
+}
+function refreshPortInUse(){
+  const c=(state&&state.torrentConnect)||{state:'offline',port:0};
+  const k=['online','firewalled','offline'].includes(c.state)?c.state:'offline';
+  const v=Number((state&&state.torrentPort)||c.port||0);
+  const n=el('trPortInUse');if(n)n.textContent=v>0?st('Port in use: {v0}',{v0:v}):st('The torrent engine is not running yet.');
+  const d=el('trPortStatus');if(d)d.textContent=connectDetail(k);
+  const bar=el('netBar');
+  if(bar){
+    bar.className='netbar '+k;
+    const l=el('netLabel');if(l)l.textContent=connectLabel(k);
+    const p=el('netPort');if(p)p.textContent=v>0?st('Port {v0}',{v0:v}):'';
+    bar.title=connectDetail(k)+' '+st('Checked locally from incoming peer connections, not by an outside test.');
+  }
+}
+function loadTorrentCfg(){const c=(state.state&&state.state.TorrentCfg)||{};el('trDownKB').value=c.DownKB||0;el('trUpKB').value=c.UpKB||0;el('trMaxActive').value=c.MaxActive||0;el('trPort').value=c.Port||0;el('trWatchDir').value=c.WatchDir||'';el('trCacheGB').value=c.CacheGB||5;el('trDeleteCache').checked=!c.KeepCache;setPortMode(c.PortMode||((c.RandomPort||!c.Port)?'auto':'fixed'),c.Port||0);el('trPortForward').checked=!c.NoPortForward;el('trDHT').checked=!c.NoDHT;el('trPEX').checked=!c.NoPEX;el('trLSD').checked=!!c.LSD;el('trUTP').checked=!c.NoUTP;el('trTCP').checked=!c.NoTCP;el('trEncryption').value=c.Encryption||'';el('trAnon').checked=!!c.Anonymous;el('trMaxConns').value=c.MaxConns||0;el('trRatio').value=c.RatioLimit||0;el('trSeedMin').value=c.SeedMinutes||0;loadSubCfg(c)}
+for(const id of['trDownKB','trUpKB','trMaxActive','trPort','trWatchDir','trCacheGB','trDeleteCache','trPortMode','trPortForward','trDHT','trPEX','trLSD','trUTP','trTCP','trEncryption','trAnon','trMaxConns','trRatio','trSeedMin'])el(id).addEventListener('input',()=>{trCfgDirty=true});
+if(el('trPortMode'))el('trPortMode').addEventListener('change',()=>{trCfgDirty=true;setPortMode(portModeValue(),Number(el('trPort').value)||0)});
 el('trWatchBrowse').onclick=async()=>{await browse('trWatchDir');trCfgDirty=true};
 
 var SUB_LANGS=[['en','English'],['ar','العربية'],['fa','فارسی'],['de','Deutsch'],['es','Español'],['fr','Français'],['pt','Português'],['ru','Русский'],['tr','Türkçe'],['it','Italiano'],['hi','हिन्दी'],['id','Bahasa Indonesia']];
@@ -1506,27 +1591,36 @@ const trT=(k,a)=>String(st(k,a));
   const wo=window.open;
   window.open=function(u,...r){if(state.desktop){const x=external(u);if(x){openOut(x);return null}}return wo.call(window,u,...r)};
 })();
-async function loadSubKeyState(){
-  try{const r=await api('torrents',{Action:'sub-keys'});document.querySelectorAll('.subkey').forEach(b=>{const on=!!(r.saved||{})[b.dataset.svc];const sv=b.querySelector('.subkey-state');sv.dataset.i18n=on?'Key saved':'No key saved';sv.textContent=trT(on?'Key saved':'No key saved');b.querySelector('.subkey-remove').disabled=!on;const ip=b.querySelector('.subkey-input');if(on&&(ip.value===''||ip.dataset.masked==='1')){ip.value='\u2022'.repeat(24);ip.dataset.masked='1'}else if(!on&&ip.dataset.masked==='1'){ip.value='';ip.dataset.masked=''}})}catch(_){}
+async function loadSubKeyState(){return loadKeyStates('sub')}
+async function loadMetaKeyState(){
+  await loadKeyStates('meta');
+  try{const r=await api('torrents',{Action:'meta-keys'});const on=el('trMetaOn');if(on&&document.activeElement!==on)on.checked=r.on!==false}catch(_){}
 }
+async function loadKeyStates(kind){
+  try{const r=await api('torrents',{Action:kind+'-keys'});document.querySelectorAll('.subkey').forEach(b=>{if((b.dataset.kind||'sub')!==kind)return;const on=!!(r.saved||{})[b.dataset.svc];const sv=b.querySelector('.subkey-state');sv.dataset.i18n=on?'Key saved':'No key saved';sv.textContent=trT(on?'Key saved':'No key saved');b.querySelector('.subkey-remove').disabled=!on;const ip=b.querySelector('.subkey-input');if(on&&(ip.value===''||ip.dataset.masked==='1')){ip.value='\u2022'.repeat(24);ip.dataset.masked='1'}else if(!on&&ip.dataset.masked==='1'){ip.value='';ip.dataset.masked=''}})}catch(_){}
+}
+const keyShape=(k,svc)=>/^[A-Za-z0-9._\-]{8,200}$/.test(k);
 document.querySelectorAll('.subkey').forEach(b=>{
+  const kind=b.dataset.kind||'sub';
+  const reload=()=>loadKeyStates(kind);
   const inp=b.querySelector('.subkey-input');
-  const set=async key=>{try{await api('torrents',{Action:'sub-key-set',Service:b.dataset.svc,Key:key});inp.value='';inp.dataset.masked='';toast(trT(key?'Key saved':'Key removed'))}catch(e){toast(SailLocale.errorText(e.message),true)}loadSubKeyState()};
+  const set=async key=>{try{await api('torrents',{Action:kind+'-key-set',Service:b.dataset.svc,Key:key});inp.value='';inp.dataset.masked='';toast(trT(key?'Key saved':'Key removed'))}catch(e){toast(SailLocale.errorText(e.message),true)}reload()};
   const chk=document.createElement('p');chk.className='meta subkey-check';chk.setAttribute('role','status');chk.setAttribute('aria-live','polite');chk.style.minHeight='1.3em';chk.style.margin='4px 0';
   b.querySelector('.subkey-row').after(chk);
   let chkTimer=null,chkSeq=0;
   const showChk=(kind,text)=>{chk.textContent='';if(!kind)return;const ic=document.createElement('strong');ic.setAttribute('aria-hidden','true');ic.textContent=kind==='valid'?'\u2713 ':kind==='invalid'?'\u2717 ':kind==='busy'?'':'! ';ic.style.color=kind==='valid'?'#2e9e5b':kind==='invalid'?'#d64545':'inherit';const t=document.createElement('span');t.textContent=text;if(kind==='valid'||kind==='invalid'){t.style.color=ic.style.color;t.style.fontWeight='600'}chk.append(ic,t)};
   inp.addEventListener('focus',()=>{if(inp.dataset.masked==='1'){inp.value='';inp.dataset.masked=''}});
-  inp.addEventListener('blur',()=>{if(inp.value.trim()===''){inp.dataset.masked='';loadSubKeyState()}});
-  inp.addEventListener('input',()=>{if(inp.dataset.masked==='1'){inp.dataset.masked='';inp.value=''}clearTimeout(chkTimer);chkSeq++;const k=inp.value.trim();if(!/^[A-Za-z0-9._\-]{8,200}$/.test(k)){showChk('');return}const my=chkSeq;showChk('busy',trT('Checking key...'));chkTimer=setTimeout(async()=>{try{const r=await api('torrents',{Action:'sub-key-check',Service:b.dataset.svc,Key:k});if(my!==chkSeq)return;if(r.result==='valid')showChk('valid',trT('Valid key'));else if(r.result==='invalid')showChk('invalid',trT('Invalid key'));else showChk('warn',trT("Can't reach the service"))}catch(_){if(my===chkSeq)showChk('warn',trT("Can't reach the service"))}},800)});
+  inp.addEventListener('blur',()=>{if(inp.value.trim()===''){inp.dataset.masked='';reload()}});
+  inp.addEventListener('input',()=>{if(inp.dataset.masked==='1'){inp.dataset.masked='';inp.value=''}clearTimeout(chkTimer);chkSeq++;const k=inp.value.trim();if(!keyShape(k,b.dataset.svc)){showChk('');return}const my=chkSeq;showChk('busy',trT('Checking key...'));chkTimer=setTimeout(async()=>{try{const r=await api('torrents',{Action:kind+'-key-check',Service:b.dataset.svc,Key:k});if(my!==chkSeq)return;if(r.result==='valid')showChk('valid',trT('Valid key'));else if(r.result==='invalid')showChk('invalid',trT('Invalid key'));else showChk('warn',trT("Can't reach the service"))}catch(_){if(my===chkSeq)showChk('warn',trT("Can't reach the service"))}},800)});
   b.querySelector('.subkey-save').onclick=()=>{const k=inp.dataset.masked==='1'?'':inp.value.trim();if(k){chkSeq++;clearTimeout(chkTimer);showChk('');set(k)}};
   b.querySelector('.subkey-remove').onclick=()=>set('');
 });
 for(const id of['trSubLang','trSubLang2','trSubLang3','trSubAuto','trSubFont','trSubSize','trSubRaise','trSubTextColor','trSubTextOpacity','trSubOutline','trSubOutlineW','trSubOutlineColor','trSubBox','trSubBackColor','trSubBackOpacity'])el(id).addEventListener('input',()=>{trCfgDirty=true;subPreview()});
 el('trSubFont').addEventListener('focus',loadSubFonts);
-el('trSettingsApply').onclick=async()=>{const n=id=>Math.max(0,parseInt(el(id).value,10)||0);const c={DownKB:n('trDownKB'),UpKB:n('trUpKB'),MaxActive:n('trMaxActive'),Port:n('trPort'),WatchDir:el('trWatchDir').value.trim(),CacheGB:Math.max(1,n('trCacheGB')),KeepCache:!el('trDeleteCache').checked,RandomPort:el('trRandomPort').checked,NoPortForward:!el('trPortForward').checked,NoDHT:!el('trDHT').checked,NoPEX:!el('trPEX').checked,LSD:el('trLSD').checked,NoUTP:!el('trUTP').checked,NoTCP:!el('trTCP').checked&&el('trUTP').checked,Encryption:el('trEncryption').value,Anonymous:el('trAnon').checked,MaxConns:n('trMaxConns'),RatioLimit:Math.max(0,parseFloat(el('trRatio').value)||0),SeedMinutes:n('trSeedMin'),...subCfg()};try{await api('torrent-settings',{TorrentCfg:c});if(state.state)state.state.TorrentCfg=c;trCfgDirty=false;toast(trT('Torrent settings saved'))}catch(e){toast(SailLocale.errorText(e.message),true)}};
-el('trSettingsDefault').onclick=()=>{el('trDownKB').value=0;el('trUpKB').value=0;el('trMaxActive').value=0;el('trPort').value=0;el('trWatchDir').value='';el('trCacheGB').value=5;el('trDeleteCache').checked=true;el('trRandomPort').checked=false;el('trPortForward').checked=true;el('trDHT').checked=true;el('trPEX').checked=true;el('trLSD').checked=false;el('trUTP').checked=true;el('trTCP').checked=true;el('trEncryption').value='';el('trAnon').checked=false;el('trMaxConns').value=0;el('trRatio').value=0;el('trSeedMin').value=0;loadSubCfg({});trCfgDirty=true};
+el('trSettingsApply').onclick=async()=>{const n=id=>Math.max(0,parseInt(el(id).value,10)||0);const c={DownKB:n('trDownKB'),UpKB:n('trUpKB'),MaxActive:n('trMaxActive'),Port:(()=>{const m=portModeValue();return m==='fixed'?n('trPort'):(m==='keep'?Number(((state.state||{}).TorrentCfg||{}).Port||0):0)})(),PortMode:portModeValue(),WatchDir:el('trWatchDir').value.trim(),CacheGB:Math.max(1,n('trCacheGB')),KeepCache:!el('trDeleteCache').checked,RandomPort:portModeValue()==='auto',NoPortForward:!el('trPortForward').checked,NoDHT:!el('trDHT').checked,NoPEX:!el('trPEX').checked,LSD:el('trLSD').checked,NoUTP:!el('trUTP').checked,NoTCP:!el('trTCP').checked&&el('trUTP').checked,Encryption:el('trEncryption').value,Anonymous:el('trAnon').checked,MaxConns:n('trMaxConns'),RatioLimit:Math.max(0,parseFloat(el('trRatio').value)||0),SeedMinutes:n('trSeedMin'),...subCfg()};if(portModeValue()==='fixed'&&(n('trPort')<1024||n('trPort')>65535)){toast(st('Enter a port number between 1024 and 65535.'),true);return}try{await api('torrent-settings',{TorrentCfg:c});if(state.state)state.state.TorrentCfg=c;trCfgDirty=false;toast(trT('Torrent settings saved'))}catch(e){toast(SailLocale.errorText(e.message),true)}};
+el('trSettingsDefault').onclick=()=>{el('trDownKB').value=0;el('trUpKB').value=0;el('trMaxActive').value=0;el('trPort').value=0;el('trWatchDir').value='';el('trCacheGB').value=5;el('trDeleteCache').checked=true;setPortMode('auto',0);el('trPortForward').checked=true;el('trDHT').checked=true;el('trPEX').checked=true;el('trLSD').checked=false;el('trUTP').checked=true;el('trTCP').checked=true;el('trEncryption').value='';el('trAnon').checked=false;el('trMaxConns').value=0;el('trRatio').value=0;el('trSeedMin').value=0;loadSubCfg({});trCfgDirty=true};
 el('trSettingsCancel').onclick=()=>{trCfgDirty=false;loadTorrentCfg()};
+el('trMetaOn').onchange=async()=>{const on=el('trMetaOn').checked;try{await api('torrents',{Action:'meta-toggle',On:on})}catch(e){toast(SailLocale.errorText(e.message),true);el('trMetaOn').checked=!on}};
 el('trAssoc').onchange=async()=>{if(trAssocBusy)return;trAssocBusy=true;const want=el('trAssoc').checked;try{await api('torrents',{Action:'assoc-set',On:want})}catch(e){toast(SailLocale.errorText(e.message),true)}trAssocBusy=false;try{await refresh()}catch(_){}};
 el('trCaptureLinks').onchange=async()=>{const on=el('trCaptureLinks').checked;try{await api('torrent-capture',{NoTorrentCapture:!on});if(state.state)state.state.NoTorrentCapture=!on}catch(e){toast(SailLocale.errorText(e.message),true);el('trCaptureLinks').checked=!(state.state&&state.state.NoTorrentCapture)}};
 el('showTorrentsTab').onchange=async()=>{const show=el('showTorrentsTab').checked;try{await api('torrents-tab',{HideTorrents:!show});if(state.state)state.state.HideTorrents=!show;document.querySelectorAll('[data-tab="torrents"]').forEach(b=>b.hidden=!show)}catch(e){toast(SailLocale.errorText(e.message),true);el('showTorrentsTab').checked=!(state.state&&state.state.HideTorrents)}};

@@ -82,11 +82,14 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		Sub, Paused, Seq, Keep                bool
 		Cat                                   string
 		Force, Temp                           bool
-		Service, Key                          string
+		Service, Key, Pass                    string
 		SubName, SubB64                       string
 		File                                  int
 		At                                    int64
 		Files                                 []torrentFileInfo
+		Query                                 string
+		Candidate                             metaCandidate
+		Close                                 bool
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
 	if json.NewDecoder(r.Body).Decode(&q) != nil {
@@ -131,6 +134,104 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		jsonOut(w, map[string]bool{"ok": true})
+	case "meta-keys":
+		k := loadMetaKeys(a.dir)
+		out := map[string]bool{}
+		for _, sv := range metaServices {
+			out[sv] = k.get(sv) != ""
+		}
+		a.mu.Lock()
+		on := !a.state.NoMetaLookup
+		a.mu.Unlock()
+		jsonOut(w, map[string]interface{}{"saved": out, "on": on})
+	case "meta-key-check":
+		key := strings.TrimSpace(q.Key)
+		if !metaKeyOK(q.Service, key) || !validMetaService(q.Service) {
+			http.Error(w, "That does not look like a key. Copy it again from the service.", 400)
+			return
+		}
+		jsonOut(w, map[string]string{"result": checkMetaKey(r.Context(), q.Service, key)})
+	case "meta-key-set":
+		// An empty key removes it. The key is stored sealed and is never sent back to the page.
+		key := strings.TrimSpace(q.Key)
+		if key != "" && !metaKeyOK(q.Service, key) {
+			http.Error(w, "That does not look like a key. Copy it again from the service.", 400)
+			return
+		}
+		k := loadMetaKeys(a.dir)
+		if !k.set(q.Service, key) {
+			http.Error(w, "Unknown metadata service", 400)
+			return
+		}
+		if err := saveMetaKeys(a.dir, k); err != nil {
+			http.Error(w, "The key could not be saved.", 400)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+	case "meta-toggle":
+		old := a.state.NoMetaLookup
+		a.state.NoMetaLookup = !q.On
+		if e := a.save(); e != nil {
+			a.state.NoMetaLookup = old
+			http.Error(w, e.Error(), 500)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+	case "watch-window":
+		// The pre-player status window. The page asks for it before it starts preparing the video and closes
+		// it once the player is up; when no separate window can open the page uses its own inline card.
+		id := watchWindowID(q.Hash, q.File, q.Name)
+		if id == "" {
+			jsonOut(w, map[string]bool{"window": false})
+			return
+		}
+		if q.Close {
+			closeAuxView("watch", id)
+			jsonOut(w, map[string]bool{"window": true})
+			return
+		}
+		if e := a.openAuxWindow("watch", id); e != nil {
+			jsonOut(w, map[string]bool{"window": false})
+			return
+		}
+		jsonOut(w, map[string]bool{"window": true})
+	case "meta-lookup":
+		e := a.metaLookup(q.Hash, q.Name)
+		if e == nil {
+			jsonOut(w, map[string]interface{}{"off": true})
+			return
+		}
+		if e.Pending {
+			jsonOut(w, map[string]interface{}{"pending": true})
+			return
+		}
+		if e.Meta == nil {
+			// The reason tells the window whether nothing answered or nothing matched, so a failed
+			// lookup is not shown as an empty card.
+			jsonOut(w, map[string]interface{}{"found": false, "reason": e.Reason})
+			return
+		}
+		jsonOut(w, map[string]interface{}{"found": true, "candidate": e.Candidate, "meta": e.Meta, "files": a.metaFilesFor(q.Hash, e.Meta)})
+	case "meta-search":
+		keys := loadMetaKeys(a.dir)
+		// A pasted release name is read the same way the automatic lookup reads it: the title and year
+		// come out of it.
+		rel := parseReleaseName(q.Query)
+		if strings.TrimSpace(rel.Title) == "" {
+			rel.Title = q.Query
+		}
+		cands, _, _, _ := metaSearch(r.Context(), metaProviders(keys), q.Query, rel.Title, rel.Year)
+		if cands == nil {
+			cands = []metaCandidate{}
+		}
+		jsonOut(w, map[string]interface{}{"candidates": cands})
+	case "meta-pick":
+		m, err := a.metaPick(q.Hash, q.Name, q.Candidate)
+		if err != nil {
+			http.Error(w, err.Error(), 502)
+			return
+		}
+		jsonOut(w, map[string]interface{}{"found": true, "candidate": q.Candidate, "meta": m, "files": a.metaFilesFor(q.Hash, m)})
 	case "handoff":
 		// From the browser extension: a magnet link or a .torrent file waits here until the window picks it up.
 		a.mu.Lock()
@@ -273,6 +374,7 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		info.Dir = a.nextDownloadFolder()
 		a.mu.Unlock()
+		a.metaLookup(info.Hash, info.Name)
 		jsonOut(w, info)
 	case "add-confirm":
 		skip := map[int]bool{}
@@ -443,6 +545,11 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		jsonOut(w, map[string]bool{"ok": true})
 	case "remove":
+		// A stream-only torrent has its own cache folder; Delete on its row drops the stream and that cache.
+		if e.StreamDelete(q.Hash) == nil {
+			jsonOut(w, map[string]bool{"ok": true})
+			return
+		}
 		e.RemoveWith(q.Hash, q.Delete, q.DeleteTorrent)
 		jsonOut(w, map[string]bool{"ok": true})
 	default:
@@ -451,6 +558,7 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) torrentEngine() *torrentEngine {
+	a.ensureTorrentPort()
 	a.torrentMu.Lock()
 	defer a.torrentMu.Unlock()
 	if a.torrents == nil {

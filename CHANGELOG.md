@@ -2,6 +2,53 @@
 
 Version numbers only.
 
+## 0.9.0 Beta build 1.9 🎉
+
+🖼️ Never an empty art area! ✨
+
+### 🖼️ Artwork in the right order
+- 🎬 The wide backdrop comes first, then the poster, then a frame taken from the middle of the video itself, in the window before the player and in the player's loading layer alike.
+- 📸 The frame is grabbed once, at the middle of the file, only when the title has neither a backdrop nor a poster, and it is kept per torrent, so opening the player never waits for a frame.
+- 🪟 The window before the player shows that frame as an image of its own, and keeps trying for a few seconds while the frame is being captured.
+
+## 0.9.0 Beta build 1.9 🎉
+
+🖼️ Never an empty art area! ✨
+
+### 🖼️ Artwork in the right order
+- 🎬 The wide backdrop comes first, then the poster, then a frame taken from the middle of the video itself, in the window before the player and in the player's loading layer alike.
+- 📸 The frame is grabbed once, at the middle of the file, only when the title has neither a backdrop nor a poster, and it is kept per torrent, so opening the player never waits for a frame.
+- 🪟 The window before the player shows that frame as an image of its own, and keeps trying for a few seconds while the frame is being captured.
+
+## 0.9.0 Beta build 1.6 🎉
+- The player window now opens in front of the browser and other windows and takes focus.
+- The Subtitle look preview uses a sharp 1920x1080 frame.
+- The T menu now lists up to 10 subtitles per site and per language (2 per site are loaded at the start, the rest download when you pick them). The list scrolls with Up/Down and PgUp/PgDn and shows your place.
+
+🎨 The player fixes you asked for! ✨
+
+### 🎬 The seek bar
+- 🟦 The bar now shows what the player can really play ahead of the playhead, read from the player's own buffer, with what the torrent has downloaded drawn behind it.
+- 📏 A small buffered part now draws as a proper bar instead of vanishing.
+
+### 🖱️ Controls that behave
+- ⏳ The controls fade a few seconds after the mouse stops while the video plays, come back on any movement, and stay up while paused, while a control is dragged and while a menu is open.
+
+### 🔎 Metadata that talks
+- 📝 Every lookup writes one line per source to the log, so a title that does not match can be diagnosed instead of guessed at.
+- 🚫 A title no source knows now says so in the card, with a reason and a search button, instead of disappearing.
+- ⚡ Each source gets 6 seconds and the whole lookup 8 seconds, and the card says it is looking up instead of staying empty.
+
+### 🧲 Torrents that answer
+- 📡 A magnet that finds no peer says exactly that, and a magnet with peers that never sends its file list says that instead, no more one message for both.
+- 🔢 The Add torrent message counts the seconds while it waits, and the log records the peer count every 5 seconds.
+
+### 📂 Subtitles and the player folder
+- 🗂️ The player now takes its folder from Sail on the command line and reads its subtitle list, progress and next-episode files with plain file reads, so the panel and the bar no longer depend on a player helper that can be missing.
+
+### 🧪 Honest status
+Beta, private test build. Covered by automated tests on Linux, compile-checked for Windows; the player changes are waiting on your testing. Please tell us what you find! 💙
+
 ## 0.10.0 Beta build 2 🎉
 
 🧠 Smart download rules! ✨
@@ -12,9 +59,48 @@ Version numbers only.
 ### 📐 Download rules
 - 🎯 Conditions: file type, site (a site or all its subdomains) and a size above or below a number of megabytes.
 - 📁 Actions: save into a folder, put into a named queue, or start only between two times, overnight windows included.
+- The player window now opens in front of the browser and other windows and takes focus.
+- The Subtitle look preview uses a sharp 1920x1080 frame.
+- The T menu now lists up to 10 subtitles per site and per language (2 per site are loaded at the start, the rest download when you pick them). The list scrolls with Up/Down and PgUp/PgDn and shows your place.
+- The Subtitle look preview uses a sharp 1920x1080 frame.
+- The T menu now lists up to 10 subtitles per site and per language (2 per site are loaded at the start, the rest download when you pick them). The list scrolls with Up/Down and PgUp/PgDn and shows your place.
+- The T menu now lists up to 10 subtitles per site and per language (2 per site are loaded at the start, the rest download when you pick them). The list scrolls with Up/Down and PgUp/PgDn and shows your place.
+- The player window now opens in front of the browser and other windows and takes focus.
+- The Subtitle look preview uses a sharp 1920x1080 frame.
+- The T menu now lists up to 10 subtitles per site and per language (2 per site are loaded at the start, the rest download when you pick them). The list scrolls with Up/Down and PgUp/PgDn and shows your place.
+- The Subtitle look preview uses a sharp 1920x1080 frame.
+- The T menu now lists up to 10 subtitles per site and per language (2 per site are loaded at the start, the rest download when you pick them). The list scrolls with Up/Down and PgUp/PgDn and shows your place.
+- The T menu now lists up to 10 subtitles per site and per language (2 per site are loaded at the start, the rest download when you pick them). The list scrolls with Up/Down and PgUp/PgDn and shows your place.
+- The Subtitle look preview uses a sharp 1920x1080 frame.
+- The T menu now lists up to 10 subtitles per site and per language (2 per site are loaded at the start, the rest download when you pick them). The list scrolls with Up/Down and PgUp/PgDn and shows your place.
+- The T menu now lists up to 10 subtitles per site and per language (2 per site are loaded at the start, the rest download when you pick them). The list scrolls with Up/Down and PgUp/PgDn and shows your place.
+- The T menu now lists up to 10 subtitles per site and per language (2 per site are loaded at the start, the rest download when you pick them). The list scrolls with Up/Down and PgUp/PgDn and shows your place.
 - ⚡ A rule runs on its own when a download is added. The first matching rule wins over the default folder and queue, and a choice you make in the review window wins over the rule.
 - 🔎 The download list and the review window show which rule applied.
 - 🌍 All new text is in all 11 languages.
+
+### ✅ Checked
+- Beta, tested on Windows, still waiting for feedback.
+
+## 0.10.0 Beta build 2 🎉
+
+🧠 Smart download rules and better file names! ✨
+
+### 🚀 Highlights
+- 📐 Download rules: a new screen in Settings where you decide, once, where and when downloads go. Each rule has an on and off switch, Edit and Delete.
+- 🏷️ Downloads from links like a "download for Windows" button now keep their real file name and extension.
+
+### 📐 Download rules
+- 🎯 Conditions: file type, site (a site or all its subdomains) and a size above or below a number of megabytes.
+- 📁 Actions: save into a folder, put into a named queue, or start only between two times, overnight windows included.
+- ⚡ A rule runs on its own when a download is added. The first matching rule wins over the default folder and queue, and a choice you make in the review window wins over the rule.
+- 🔎 The download list and the review window show which rule applied.
+- 🌍 All new text is in all 11 languages.
+
+### 🏷️ File names
+- 🔗 The name now comes from the server's file name first, then from the address, then from the address the link was redirected to, and the right extension is added from the file type when the name has none.
+- 🧩 The same applies to the review window and to downloads handed over by the browser.
+- 🛡️ A name that already has an extension, or that you typed, is never changed, and an existing file is never overwritten (the new one gets (2)).
 
 ### ✅ Checked
 - Beta, tested on Windows, still waiting for feedback.
@@ -23,28 +109,71 @@ Version numbers only.
 
 🎬 Sail now plays what you download, knows what you are watching and finds subtitles for it! ✨
 
-### 🚀 Headline: the Sail Player
-- 🎮 The Sail Player: its own skin, a seek bar that shows what has downloaded, previous and next video cards, a subtitle panel and quick buttons for audio, speed and aspect ratio. The top bar has back, title and fullscreen; the bottom bar has seek, skip, play, next, volume and the quick buttons, drawn in the Inter typeface Sail brings, so it looks the same on every PC.
-- 🟦 Seek bar: the bright part is what can play now, the part behind it is what has downloaded. Hold a skip button to keep seeking.
-- ⏩ Skip that speeds up: +5 s more every 3 quick taps with a "+15 s" flash, on the buttons, Left and Right, and the mouse wheel.
-- ⏮️⏭️ Previous and next video: edge arrows with hover cards (thumbnail, "Next - 5 of 10", episode title and a short summary).
-- 💬 Subtitles panel: embedded tracks, online subtitles that appear while you watch, delay, size and position steppers, a close button, V to show or hide and C to cycle. The tracks panel on T has the audio tracks, a volume slider and mute.
-- ⏱️ Speed: a slider from 0.25 to 3 times and chips 0.5, 0.75, 1.0, 1.25, 1.5, 2.0. 📐 Aspect ratio: Auto, Fill and fixed ratios (A to step, Shift+A to reset). 🎛️ Picture: brightness (3, 4), contrast (1, 2), saturation (7, 8), B to reset.
-- ➕ More menu: Screenshot, Always on top, Video info, Stream and download info, Settings.
-- 🙈 Hide button: clears every control and ignores keys and mouse until you click it again.
-- ⌨️ Keys: Space or K, F, M, Esc, N, P, U, T, V, C, A, arrows, Ctrl+arrows for the subtitle text, B.
-- 🌄 Loading: big artwork and live progress while it gets ready, a spinner when a seek waits for data, a clear message if a video cannot play.
+### 🚀 Highlights
+- 🎮 The Sail Player: your own player skin with a seek bar that shows what has downloaded, previous and next video arrows with preview cards, a subtitle panel, a button that hides every control and quick buttons for audio, speed and aspect ratio.
+- 🍿 Movie and series info: poster, plot, rating and cast for what you add, plus a picture, title and summary for every episode file.
+- 💬 Online subtitles in the languages you choose, in a long scrolling list that keeps filling while you watch.
+- 💿 A Setup version with a proper install wizard next to the Portable ZIP.
 
-### 🎁 Also
-- 🎬 The wide card: press Watch now and a wide status window opens at once, with the title's big backdrop and logo behind it, saying in plain words what is happening (getting torrent info, connecting to peers, then "Downloading the start of the video... 12%" counting up live). When there is enough video the player opens and the card closes by itself. No artwork found? The same text on a dark card.
-- 🍿 Movie and series info: poster, title, rating, plot and cast on the Add torrent card, and a picture, name, rating and summary for every episode file. Nine sources work together: Cinemeta, TVmaze, MyAnimeList and AniList need no key; TMDB, MDBList, TVDB, Fanart.tv and OMDb join with your free keys, checked as you enter them. If one is slow or down, the others fill in. Release names are read properly (title, year, season, episode, quality, source, codec, audio, group), and Pick the right title opens a search and reads a pasted release name.
-- 💿 A Setup version next to the Portable ZIP: a wizard in Sail's own look, in all eleven languages (it follows your Windows language), with Welcome, Install folder, your options, Installing and Finish with Start Sail now. It adds a Desktop shortcut, start with Windows and magnet and .torrent file associations if you tick them, a Start menu entry and an entry in Windows Installed apps with the version. It installs for your Windows user only, with no admin needed, and your downloads and settings are not touched. Updates swap the new version in place and the Installed apps version follows. Uninstall removes the program, shortcuts, startup and file associations, and asks whether to also delete SailData (the default keeps it). If Sail is running, Setup asks you to close it first, also from the tray icon.
-- 🧲 Streamed-only torrents show in the list, marked Streaming, with Keep or Delete. When a torrent finds no peers, Sail tells you what it measured, and the listen port is random by default.
-- 🗂️ Same file name in the review window: Rename, Overwrite or Cancel. Seeking to a part that is not downloaded yet fetches it at once. Windows remember their size and taskbar progress, and stray browser keys are gone.
-- ⚠️ Peers and trackers can see your IP address when you download or share a torrent. A VPN can help.
+### 📥 Downloads
+- 🔁 When a file with the same name is already there, the review window now offers Rename (the next free number) or Overwrite, and Start goes on after you choose.
+
+### 📥 Downloads
+- 🔁 When a file with the same name is already there, the review window now offers Rename (the next free number) or Overwrite, and Start goes on after you choose.
+
+### 🎮 Player
+- 🎨 Top bar with back, title and fullscreen, bottom bar with seek, skip, play, next, volume and quick buttons for subtitles, audio, speed and aspect ratio, in the Inter typeface that Sail brings along.
+- ⏩ Skip accelerates when you tap it again and again, with a small flash showing the jump. It works on the buttons, the arrow keys and the mouse wheel.
+- ⏮️ Previous and next video arrows on the screen edges for torrents with several videos. Hover one and a card shows a thumbnail, the position and the episode name with a short summary.
+- 🙈 A button hides every control and ignores keys and mouse until you click it again.
+- ⌨️ Keys: Space play and pause, arrows seek, Up and Down volume, F fullscreen, M mute, N next, P previous, Esc closes the open menu first.
+- 🖱️ Click the video to pause and play. The controls fade a moment after the mouse stops and come back on any movement.
+- 🟦 The seek bar shows what the player can play ahead and what the torrent has downloaded behind it.
+- ⏳ A spinner while it loads or seeks, a clear message if a video cannot be played, and big artwork while it gets ready.
+- 🎯 Seeking to a part that is not downloaded yet fetches that part at once and drops the old request the player walked away from.
+- 🛡️ Click handling and drawing are hardened, so one fault can no longer freeze the controls, and sail-player.log records what happened.
+
+### 🍿 Movie and series info
+- 🖼️ The Add torrent card shows poster, story and ratings, and every episode file gets its own picture, title, rating and summary.
+- 🌍 Nine sources work together: Cinemeta, TVmaze, MyAnimeList and AniList are built in, and TMDB, MDBList, TVDB, Fanart.tv and OMDb join when you add their free keys in Settings. If one is down, the others fill in.
+- 🏷️ Release names are taken apart properly: title, year, season, episode, quality, source, codec, audio and group. Titles like 1923 or Mad Max keep their full name.
+- 🔎 Wrong match? One click opens a title search that reads a pasted release name the same way.
+- 🪪 A title no source knows says so plainly, with a search button.
+- ⏱️ Each source has its own time limit, so one slow source no longer holds up the card, and a failed lookup is tried again later.
+- 🌄 A status window with the title's wide backdrop shows what is happening until the player opens.
+
+### 💬 Subtitles
+- 🌐 Subtitles from SubSource, SubDL and OpenSubtitles using your own free keys, in the languages you set. Keys are checked as you enter them.
+- 📚 The list shows every result the sites return, scrolls, and keeps updating for about two minutes while you watch.
+- 📝 A language with nothing found says so, and a hint shows when only one subtitle language is set.
+- 🎚️ Delay, size and vertical position steppers, and your own font, colours and outline in Settings.
+
+### 🧲 Torrents
+- 🗂️ Streamed-only torrents show in the Torrent downloads window, marked Streaming. Delete removes the entry and its cache, and one you saved stays.
+- 💾 When you close the player, Sail asks whether to keep the downloaded part or delete it.
+- 📡 A torrent with no peers now says what was measured: no tracker answered, no seeders, seeders without an address, or peers that never answered. Details go to sail.log.
+- 🎲 Sail picks a random listen port by default. A port you saved is kept.
+- ⏳ The Add torrent window shows "Getting torrent info..." with a live counter, and shows the reason if the wait fails.
+- 🛰️ When none of a magnet's own trackers answers, Sail also tries a short list of well-known web trackers. Private torrents are left alone.
+- 🧱 Every window keeps its own web view profile, and a broken one is replaced, so windows no longer open blank.
+- 🔐 Peers and trackers can see your IP address when you download or share a torrent. A VPN can help.
+
+### 📥 Downloads
+- 🔁 When a file with the same name is already there, the review window offers Rename (next free number), Overwrite or Cancel.
+
+### 💿 Setup and the app
+- 🧙 A Setup wizard: welcome, install folder with Browse, shortcut, startup and .torrent options, progress and finish, in all eleven languages. It installs for your user only, no admin needed.
+- 🔄 Updates work in the Setup version and in the Portable one, and Windows Installed apps shows the new version.
+- 🧹 Uninstall removes the program, shortcuts and startup entries and asks whether to keep your SailData.
+- 🪟 Sail remembers its window size and position, shows download progress on the taskbar button, and ignores browser habits such as F5, Ctrl+P and accidental zoom.
+- 📂 File choosers use the same Browse button as the rest of Sail.
+- 🛠️ A script error in the Add torrent window is fixed.
 
 ### 🧪 Honest status
-Beta. Tested on Windows, still waiting for feedback. Please tell us what you find! 💙
+Beta, tested on Windows, still waiting for feedback. Please tell us what you find! 💙
+
+### 🍎 Mac
+The Mac version is made by Mohamed Elmorsy and released separately. Respect to Morsy, real legend! 🫡💙🔥
 
 ## 0.9.0 Beta build 1 🎉
 

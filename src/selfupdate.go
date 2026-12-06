@@ -80,7 +80,7 @@ func currentSailParts() [4]int {
 	for i := 0; i < 3 && i < len(p); i++ {
 		v[i], _ = strconv.Atoi(p[i])
 	}
-	v[3] = buildNumber
+	v[3] = buildMajor // sub-numbers are private-only; the updater compares public build numbers
 	return v
 }
 
@@ -136,31 +136,15 @@ func selectSailRelease(raw []sailProviderRelease) (SailRelease, bool, bool) {
 }
 
 func fetchSailReleases(ctx context.Context) ([]sailProviderRelease, error) {
-	req, e := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/repos/"+sailRepo+"/releases?per_page=15", nil)
+	body, e := fetchGitHubCatalog(ctx, "sail-releases", "https://api.github.com/repos/"+sailRepo+"/releases?per_page=15", "Sail-Update-Check")
 	if e != nil {
-		return nil, e
-	}
-	req.Header.Set("User-Agent", "Sail-Update-Check")
-	req.Header.Set("Accept", "application/vnd.github+json")
-	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if r.URL.Scheme != "https" || r.URL.Host != "api.github.com" || len(via) > 3 {
-			return errors.New("Untrusted update catalog redirect")
+		if strings.Contains(e.Error(), "limiting") {
+			return nil, errors.New("GitHub is limiting update checks right now. Try again in a few minutes.")
 		}
-		return nil
-	}}
-	resp, e := client.Do(req)
-	if e != nil {
 		return nil, errors.New("Could not reach GitHub to check for updates. Check your internet connection and try again.")
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode == 403 || resp.StatusCode == 429 {
-		return nil, errors.New("GitHub is limiting update checks right now. Try again in a few minutes.")
-	}
-	if resp.StatusCode != 200 {
-		return nil, errors.New("The Sail release list is not available right now. Try again later.")
-	}
 	var raw []sailProviderRelease
-	if e = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); e != nil {
+	if e = json.Unmarshal(body, &raw); e != nil {
 		return nil, errors.New("The release list could not be read. Try again later.")
 	}
 	return raw, nil

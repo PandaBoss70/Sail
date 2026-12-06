@@ -29,3 +29,7 @@ This list records how Sail works today. It is not legal advice.
 ## Big Buck Bunny (preview still)
 
 The still frame behind the subtitle preview in Settings is from the short film Big Buck Bunny, (c) copyright 2008, Blender Foundation, www.bigbuckbunny.org, licensed under Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/). The frame is a 1920x1080 still from the 1080p release, compressed as a JPEG.
+
+## Inter (player skin typeface)
+
+The Sail player skin uses the Inter typeface by Rasmus Andersson (https://rsms.me/inter/), licensed under the SIL Open Font License 1.1. Sail ships the unmodified Inter-Regular and Inter-Bold font files plus the license text in `src/playerfonts/` and copies them next to the player controls so the skin looks the same on a computer that has no Inter installed.

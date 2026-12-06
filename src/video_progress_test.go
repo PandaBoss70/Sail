@@ -63,7 +63,7 @@ func TestVideoBaseName(t *testing.T) {
 }
 
 func TestVideoErrorsDoNotMistakePageForAge(t *testing.T) {
-	for _, raw := range []string{"Unable to extract webpage data", "Error downloading page", "page is unavailable", "unexpected end of message", "adult word alone without classification"} {
+	for _, raw := range []string{"Unable to extract webpage data", "Error downloading page", "page is unavailable", "unexpected end of message", "a single word without classification"} {
 		if strings.Contains(friendlyVideoError(raw), "Age-restricted") {
 			t.Fatalf("false age label: %q", raw)
 		}

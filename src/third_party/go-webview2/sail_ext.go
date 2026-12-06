@@ -74,3 +74,25 @@ func uintptrOf(r *w32.Rect) uintptr { return uintptr(unsafe.Pointer(r)) }
 
 // SetLog routes the wrapper's error messages to the given function.
 func SetLog(f func(format string, a ...interface{})) { edge.Logf = f }
+
+// ApplyNativeFeel turns off the browser features that make a window feel like a web page: zoom, browser shortcut keys,
+// the status bar and swipe navigation. Failures are ignored; the page script blocks the same things as well.
+func ApplyNativeFeel(wv WebView) {
+	defer func() { _ = recover() }()
+	c := chromiumOf(wv)
+	if c == nil {
+		return
+	}
+	s, err := c.GetSettings()
+	if err != nil || s == nil {
+		return
+	}
+	_ = s.PutIsStatusBarEnabled(false)
+	_ = s.PutIsZoomControlEnabled(false)
+	_ = s.PutIsPinchZoomEnabled(false)
+	_ = s.PutIsSwipeNavigationEnabled(false)
+	_ = s.PutAreBrowserAcceleratorKeysEnabled(false)
+}
+
+// ApplyNativeFeel turns off the browser features that make a window feel like a web page: zoom, browser shortcut keys,
+// the status bar and swipe navigation. Failures are ignored; the page script blocks the same things as well.

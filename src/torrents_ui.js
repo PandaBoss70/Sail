@@ -37,7 +37,7 @@ async function act(item,t){
  try{
  if(item==='Export .torrent file'){const r=await call('export',{Hash:t.hash});const bin=atob(r.torrentB64),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([u],{type:'application/x-bittorrent'}));a.download=(r.name||'torrent').replace(/[\\/:*?"<>|]/g,'_')+'.torrent';document.body.append(a);a.click();a.remove();return}
  if(item==='Edit trackers'){openTrackerEditor(t);return}
- if(item==='Watch now'){await playerDownloadNote();await call('watch',{Hash:t.hash,File:bigVideo(t.files),Temp:false,Name:t.name});refresh();return}
+ if(item==='Watch now'){await playerDownloadNote();await watchWithStatus(t.hash,bigVideo(t.files),t.name,document.body,async()=>{await call('watch',{Hash:t.hash,File:bigVideo(t.files),Temp:false,Name:t.name})});refresh();return}
  if(['Top','Up','Down','Bottom'].includes(item)){await call('move',{Hash:t.hash,How:item.toLowerCase()});refresh();return}
  if(item==='Force reannounce'){await call('reannounce',{Hash:t.hash});toast(T('Contacting trackers again'));refresh();return}
  if(item==='Set location'){openLocation(t);return}
@@ -87,10 +87,99 @@ function renderDetails(){const d=el('trDetails');d.replaceChildren();const t=lis
   const lg=h('div','tr-legend');const d1=h('span','tr-lg d',T('Download')+' '+rate(t.downSpeed)),d2=h('span','tr-lg u',T('Upload')+' '+rate(t.upSpeed)),d3=h('span','meta',T('Peak')+' '+rate(mx));lg.append(d1,d2,d3);box.append(g,lg)}
  d.append(box)}
 function render(){renderSide();renderList();renderDetails()}
-async function refresh(){try{const r=await call('list');list=r.torrents||[];for(const t of list){const H=hist[t.hash]||(hist[t.hash]=[]);if(!t.sampleHistory){H.push([t.downSpeed,t.upSpeed]);if(H.length>120)H.shift()}}if(sel&&!list.some(t=>t.hash===sel))sel=null;render();const q=list.find(t=>t.streamClosed);if(q&&!AUX())askStream(q)}catch(e){}}
+async function refresh(){try{const r=await call('list');const all=r.torrents||[];const q=all.find(t=>t.stream==='temp'&&t.streamClosed);list=all;for(const t of list){const H=hist[t.hash]||(hist[t.hash]=[]);if(!t.sampleHistory){H.push([t.downSpeed,t.upSpeed]);if(H.length>120)H.shift()}}if(sel&&!list.some(t=>t.hash===sel))sel=null;render();if(q&&!AUX())askStream(q)}catch(e){}}
+// Metadata card: poster, title, ratings and plot for the torrent being added, plus per-episode rows
+// in the file list. Resolved by the meta-lookup action; images come through the local meta-img proxy.
+const metaImg=u=>u?'meta-img?u='+encodeURIComponent(u):'';
+function metaRatings(rs){const w=h('div','tr-meta-ratings');for(const r of rs||[]){const b=h('span','tr-meta-rating');b.append(h('b','',r.score),h('i','',r.source));w.append(b)}return w}
+function metaCard(hash,name,host){
+ const box=h('div','tr-meta');host.append(box);
+ // the lookup is bounded now, but a few seconds of nothing still looks broken: say what is happening
+ box.append(h('p','meta',T('Looking up the title...')));
+ let tries=0;
+ const poll=async()=>{
+  let r;try{r=await call('meta-lookup',{Hash:hash,Name:name})}catch(e){return}
+  if(!box.isConnected)return;
+  if(r.off){box.remove();return}
+  if(r.pending){if(++tries<40)setTimeout(poll,1500);return}
+  if(!r.found){drawMetaNone(box,hash,name,r);return}
+  drawMeta(box,hash,name,r)};
+ setTimeout(poll,800);
+ return box}
+function drawMeta(box,hash,name,r){
+ box.replaceChildren();
+ const m=r.meta||{};
+ const head=h('div','tr-meta-head');
+ if(m.poster){const img=document.createElement('img');img.className='tr-meta-poster';img.alt='';img.loading='lazy';img.src=metaImg(m.poster);head.append(img)}
+ const mid=h('div','tr-meta-mid');
+ mid.append(h('div','tr-meta-title',m.title+(m.year?' ('+m.year+')':'')));
+ if(m.ratings&&m.ratings.length)mid.append(metaRatings(m.ratings));
+ if(m.plot)mid.append(h('p','tr-meta-plot',m.plot));
+ head.append(mid);box.append(head);
+ const rows=h('div','tr-meta-rows');rows.hidden=true;box.append(rows);
+ drawMetaRows(rows,r.files||[],m.poster||'');
+ rows.hidden=!rows.childElementCount;
+ const wrong=h('button','tr-meta-wrong',T('Wrong title?'));wrong.type='button';
+ wrong.onclick=()=>metaPickDialog(hash,name,box,r);box.append(wrong);
+}
+// drawMetaNone replaces the card with an explicit "no match" state, so an empty result is never
+// mistaken for a lookup that did not run. The button opens the same title search the picker uses.
+function drawMetaNone(box,hash,name,r){
+ box.replaceChildren();
+ const mid=h('div','tr-meta-mid');
+ mid.append(h('div','tr-meta-title',T('No match found')));
+ mid.append(h('p','tr-meta-plot',r.reason==='noanswer'?T('No source answered. Check the connection and try again.'):T('None of the sources know this title.')));
+ box.append(mid);
+ const again=h('button','tr-meta-wrong',T('Search title'));again.type='button';
+ again.onclick=()=>metaPickDialog(hash,name,box,{meta:{title:name}});box.append(again);
+}
+// drawMetaRows puts each file's own detail directly under that file's row: the episode still, its name,
+// rating and the whole plot for a series, the poster for a movie. Only a file whose row cannot be found falls
+// back to the card above, so the data is never dropped.
+function drawMetaRows(rows,files,poster){
+ rows.replaceChildren();
+ const scope=rows.closest('dialog')||document;
+ for(const f of files){
+  const series=!!(f.season||f.episode);
+  const target=scope.querySelector('.tr-file[data-idx="'+f.idx+'"]');
+  // A movie has no episode of its own, so its poster goes on the file row itself. Only a single-file
+  // torrent counts as a movie here; a pack whose episodes could not be read keeps the card alone.
+  const movie=!series&&files.length===1;
+  if(movie&&poster&&target&&target.parentNode&&!target.querySelector('.tr-file-poster')){
+   const img=document.createElement('img');img.className='tr-file-poster';img.alt='';img.loading='lazy';img.src=metaImg(poster);target.insertBefore(img,target.firstChild)}
+  if(!series){continue}
+  const row=h('div','tr-meta-row');row.dataset.fileIdx=f.idx;
+  if(f.thumbnail){const img=document.createElement('img');img.className='tr-meta-thumb';img.alt='';img.loading='lazy';img.src=metaImg(f.thumbnail);row.append(img)}
+  const tx=h('div','tr-meta-row-tx');
+  const ep=h('div','tr-meta-ep');
+  if(series)ep.append('S'+String(f.season||0).padStart(2,'0')+'E'+String(f.episode||0).padStart(2,'0'));
+  if(f.name)ep.append((ep.childNodes.length?' · ':'')+f.name);
+  if(f.rating)ep.append((ep.childNodes.length?' · ':'')+'★ '+f.rating);
+  if(ep.childNodes.length)tx.append(ep);
+  if(f.overview)tx.append(h('p','tr-meta-plot tr-meta-plot-full',f.overview));
+  if(!tx.childNodes.length){continue}
+  row.append(tx);
+  if(target&&target.parentNode)target.after(row);else rows.append(row)}
+}
+function metaPickDialog(hash,name,box,r){
+ const d=el('trLocDialog'),b=el('trLocBody');b.replaceChildren();
+ b.append(h('h2','',T('Pick the right title')),h('p','tr-title',name));
+ const inp=h('input');inp.dir='auto';inp.placeholder=T('Search titles...');inp.value=(r.meta&&r.meta.title)||name;
+ const list=h('div','tr-meta-cands');
+ const show=(cs)=>{list.replaceChildren();if(!cs.length){list.append(h('p','meta',T('No match found')));return}
+  for(const c of cs){const bt=h('button','tr-meta-cand');
+   if(c.poster){const img=document.createElement('img');img.alt='';img.loading='lazy';img.src=metaImg(c.poster);bt.append(img)}
+   const tx=h('div');tx.append(h('b','',c.title+(c.year?' ('+c.year+')':'')),h('span','meta',c.source+' · '+(c.kind==='movie'?T('Movie'):T('Series'))));bt.append(tx);
+   bt.onclick=async()=>{bt.disabled=true;try{const rr=await call('meta-pick',{Hash:hash,Name:name,Candidate:c});d.close();drawMeta(box,hash,name,rr)}catch(e){toast(SailLocale.errorText(e.message),true);bt.disabled=false}};
+   list.append(bt)}};
+ const go=async()=>{list.replaceChildren(h('p','meta',T('Looking up the title...')));try{const rr=await call('meta-search',{Query:inp.value.trim(),Hash:hash});show(rr.candidates||[])}catch(e){list.replaceChildren(h('p','meta',SailLocale.errorText(e.message)))}};
+ inp.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go()}};
+ const a=h('div','actions');const sb=h('button','primary',T('Search'));sb.onclick=go;const cx=h('button','',T('Cancel'));cx.onclick=()=>d.close();a.append(sb,cx);
+ b.append(inp,list,a);d.showModal();go();
+}
 // Add window
 let add=null;
-function tree(files){const root=h('div','tr-tree');files.forEach((f,i)=>{const r=h('label','tr-file');const c=h('input');c.type='checkbox';c.checked=f.priority!=='skip';c.onchange=()=>{f.priority=c.checked?'normal':'skip'};
+function tree(files){const root=h('div','tr-tree');files.forEach((f,i)=>{const r=h('label','tr-file');r.dataset.idx=i;const c=h('input');c.type='checkbox';c.checked=f.priority!=='skip';c.onchange=()=>{f.priority=c.checked?'normal':'skip'};
  const n=h('span','tr-fn');n.append(ic(/\.(mkv|mp4|avi|webm)$/i.test(f.path)?'video':'file',15),h('span','',f.path));n.title=f.path;
  const s=h('select');for(const[v,l]of[['normal','Normal'],['high','High'],['skip','Skip']])s.append(new Option(T(l),v));s.value=f.priority==='skip'?'normal':f.priority;s.onchange=()=>{f.priority=s.value;c.checked=s.value!=='skip'};
  r.append(c,n,h('span','num',fmt(f.size)),s);root.append(r)});return root}
@@ -128,9 +217,9 @@ function openLocation(t){const d=el('trLocDialog');const b=el('trLocBody');b.rep
  go.onclick=async()=>{const v=fp.inp.value.trim();if(!v||v===t.dir){d.close();return}d.close();toast(T('Moving files...'));try{await call('set-location',{Hash:t.hash,Dir:v});}catch(e){toast(SailLocale.errorText(e.message),true)}refresh()};
  a.append(go,x);b.append(a);d.showModal()}
 let asking=false;
-function askStream(t){if(asking)return;asking=true;const d=el('trLocDialog');const b=el('trLocBody');b.replaceChildren();b.append(h('h2','',T('The player was closed')),h('p','tr-title',t.name),h('p','meta',T('Keep the downloaded part of this torrent as a normal download, or delete it?')));
+function askStream(t){if(asking)return;asking=true;const d=el('trLocDialog');const b=el('trLocBody');b.replaceChildren();b.append(h('h2','',T('The player was closed')),h('p','tr-title',t.name),h('p','meta',T('Keep the downloaded part as a normal download, or delete it?')));
  const def=(typeof state!=='undefined'&&state&&state.state&&(state.state.LastDownloadFolder||state.state.Folder))||'';const fp=folderPicker(def);b.append(h('label','',T('Save folder')),fp.wrap);
- const a=h('div','actions');const k=h('button','primary',T('Keep download'));const del=h('button','',T('Delete data'));
+ const a=h('div','actions');const k=h('button','primary',T('Keep'));const del=h('button','',T('Delete'));
  const fin=()=>{asking=false;d.close();refresh()};
  k.onclick=async()=>{try{await call('stream-keep',{Hash:t.hash,Dir:fp.inp.value.trim()});fin()}catch(e){toast(SailLocale.errorText(e.message),true)}};
  del.onclick=async()=>{try{await call('stream-delete',{Hash:t.hash});fin()}catch(e){toast(SailLocale.errorText(e.message),true)}};
@@ -139,11 +228,12 @@ window.torrentsOpenAdd=function(info){add=info;let d=el('trAddDialog');let b=el(
  if(AUX()){const ls=[];b=el('auxContent');d={close(){ls.splice(0).forEach(f=>f());closeAuxiliaryView()},addEventListener(e,f){if(e==='close')ls.push(f)},showModal(){}};window.addEventListener('pagehide',()=>{ls.splice(0).forEach(f=>{try{f()}catch(e){}})},{once:true})}
  b.replaceChildren();
  b.append(h('h2','',T('Add torrent')),h('p','tr-title',info.name),(()=>{const p=h('p','meta');const s=document.createElement('bdi');s.textContent=fmt(info.size);p.append(s,' · '+info.files.length+' '+T('files'));return p})());
+ metaCard(info.hash,info.name,b);
  b.append(tree(info.files));
  const l=h('label','',T('Save folder'));const fp=folderPicker(info.dir);const inp=fp.inp;b.append(l,fp.wrap);
  const opts=h('div','tr-opts');const chk={};for(const x of['Create a subfolder','Download in order (good for watching)','Keep the .torrent file'])
   {const o=h('label','pl-check');const c=h('input');c.type='checkbox';c.checked=x==='Create a subfolder';chk[x]=c;o.append(c,h('span','',T(x)));opts.append(o)}b.append(opts);
- const sl=h('label','',T('Subtitle file (optional, used when you watch)'));const sf=h('input');sf.type='file';sf.accept='.srt,.ass,.ssa,.vtt,.sub';b.append(sl,sf);
+ const sl=h('label','',T('Subtitle file (optional, used when you watch)'));const sf=h('input');sf.type='file';sf.accept='.srt,.ass,.ssa,.vtt,.sub';sf.style.display='none';const sfb=h('button','',T('Browse...'));sfb.type='button';sfb.onclick=()=>sf.click();const sfn=h('span','meta');sfn.style.marginInlineStart='10px';sf.onchange=()=>{sfn.textContent=sf.files&&sf.files[0]?sf.files[0].name:''};b.append(sl,sfb,sfn,sf);
  const subPart=async()=>{const f=sf.files&&sf.files[0];if(!f)return{};if(f.size>5*1024*1024)throw Error('That subtitle file could not be read, or it is larger than 5 MB.');const buf=new Uint8Array(await f.arrayBuffer());let s='';for(let i=0;i<buf.length;i+=8192)s+=String.fromCharCode.apply(null,buf.subarray(i,i+8192));return{SubName:f.name,SubB64:btoa(s)}};
  const lm=h('label','',T('Start mode'));const sm=h('select');for(const [v,k] of [['queue','Add to queue (waits if Max active is reached)'],['force','Start now (force start)'],['paused','Add paused']]){const o=h('option','',T(k));o.value=v;sm.append(o)}
  b.append(lm,sm,h('p','meta',T('Max active in Settings limits how many torrents download at once. Queued torrents start by themselves, in list order.')));
@@ -156,16 +246,75 @@ window.torrentsOpenAdd=function(info){add=info;let d=el('trAddDialog');let b=el(
 
  const a=h('div','actions');const go=h('button','primary',T('Download'));const vi=bigVideo(info.files);const w=h('button','',T('Watch now'));w.disabled=vi<0;const so=h('button','',T('Stream only (not saved)'));so.disabled=vi<0;const x=h('button','',T('Cancel'));x.onclick=()=>d.close();
  let ok=false;d.addEventListener('close',()=>{if(!ok)call('remove',{Hash:info.hash}).catch(()=>{})},{once:true});go.onclick=()=>{ok=true;d.close();call('add-confirm',{Hash:info.hash,Files:info.files,Dir:inp.value,Name:info.name,Sub:chk['Create a subfolder'].checked,Paused:sm.value==='paused',Force:sm.value==='force',Seq:chk['Download in order (good for watching)'].checked,Keep:chk['Keep the .torrent file'].checked,Cat:ci.value.trim(),Down:Math.max(0,parseInt(di.value)||0),Up:Math.max(0,parseInt(ui.value)||0),At:si.value?Math.floor(new Date(si.value).getTime()/1000):0}).then(refresh).catch(()=>{})};const conf=()=>call('add-confirm',{Hash:info.hash,Files:info.files,Dir:inp.value,Name:info.name,Sub:chk['Create a subfolder'].checked,Paused:false,Seq:true,Keep:chk['Keep the .torrent file'].checked,Cat:ci.value.trim(),Down:Math.max(0,parseInt(di.value)||0),Up:Math.max(0,parseInt(ui.value)||0),At:0});
- w.onclick=async()=>{w.disabled=so.disabled=go.disabled=true;try{ok=true;await conf();await playerDownloadNote();await call('watch',{Hash:info.hash,File:vi,Temp:false,Name:info.name,...await subPart()});d.close();refresh()}catch(e){ok=true;toast(SailLocale.errorText(e.message),true);d.close();refresh()}};
- so.onclick=async()=>{w.disabled=so.disabled=go.disabled=true;try{await playerDownloadNote();await call('watch',{Hash:info.hash,File:vi,Temp:true,Name:info.name,...await subPart()});ok=true;d.close();refresh()}catch(e){toast(SailLocale.errorText(e.message),true);w.disabled=so.disabled=go.disabled=false}};
+ w.onclick=async()=>{w.disabled=so.disabled=go.disabled=true;try{ok=true;await conf();await playerDownloadNote();await watchWithStatus(info.hash,vi,info.name,b,async()=>{await call('watch',{Hash:info.hash,File:vi,Temp:false,Name:info.name,...await subPart()})});d.close();refresh()}catch(e){ok=true;toast(SailLocale.errorText(e.message),true);d.close();refresh()}};
+ so.onclick=async()=>{w.disabled=so.disabled=go.disabled=true;try{await playerDownloadNote();await watchWithStatus(info.hash,vi,info.name,b,async()=>{await call('watch',{Hash:info.hash,File:vi,Temp:true,Name:info.name,...await subPart()})});ok=true;d.close();refresh()}catch(e){toast(SailLocale.errorText(e.message),true);w.disabled=so.disabled=go.disabled=false}};
  a.append(go,w,so,x);b.append(a);
  const seen=window.state&&state.state&&state.state.TorrentNoticeSeen;if(!seen){b.append(h('p','meta',T('Torrent downloads share your IP address with other peers. A VPN can help.')));d.addEventListener('close',()=>{if(ok)api('torrent-notice',{}).catch(()=>{})},{once:true})}d.showModal()};
+function watchStatus(name,host,hash){
+ const ov=h('div','tr-watch');const card=h('div','tr-watch-card');
+ const art=h('div','tr-watch-art');const body=h('div','tr-watch-body');
+ body.append(h('div','ttl',T('Getting the video ready. The player opens by itself.')),h('div','tr-title',name));
+ const line=h('div','meta','');body.append(line);card.append(art,body);ov.append(card);host.append(ov);
+ if(hash){let tries=0;const poll=async()=>{if(!ov.isConnected)return;let r;try{r=await call('meta-lookup',{Hash:hash,Name:name})}catch(e){return}
+  if(r.pending){if(++tries<60)setTimeout(poll,1000);return}
+  if(r.found&&r.meta){const m=r.meta;const wide=m.background||m.poster;if(wide){const img=document.createElement('img');img.alt='';img.onload=()=>card.classList.add('with-art');img.onerror=()=>{img.style.display='none'};img.src=metaImg(wide);art.append(img)}else if(hash){let n=0;const tryFrame=()=>{if(!ov.isConnected)return;const img=document.createElement('img');img.alt='';img.onload=()=>card.classList.add('with-art');img.onerror=()=>{img.remove();if(++n<5)setTimeout(tryFrame,2000)};img.src='meta-frame?hash='+encodeURIComponent(hash);art.append(img)};tryFrame()}if(m.logo){const lg=document.createElement('img');lg.className='tr-watch-logo';lg.alt='';lg.onerror=()=>{lg.style.display='none'};lg.src=metaImg(m.logo);body.prepend(lg)}}};
+  setTimeout(poll,400)}
+ return {set(t){line.textContent=t},close(){ov.remove()}};
+}
+// watchLine is the one status line both the window and the fallback card show.
+function watchLine(t,fileIdx){
+ if(!t)return '';
+ if(t.status==='meta')return T('Getting torrent info...');
+ if(!t.peers)return T('Connecting to peers...');
+ const f=t.files&&t.files[fileIdx];const pct=f&&f.progress?Math.round(f.progress*100):0;
+ return T('Downloading the start of the video... {v0}%',{v0:pct});
+}
+// watchTicker keeps that line current while the video is prepared.
+function watchTicker(hash,fileIdx,ws){
+ let alive=true;
+ const tick=async()=>{if(!alive)return;try{const r=await call('list');const t=(r.torrents||[]).find(x=>x.hash===hash);if(!t)return;const s=watchLine(t,fileIdx);if(s)ws.set(s)}catch(e){}};
+ const tm=setInterval(tick,1000);tick();
+ return ()=>{alive=false;clearInterval(tm)};
+}
+// The pre-player status is its own window: it opens at once, sits above everything, carries the title's wide
+// backdrop, and closes when the player opens. The inline card is only used when no window can open at all.
+async function watchWithStatus(hash,fileIdx,name,host,fn){
+ let windowed=false;
+ try{const r=await call('watch-window',{Hash:hash,File:fileIdx,Name:name});windowed=!!(r&&r.window)}catch(e){windowed=false}
+ let ws=null,stop=null;
+ if(!windowed){ws=watchStatus(name,host,hash);stop=watchTicker(hash,fileIdx,ws)}
+ try{await fn()}
+ finally{
+  if(stop)stop();
+  if(ws)ws.close();
+  else if(windowed)setTimeout(()=>{call('watch-window',{Hash:hash,File:fileIdx,Name:name,Close:true}).catch(()=>{})},600);
+ }
+}
 function init(){
+ if(typeof auxKind!=='undefined'&&auxKind==='watch'){
+  // The status window's own page: the card fills it, and the wide backdrop of the title fills the card.
+  (async()=>{
+   document.body.classList.add('auxwatch');
+   const parts=String(auxID||'').split('|');
+   const hash=parts[0]||'';const idx=parseInt(parts[1],10);const name=parts.slice(2).join('|');
+   const ws=watchStatus(name,document.body,hash);
+   watchTicker(hash,isNaN(idx)?-1:idx,ws);
+  })();
+  return;
+ }
  const queue=[];let busy=false;
- const pump=async()=>{if(busy||!queue.length)return;busy=true;const d=queue.shift();const b=el('trAddButton');b.disabled=true;toast(T('Getting torrent info...'));
-  try{const info=await call('inspect',d);window.torrentsOpenAdd(info);el('trMagnet').value='';await new Promise(r=>el('trAddDialog').addEventListener('close',r,{once:true}))}catch(e){toast(SailLocale.errorText(e.message),true)}finally{b.disabled=false;busy=false;pump()}};
+ const pump=async()=>{if(busy||!queue.length)return;busy=true;const d=queue.shift();const b=el('trAddButton');b.disabled=true;
+  // A magnet can take up to 90 seconds before its file list arrives. Count them on screen so the wait is
+  // never a frozen message, and so a slow swarm is visible as slow rather than as nothing happening.
+  const t0=Date.now();toast(T('Getting torrent info...'));
+  const tick=setInterval(()=>{const sec=Math.max(1,Math.round((Date.now()-t0)/1000));toast(T('Getting torrent info...')+' ('+sec+'s)')},1000);
+  try{const info=await call('inspect',d);window.torrentsOpenAdd(info);el('trMagnet').value='';await new Promise(r=>el('trAddDialog').addEventListener('close',r,{once:true}))}catch(e){toast(SailLocale.errorText(e.message),true)}finally{clearInterval(tick);b.disabled=false;busy=false;pump()}};
  const inspect=d=>{if(!AUX()&&!window.SAIL_TORRENT_SAMPLE&&typeof state!=='undefined'&&state&&state.desktop){call('add-window',d).then(r=>{if(!r||!r.window)queue.push(d),pump()}).catch(()=>{queue.push(d);pump()});return}queue.push(d);pump()};
- if(AUX()){(async()=>{for(let i=0;i<50&&!(typeof state!=='undefined'&&state);i++)await new Promise(r=>setTimeout(r,100));const box=el('auxContent');try{try{await refresh()}catch(e){}const p=await call('pending',{Name:auxID});const info=await call('inspect',p);window.torrentsOpenAdd(info)}catch(e){box.replaceChildren(h('h2','',T('Add torrent')),h('p','muted',SailLocale.errorText(e.message)))}})();return}
+ if(AUX()){(async()=>{const box=el('auxContent');// The file list can take up to a minute and a half to arrive. An empty window in that time looks like a
+// broken window, so it says what it is waiting for from the first moment and counts the seconds.
+const wait=h('p','muted',T('Getting torrent info...'));box.replaceChildren(h('h2','',T('Add torrent')),wait);
+const t0=Date.now();const tick=setInterval(()=>{const n=Math.max(1,Math.round((Date.now()-t0)/1000));wait.textContent=T('Getting torrent info...')+' ('+n+'s)'},1000);
+try{for(let i=0;i<50&&!(typeof state!=='undefined'&&state);i++)await new Promise(r=>setTimeout(r,100));try{await refresh()}catch(e){}const p=await call('pending',{Name:auxID});const info=await call('inspect',p);clearInterval(tick);window.torrentsOpenAdd(info)}catch(e){clearInterval(tick);box.replaceChildren(h('h2','',T('Add torrent')),h('p','muted',SailLocale.errorText(e.message)))}})();return}
  if(!window.SAIL_TORRENT_SAMPLE)setInterval(async()=>{try{const r=await call('inbox');if(r&&r.items&&r.items.length){tab('torrents');r.items.forEach(inspect)}}catch(e){}},700);
  const addFile=async f=>{if(f.size>10485760){toast(T('Torrent file is too large'),true);return}const buf=new Uint8Array(await f.arrayBuffer());let bin='';for(let i=0;i<buf.length;i+=8192)bin+=String.fromCharCode.apply(null,buf.subarray(i,i+8192));inspect({TorrentB64:btoa(bin)})};
  const onTab=()=>el('torrents').classList.contains('active');const zone=el('trDrop');let depth=0;

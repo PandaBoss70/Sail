@@ -1,0 +1,1 @@
+payload.zip is the portable package ZIP. The packaging script replaces this placeholder before building Setup.exe.

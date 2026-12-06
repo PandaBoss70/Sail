@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	"github.com/anacrolix/torrent"
-	"github.com/anacrolix/torrent/tracker"
 )
 
 // trackerProbe is the last check of one tracker address.
@@ -102,19 +100,11 @@ func probeTracker(key, u string, ih [20]byte, left int64, local bool) {
 	if local {
 		res.msg = "Disabled"
 	} else {
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-		defer cancel()
-		a := tracker.Announce{TrackerUrl: u, Context: ctx}
-		a.Request.InfoHash = ih
-		a.Request.Left = left
-		a.Request.NumWant = 0
-		a.Request.Port = 6881
-		copy(a.Request.PeerId[:], "-SL0001-probe0000000")
-		r, err := a.Do()
+		seeds, leechers, _, err := announceOnce(u, ih, left, 6881)
 		if err != nil {
 			res.msg, res.detail = friendlyTrackerErr(err), shortErr(err)
 		} else {
-			res.ok, res.seeds, res.leechers = true, int(r.Seeders), int(r.Leechers)
+			res.ok, res.seeds, res.leechers = true, seeds, leechers
 		}
 	}
 	trackerProbes.Lock()
@@ -161,6 +151,42 @@ func friendlyTrackerErr(err error) string {
 		return "Could not connect"
 	}
 	return "Tracker refused the request"
+}
+
+// defaultTrackerListURL is the public tracker list Sail starts with: the ngosang trackers_best list, which is
+// rebuilt daily. The owner can replace it with any other https address in Settings.
+const defaultTrackerListURL = "https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt"
+
+// fallbackTrackers are the public trackers Sail adds to a magnet that carries none of its own, so peer
+// discovery has somewhere to start. The addresses are the ones the shipped build used.
+func fallbackTrackers() []string {
+	return []string{
+		"http://tracker.opentrackr.org:1337/announce",
+		"http://open.tracker.cl:1337/announce",
+		"http://bt1.archive.org:6969/announce",
+		"https://tr.nyacat.pw:443/announce",
+	}
+}
+
+// ensureFallbackTrackers gives a magnet with no tracker of its own the public trackers. A magnet that
+// already carries trackers, and any private torrent, is left exactly as it is.
+func ensureFallbackTrackers(t *torrent.Torrent, magnet string) {
+	if t == nil || torrentIsPrivate(t) || len(trackerList(t)) > 0 {
+		return
+	}
+	if magnet != "" && strings.Contains(magnet, "tr=") {
+		return
+	}
+	var tier []string
+	for _, u := range fallbackTrackers() {
+		if validTrackerURL(u) {
+			tier = append(tier, u)
+		}
+	}
+	if len(tier) == 0 {
+		return
+	}
+	t.AddTrackers([][]string{tier})
 }
 
 // SetTrackers replaces the tracker list of a torrent (one tracker per tier).

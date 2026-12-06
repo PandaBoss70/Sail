@@ -93,7 +93,10 @@ var serverDateUIJS []byte
 //go:embed scan_ui.js
 var scanUIJS []byte
 
-//go:embed user_agent_ui.js
+//go:embed native_feel_ui.js
+var nativeFeelUIJS []byte
+
+//go:embed native_feel_ui.js
 var userAgentUIJS []byte
 
 //go:embed link_drop.js
@@ -122,6 +125,9 @@ var downloadQuotaUIJS []byte
 
 //go:embed categories_ui.js
 var categoriesUIJS []byte
+
+//go:embed smart_rules_ui.js
+var smartRulesUIJS []byte
 
 //go:embed dynamic_ui.js
 var dynamicUIJS []byte
@@ -162,6 +168,9 @@ type Job struct {
 	TempFolder            string
 	PublishReceipt        *FilePublishReceipt
 	CategoryID            string
+	RuleID                string `json:",omitempty"`
+	RuleName              string `json:",omitempty"`
+	RuleFrom, RuleTo      string `json:",omitempty"`
 	RetryPolicy           *DownloadRetryPolicy
 	RetryCount            int
 	RetryAt               int64
@@ -282,6 +291,8 @@ type State struct {
 	TorrentCfg        TorrentSettings
 	TrackerListURL    string // optional https address of a public tracker list, empty = off
 	TorrentNoticeSeen bool
+	// NoMetaLookup turns the whole movie/series metadata feature off. Default (false) looks titles up.
+	NoMetaLookup bool
 	// NoAutoUpdateCheck: when true Sail does not look for a newer version by itself when it starts. Default (false) checks.
 	NoAutoUpdateCheck bool
 	// SkipStartDialog: when true, a download captured from the browser is queued and started without opening the review dialog.
@@ -290,10 +301,14 @@ type State struct {
 	// NoAutoTools: when true Sail does not download the video and audio tools by itself when they are missing. Default false (it does).
 	NoAutoTools bool
 	// DuplicateLinks: how a batch handles a link already in the list. "" or "ask" refuses and asks you to edit; "skip" leaves those links out; "rename" adds them under a new unused file name.
-	DuplicateLinks      string
-	ListAppearance      *DownloadListAppearance
-	TemporaryFolder     string
-	Categories          []DownloadCategory
+	DuplicateLinks  string
+	ListAppearance  *DownloadListAppearance
+	TemporaryFolder string
+	Categories      []DownloadCategory
+	SmartRules      []SmartRule `json:",omitempty"`
+	// SmartRulesSeeded records that the four built-in download rules were placed once. It is never cleared, so
+	// deleting them or editing them is the owner's choice and an upgrade never puts them back.
+	SmartRulesSeeded    bool `json:",omitempty"`
 	CategoriesEnabled   bool
 	BatchReceipts       []BatchAdmissionReceipt
 	ConnectionRules     []ConnectionRule
@@ -319,6 +334,8 @@ type State struct {
 type SoundChoice struct{ File, Copy string }
 
 type App struct {
+	// overwriteOnce is set for one review decision when the user chose to replace a file with the same name.
+	overwriteOnce            bool
 	torrentMu                sync.Mutex
 	torrents                 *torrentEngine
 	torrentInbox             []torrentInboxItem
@@ -428,6 +445,7 @@ func newApp(dir string) (*App, error) {
 		mpvRoot = filepath.Join(dir, "managed-tools")
 	}
 	a.state.Folder = filepath.Join(home, "Downloads", "Sail")
+	catalogCacheDir = dir
 	a.state.MaxConnections = 4
 	a.state.Language = "en"
 	data, e := os.ReadFile(filepath.Join(dir, "state.json"))
@@ -438,6 +456,7 @@ func newApp(dir string) (*App, error) {
 	} else if !os.IsNotExist(e) {
 		return nil, e
 	}
+	a.seedDefaults(home)
 	a.screenSyncEvidence()
 	if a.state.ManualURLHistoryEnabled {
 		a.state.ManualURLHistory = normalizedManualURLHistory(a.state.ManualURLHistory)
@@ -704,6 +723,7 @@ func (a *App) download(ctx context.Context, j *Job) {
 		err = a.videoDownload(ctx, j)
 		return
 	}
+	a.refineJobName(ctx, j)
 	if !j.SyncCaptureRequested && !j.PortablePublicOnly && !j.LoginRetryGuard {
 		handled, pe := a.parallel(ctx, j)
 		if handled {
@@ -1186,6 +1206,14 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		a.torrentStreamNextHTTP(w, r, route)
 		return
 	}
+	if strings.HasPrefix(route, "torrent-stream-prev/") {
+		a.torrentStreamPrevHTTP(w, r, route)
+		return
+	}
+	if strings.HasPrefix(route, "torrent-sub-file/") {
+		a.torrentSubFileHTTP(w, r, route)
+		return
+	}
 	if serveLocale(w, r, route) {
 		return
 	}
@@ -1309,6 +1337,16 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		w.Write(completionSoundUIJS)
 		return
 	}
+	if route == "native_feel_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(nativeFeelUIJS)
+		return
+	}
+	if route == "native_feel_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(nativeFeelUIJS)
+		return
+	}
 	if route == "scan_ui.js" && r.Method == "GET" {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Write(scanUIJS)
@@ -1348,6 +1386,22 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		serveFlag(w, r)
 		return
 	}
+	if route == "meta-img" && r.Method == "GET" {
+		a.serveMetaImage(w, r)
+		return
+	}
+	if route == "meta-frame" && r.Method == "GET" {
+		a.serveMetaFrame(w, r)
+		return
+	}
+	if route == "meta-frame" && r.Method == "GET" {
+		a.serveMetaFrame(w, r)
+		return
+	}
+	if route == "meta-frame" && r.Method == "GET" {
+		a.serveMetaFrame(w, r)
+		return
+	}
 	if route == "theme.css" && r.Method == "GET" {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		w.Write(themeCSS)
@@ -1366,6 +1420,11 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 	if route == "url_history_ui.js" && r.Method == "GET" {
 		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 		w.Write(urlHistoryUIJS)
+		return
+	}
+	if route == "smart_rules_ui.js" && r.Method == "GET" {
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Write(smartRulesUIJS)
 		return
 	}
 	if route == "categories_ui.js" && r.Method == "GET" {
@@ -1431,6 +1490,57 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 	}
 	if route == "sail-update" && r.Method == "POST" {
 		a.sailUpdateAPI(w, r)
+		return
+	}
+	if route == "open-external" && r.Method == "POST" {
+		var q struct{ Url string }
+		if r.Header.Get("X-Sail") != "1" || json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&q) != nil {
+			http.Error(w, "Forbidden", 403)
+			return
+		}
+		u, e := cleanExternalURL(q.Url)
+		if e == nil {
+			e = openBrowserFn(u)
+		}
+		if e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	}
+	if route == "open-external" && r.Method == "POST" {
+		var q struct{ Url string }
+		if r.Header.Get("X-Sail") != "1" || json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&q) != nil {
+			http.Error(w, "Forbidden", 403)
+			return
+		}
+		u, e := cleanExternalURL(q.Url)
+		if e == nil {
+			e = openBrowserFn(u)
+		}
+		if e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
+	}
+	if route == "open-external" && r.Method == "POST" {
+		var q struct{ Url string }
+		if r.Header.Get("X-Sail") != "1" || json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&q) != nil {
+			http.Error(w, "Forbidden", 403)
+			return
+		}
+		u, e := cleanExternalURL(q.Url)
+		if e == nil {
+			e = openBrowserFn(u)
+		}
+		if e != nil {
+			http.Error(w, e.Error(), 400)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
 		return
 	}
 	if route == "open-external" && r.Method == "POST" {
@@ -1880,7 +1990,7 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if route == "state" && r.Method == "GET" {
-		jsonOut(w, map[string]interface{}{"virusAvailable": a.vtServiceEnabled(), "powerAvailable": powerSupported, "resumeExistingAvailable": resumeExistingEnabled, "proxyLoginAvailable": proxyLoginEnabled && a.proxyLoginStoreHeld().available(), "proxyLoginSel": proxyLoginSelection(a.state.DownloadProxy, extensionOrigin), "clipboardAvailable": a.clipAvailable(), "clipboardFailed": a.clipFailed, "whenDoneSecs": a.doneSecsLeft(), "whenDoneAvailable": a.whenDoneAvailable(), "startup": a.startupView(), "torrentAssoc": a.assocView(), "torrentCapture": !a.state.NoTorrentCapture, "manifestReviewMode": manifestReviewMode(a.state.DownloadProxy), "settingsTokens": a.settingsTokens(), "state": a.syncSafeState(), "version": fullVersion(), "platform": runtime.GOOS + "/" + runtime.GOARCH, "desktop": a.desktop, "streamAvailable": streamBoundaryEnforced, "pendingVideoURL": a.pendingVideoURL, "pendingVideoTitle": a.pendingVideoTitle, "extension": extActivity.view()})
+		jsonOut(w, map[string]interface{}{"virusAvailable": a.vtServiceEnabled(), "powerAvailable": powerSupported, "resumeExistingAvailable": resumeExistingEnabled, "proxyLoginAvailable": proxyLoginEnabled && a.proxyLoginStoreHeld().available(), "proxyLoginSel": proxyLoginSelection(a.state.DownloadProxy, extensionOrigin), "clipboardAvailable": a.clipAvailable(), "clipboardFailed": a.clipFailed, "whenDoneSecs": a.doneSecsLeft(), "whenDoneAvailable": a.whenDoneAvailable(), "startup": a.startupView(), "torrentAssoc": a.assocView(), "torrentPort": a.torrentPort(), "torrentConnect": a.torrentConnect(), "torrentCapture": !a.state.NoTorrentCapture, "manifestReviewMode": manifestReviewMode(a.state.DownloadProxy), "settingsTokens": a.settingsTokens(), "state": a.syncSafeState(), "version": fullVersion(), "platform": runtime.GOOS + "/" + runtime.GOARCH, "desktop": a.desktop, "streamAvailable": streamBoundaryEnforced, "pendingVideoURL": a.pendingVideoURL, "pendingVideoTitle": a.pendingVideoTitle, "extension": extActivity.view()})
 		return
 	}
 	if r.Method != "POST" {
@@ -1891,6 +2001,7 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		URL, Name, ID, Action, Folder, Code, Device, RequestID, Title string
 		Description, Referrer                                         string
 		ReviewDescription                                             *string
+		Overwrite                                                     bool
 		ExpectedSettingsToken                                         string
 		TemporaryFolder                                               string
 		Theme                                                         string
@@ -1942,6 +2053,7 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		Language                                                      string
 		CategoryID                                                    *string
 		Categories                                                    []DownloadCategory
+		SmartRules                                                    []SmartRule
 		CategoriesEnabled                                             bool
 		ManualURLHistoryEnabled                                       bool
 		ClearURLHistory                                               bool
@@ -2290,6 +2402,11 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		c := q.TorrentCfg.clean()
+		if c.PortMode == "keep" && c.Port == 0 {
+			// "One port picked by Sail": choose it now and save it, so Settings can show it straight away and
+			// every later start uses the same number.
+			c.Port = freeTorrentPort()
+		}
 		if c.WatchDir != "" && !filepath.IsAbs(c.WatchDir) {
 			fail(errors.New("Choose a full folder path"))
 			return
@@ -2472,6 +2589,13 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		}
 		jsonOut(w, map[string]bool{"ok": true})
 		return
+	case "smart-rules":
+		if e := a.saveSmartRules(q.SmartRules); e != nil {
+			fail(e)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
+		return
 	case "categories":
 		if e := a.saveCategories(q.Categories, q.CategoriesEnabled); e != nil {
 			fail(e)
@@ -2570,6 +2694,8 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case "decision":
+		a.overwriteOnce = q.Overwrite
+		defer func() { a.overwriteOnce = false }()
 		a.decideDownload(w, q.ID, q.Action, q.Folder, q.Name, q.ScheduledAt, q.QueueID, q.CategoryID, q.ReviewDescription)
 		return
 	case "review-window":
@@ -2904,6 +3030,15 @@ func main() {
 		os.Exit(runSailCLI(os.Args[2:], os.Stdout, os.Stderr))
 	}
 
+	if setupOptionRequested(os.Args) {
+		os.Exit(runSetupOption(os.Args[2], os.Args[3]))
+	}
+	if setupOptionRequested(os.Args) {
+		os.Exit(runSetupOption(os.Args[2], os.Args[3]))
+	}
+	if setupOptionRequested(os.Args) {
+		os.Exit(runSetupOption(os.Args[2], os.Args[3]))
+	}
 	if updaterHelperMain(os.Args) {
 		return
 	}
@@ -2911,6 +3046,9 @@ func main() {
 	if len(os.Args) == 3 && os.Args[1] == updaterAfterFlag {
 		afterUpdateToken = os.Args[2]
 	}
+	go refreshInstalledVersion()
+	go refreshInstalledVersion()
+	go refreshInstalledVersion()
 	hiddenStart := startHiddenRequested(os.Args)
 	if len(os.Args) == 4 && os.Args[1] == "--sail-window" {
 		u, err := url.Parse(os.Args[2])

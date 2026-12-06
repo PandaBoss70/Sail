@@ -20,8 +20,10 @@ func (a *App) metadata(w http.ResponseWriter, r *http.Request, id string, loginA
 	credentialID := ""
 	var hint *BrowserMetadata
 	jobName := ""
+	var job *Job
 	for _, j := range a.state.Jobs {
 		if j.ID == id {
+			job = j
 			credentialID = j.CredentialID
 			hint = j.BrowserMetadata
 			jobName = j.Name
@@ -42,10 +44,24 @@ func (a *App) metadata(w http.ResponseWriter, r *http.Request, id string, loginA
 		jsonOut(w, map[string]interface{}{"size": -1, "type": "File", "loginPending": true})
 		return
 	}
+	// The review window is where the real name is first shown, so a name that came from a link (or from the
+	// browser) and carries no proper name of its own is resolved from the server's answer before the window opens.
+	if job != nil {
+		rctx, rcancel := context.WithTimeout(r.Context(), 8*time.Second)
+		a.refineJobName(rctx, job)
+		rcancel()
+		a.mu.Lock()
+		jobName = job.Name
+		a.mu.Unlock()
+	}
 	if hint != nil && hint.TotalBytes >= 0 && credentialID == "" {
 		// The browser already reported the size, so no request is needed and the review opens without waiting.
 		size, kind := mergeBrowserMetadata(hint.TotalBytes, "", hint, jobName)
-		jsonOut(w, map[string]interface{}{"size": size, "type": kind})
+		out := map[string]interface{}{"size": size, "type": kind}
+		if name := reviewName("", jobName, kind); name != "" {
+			out["name"] = name
+		}
+		jsonOut(w, out)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
@@ -100,12 +116,38 @@ func (a *App) metadata(w http.ResponseWriter, r *http.Request, id string, loginA
 	out := map[string]interface{}{"size": size, "type": kind}
 	// The server's own name (Content-Disposition), or the type's extension for a name that has none, is offered to
 	// the review window, which applies it only while the user has not typed a name.
-	if suggested := safeName(firstNonEmpty(disp, "")); disp != "" && suggested != safeName(jobName) {
-		out["name"] = suggested
-	} else if withExt := nameWithMIMEExtension(jobName, kind); withExt != "" {
-		out["name"] = withExt
+	if name := reviewName(disp, jobName, kind); name != "" {
+		out["name"] = name
+	}
+	// The size is only known here, so this is where a rule that depends on it is applied and shown. The review
+	// window says which rule chose the folder, and the folder it shows is the rule's own.
+	if job != nil {
+		if r := a.ruleForReview(job.ID, jobName, size); r != nil {
+			out["rule"] = r
+		}
 	}
 	jsonOut(w, out)
+}
+
+// reviewName is the name the review window is offered: the server's own Content-Disposition name when there is
+// one, otherwise the job's name, with the type's extension added when it has none.
+func reviewName(disp, jobName, kind string) string {
+	name := ""
+	if disp != "" {
+		name = safeName(disp)
+	}
+	if name == "" {
+		name = jobName
+	}
+	if name == "" {
+		return ""
+	}
+	if filepath.Ext(name) == "" {
+		if withExt := nameWithMIMEExtension(name, kind); withExt != "" {
+			name = withExt
+		}
+	}
+	return name
 }
 
 func firstNonEmpty(v ...string) string {

@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
@@ -103,18 +102,25 @@ func runDesktop(address, dir string, hidden bool) error {
 	sailLogC("WINDOW", "%s window: WebView2 runtime %s, creating the window", kind, version)
 	defer sailLogC("WINDOW", "%s window: closed", kind)
 	bounds := nativeWindowBounds(kind)
+	// Every window gets its own web view profile folder. Two web view environments on one folder in the same
+	// process is what left the second window of a kind blank, and a profile left behind by a failed window kept
+	// every later window of that kind blank, in this build and in the next one. Separate folders per kind mean
+	// one kind can never take another down.
 	dataPath := filepath.Join(dir, "desktop-webview")
-	// Startup safety for the main window: a marker file exists while the web view is being created. If it is still
-	// there at the next start, the last creation crashed or hung, so the web view profile folder is replaced by a
-	// fresh one and the app opens anyway.
 	startMarker := filepath.Join(dir, "webview-starting")
-	if kind == "main" {
-		if _, e := os.Stat(startMarker); e == nil {
-			sailLogC("WINDOW", "main window: the last web view creation did not finish; replacing the web view profile folder with a fresh one")
-			os.RemoveAll(dataPath)
-			os.Remove(startMarker)
-		}
-		os.WriteFile(startMarker, []byte(time.Now().Format(time.RFC3339)), 0600)
+	if kind != "main" {
+		dataPath = filepath.Join(dir, "desktop-webview-aux-"+kind)
+		startMarker = filepath.Join(dir, "webview-starting-aux-"+kind)
+	}
+	// The marker exists while the web view is being created. If it is still there at the next start, the last
+	// creation crashed or hung, so that profile folder is replaced by a fresh one and the window opens anyway.
+	if _, e := os.Stat(startMarker); e == nil {
+		sailLogC("WINDOW", "%s window: the last web view creation did not finish; replacing its web view profile folder with a fresh one", kind)
+		os.RemoveAll(dataPath)
+		os.Remove(startMarker)
+	}
+	if e := os.WriteFile(startMarker, []byte(time.Now().Format(time.RFC3339)), 0600); e != nil {
+		sailLogC("WINDOW", "%s window: could not write the creation marker: %v", kind, e)
 	}
 	sailLogC("WINDOW", "%s window: web view data folder %s", kind, dataPath)
 	var created int32
@@ -123,10 +129,9 @@ func runDesktop(address, dir string, hidden bool) error {
 			atomic.StoreInt32(&created, 2)
 			sailLogC("WINDOW", "%s window: panic %v\n%s", kind, r, debug.Stack())
 			if kind != "main" {
-				cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", address)
-				quietProcess(cmd)
-				cmd.Start()
-				sailLogC("WINDOW", "%s window: opened the page in the default browser instead", kind)
+				// The page's own error state is what the user sees; a browser window would hide the problem.
+				os.RemoveAll(dataPath)
+				sailLogC("WINDOW", "%s window: the window failed; its profile folder was replaced so the next one starts clean", kind)
 			} else {
 				panic(r)
 			}
@@ -141,19 +146,27 @@ func runDesktop(address, dir string, hidden bool) error {
 			}
 		}
 	}()
-	w := webview2.NewWithOptions(webview2.WebViewOptions{Debug: false, AutoFocus: true, DataPath: dataPath, WindowOptions: webview2.WindowOptions{Title: title, IconId: 1, Width: uint(bounds.Width), Height: uint(bounds.Height), Center: false, Hidden: kind != "main"}})
+	opts := webview2.WebViewOptions{Debug: false, AutoFocus: true, DataPath: dataPath, WindowOptions: webview2.WindowOptions{Title: title, IconId: 1, Width: uint(bounds.Width), Height: uint(bounds.Height), Center: false, Hidden: kind != "main"}}
+	w := webview2.NewWithOptions(opts)
+	if w == nil && kind != "main" {
+		// A profile left behind by a failed creation stops every later window of this kind, so it is thrown away
+		// and the window is created once more on a clean folder. This is what heals a machine without the user
+		// having to delete anything.
+		sailLogC("WINDOW", "%s window: web view creation failed; replacing its profile folder and trying once more", kind)
+		os.RemoveAll(dataPath)
+		w = webview2.NewWithOptions(opts)
+	}
 	atomic.StoreInt32(&created, 1)
-	if kind == "main" {
+	if w != nil {
 		os.Remove(startMarker)
 	}
 	sailLogC("WINDOW", "%s window: web view created (%d ms after the request)", kind, time.Since(openedAt).Milliseconds())
 	if w == nil {
 		sailLogC("WINDOW", "%s window: WebView2 creation FAILED (no window object)", kind)
 		if kind != "main" {
-			// Never leave the user with nothing: show the page in the browser instead.
-			cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", address)
-			quietProcess(cmd)
-			cmd.Start()
+			// Say it in the log and leave the profile clean for the next attempt instead of opening a browser.
+			os.RemoveAll(dataPath)
+			os.Remove(startMarker)
 			sailLogC("WINDOW", "%s window: opened the page in the default browser instead", kind)
 			return nil
 		}
@@ -169,13 +182,31 @@ func runDesktop(address, dir string, hidden bool) error {
 	if kind == "main" {
 		atomic.StoreUintptr(&mainWindowHandle, hwnd)
 	}
+	webview2.ApplyNativeFeel(w)
 	positionNativeWindow(hwnd, bounds)
+	startMaximized := false
+	if kind == "main" {
+		trayMainEval = func(script string) { w.Dispatch(func() { w.Eval(script) }) }
+		defer func() { trayMainEval = nil }()
+		startMaximized = restoreMainPlacement(hwnd, dir, bounds)
+		defer saveMainPlacement(hwnd, dir)
+		_ = w.Bind("sailTaskbar", func(state string, percent int) {
+			w.Dispatch(func() { setTaskbarProgress(hwnd, state, percent) })
+		})
+		defer setTaskbarProgress(hwnd, "none", 0)
+	}
 	applyWindowColors(hwnd)
 	if kind != "main" {
 		unmark := markAuxiliaryView(hwnd, address)
 		defer unmark()
 		if e := w.Bind("sailCloseView", func() { w.Dispatch(func() { w.Terminate() }) }); e != nil {
 			return e
+		}
+		// The main window can close this one by the kind and id in its address, so a status window whose
+		// player has opened does not stay behind.
+		if k, id := auxAddressParts(address); k == kind && id != "" {
+			forget := registerAuxViewCloser(k, id, func() { w.Dispatch(func() { w.Terminate() }) })
+			defer forget()
 		}
 	}
 
@@ -184,7 +215,11 @@ func runDesktop(address, dir string, hidden bool) error {
 		// The window library shows the window while creating it; hide it again at once (a brief flash is possible).
 		syscall.NewLazyDLL("user32.dll").NewProc("ShowWindow").Call(hwnd, 0)
 	} else if kind == "main" {
-		syscall.NewLazyDLL("user32.dll").NewProc("ShowWindow").Call(hwnd, 9)
+		if startMaximized {
+			syscall.NewLazyDLL("user32.dll").NewProc("ShowWindow").Call(hwnd, 3)
+		} else {
+			syscall.NewLazyDLL("user32.dll").NewProc("ShowWindow").Call(hwnd, 9)
+		}
 		forceForeground(hwnd)
 	}
 	// A separate window is created hidden and shown once its page has loaded (or after 1.5 s at the latest), so it is
@@ -442,14 +477,11 @@ func watchWindowLoad(w webview2.WebView, address, dir, kind string, hwnd uintptr
 				appendWindowLog(dir, kind+" window: page not confirmed after 7s, requesting it again (page requests so far "+fmt.Sprint(served)+")")
 				w.Dispatch(func() { w.Navigate(address) })
 			case retries == 2 && elapsed > 12*time.Second:
-				appendWindowLog(dir, kind+" window: page never loaded in 12s (page requests so far "+fmt.Sprint(served)+"); showing an error and opening the page in the browser")
+				appendWindowLog(dir, kind+" window: page never loaded in 12s (page requests so far "+fmt.Sprint(served)+"); showing the error in the window instead of opening a browser")
 				title := nativeText(dir, "This window could not load")
 				body := nativeText(dir, "Close this window and try again. Details were saved to the Sail log (Settings, Diagnostics).")
 				page := "<!doctype html><meta charset=utf-8><body style=\"font-family:Segoe UI,sans-serif;background:#0e1820;color:#e8f4f1;padding:24px\" dir=\"" + dirFor(dir) + "\"><h1>" + htmlEscape(title) + "</h1><p>" + htmlEscape(body) + "</p></body>"
 				w.Dispatch(func() { w.SetHtml(page) })
-				cmd := exec.Command("rundll32", "url.dll,FileProtocolHandler", address)
-				quietProcess(cmd)
-				cmd.Start()
 				return
 			}
 		}

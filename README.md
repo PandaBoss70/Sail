@@ -66,6 +66,11 @@ Sail is inspired by well-known download managers. It is built with the help of A
 | Movie and series info | Poster, plot, rating and cast for what you add, and a picture, title and summary for every episode, from nine sources working together. |
 | Subtitles | SubSource, SubDL and OpenSubtitles with your own free keys, in the languages you choose, in a list that keeps filling while you watch. |
 | Setup version | A Setup wizard next to the Portable ZIP. Installs for your user only, no admin needed. |
+| Torrents and streaming | Magnet links and .torrent files, with Watch now and Stream only (not saved). A clear message when no peers are found. Peers and trackers can see your IP address; a VPN can help. |
+| The Sail Player | Its own player skin: seek bar showing what has downloaded, previous and next video cards, subtitle panel, skip that speeds up, keys and a button that hides every control. |
+| Movie and series info | Poster, plot, rating and cast for what you add, and a picture, title and summary for every episode, from nine sources working together. |
+| Subtitles | SubSource, SubDL and OpenSubtitles with your own free keys, in the languages you choose, in a list that keeps filling while you watch. |
+| Setup version | A Setup wizard next to the Portable ZIP. Installs for your user only, no admin needed. |
 | Start with Windows | An optional switch in Settings. It is off by default. |
 | Portable | Extract and run. Your data stays in the `SailData` folder next to `Sail.exe`. By default nothing is written to the registry or startup entries; only if you turn on Start with Windows, one startup entry is added for your Windows account. |
 

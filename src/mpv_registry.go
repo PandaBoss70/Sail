@@ -144,7 +144,9 @@ func mpvRegistryInstalled() (mpvSelection, bool) {
 
 // mpvPlayerDir is where the player's key/script files are written. It sits beside the packages, outside any
 // hashed package folder, because those folders are read-only by design.
-func mpvPlayerDir() string {
+// mpvPlayerDir is the folder of the player's controls, where Sail also keeps hover-card frames. A test
+// replaces it.
+var mpvPlayerDir = func() string {
 	if _, ok := mpvRegistryInstalled(); ok {
 		return filepath.Join(mpvRoot, "mpv-player")
 	}

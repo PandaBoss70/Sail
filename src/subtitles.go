@@ -35,6 +35,9 @@ var (
 
 const maxSubBytes = 5 << 20
 
+// subMaxPages is how many result pages one service is asked for per language.
+const subMaxPages = 5
+
 type subKeys struct{ SubSource, SubDL, OpenSubtitles string }
 
 var subServices = []string{"subsource", "subdl", "opensubtitles"}
@@ -339,36 +342,59 @@ func searchSubDL(ctx context.Context, key string, q subQuery, lang subLang, file
 	if q.Year > 0 {
 		v.Set("year", strconv.Itoa(q.Year))
 	}
-	b, code, err := subGet(ctx, subDLBase+"/subtitles?"+v.Encode(), nil, 4<<20)
-	if err != nil {
-		return nil, err
-	}
-	if e := subStatusErr("SubDL", code); e != nil {
-		return nil, e
-	}
-	var res struct {
-		Subtitles []struct {
-			ReleaseName string `json:"release_name"`
-			Name        string `json:"name"`
-			Lang        string `json:"lang"`
-			URL         string `json:"url"`
-			HI          bool   `json:"hi"`
-		} `json:"subtitles"`
-	}
-	if json.Unmarshal(b, &res) != nil {
-		return nil, errors.New("SubDL sent an answer Sail could not read.")
-	}
 	var out []subCand
-	for _, s := range res.Subtitles {
-		if !strings.HasPrefix(s.URL, "/subtitle/") || strings.Contains(s.URL, "..") {
-			continue
+	seen := map[string]bool{}
+	for page := 1; page <= subMaxPages; page++ {
+		v.Set("page", strconv.Itoa(page))
+		b, code, err := subGet(ctx, subDLBase+"/subtitles?"+v.Encode(), nil, 4<<20)
+		if err != nil {
+			if page > 1 {
+				break
+			}
+			return nil, err
 		}
-		n := s.ReleaseName
-		if n == "" {
-			n = s.Name
+		if e := subStatusErr("SubDL", code); e != nil {
+			if page > 1 {
+				break
+			}
+			return nil, e
 		}
-		out = append(out, subCand{Service: "subdl", ID: s.URL, Name: n, Lang: lang.Code, HI: s.HI, score: subScore(file, n)})
+		var res struct {
+			Subtitles []struct {
+				ReleaseName string `json:"release_name"`
+				Name        string `json:"name"`
+				Lang        string `json:"lang"`
+				URL         string `json:"url"`
+				HI          bool   `json:"hi"`
+			} `json:"subtitles"`
+		}
+		if json.Unmarshal(b, &res) != nil {
+			if page > 1 {
+				break
+			}
+			return nil, errors.New("SubDL sent an answer Sail could not read.")
+		}
+		added := 0
+		for _, s := range res.Subtitles {
+			if seen[s.URL] {
+				continue
+			}
+			seen[s.URL] = true
+			added++
+			if !strings.HasPrefix(s.URL, "/subtitle/") || strings.Contains(s.URL, "..") {
+				continue
+			}
+			n := s.ReleaseName
+			if n == "" {
+				n = s.Name
+			}
+			out = append(out, subCand{Service: "subdl", ID: s.URL, Name: n, Lang: lang.Code, HI: s.HI, score: subScore(file, n)})
+		}
+		if added == 0 || len(res.Subtitles) < 30 {
+			break
+		}
 	}
+	sailLogC("SUBS", "SubDL %s: %d result(s)", lang.Code, len(out))
 	return out, nil
 }
 
@@ -381,39 +407,60 @@ func searchOpenSubtitles(ctx context.Context, key string, q subQuery, lang subLa
 	if q.Year > 0 && q.Season == 0 {
 		v.Set("year", strconv.Itoa(q.Year))
 	}
-	b, code, err := subGet(ctx, openSubBase+"/subtitles?"+v.Encode(), map[string]string{"Api-Key": key}, 4<<20)
-	if err != nil {
-		return nil, err
-	}
-	if e := subStatusErr("OpenSubtitles", code); e != nil {
-		return nil, e
-	}
-	var res struct {
-		Data []struct {
-			Attributes struct {
-				Release         string `json:"release"`
-				HearingImpaired bool   `json:"hearing_impaired"`
-				Files           []struct {
-					FileID   int64  `json:"file_id"`
-					FileName string `json:"file_name"`
-				} `json:"files"`
-			} `json:"attributes"`
-		} `json:"data"`
-	}
-	if json.Unmarshal(b, &res) != nil {
-		return nil, errors.New("OpenSubtitles sent an answer Sail could not read.")
-	}
 	var out []subCand
-	for _, d := range res.Data {
-		if len(d.Attributes.Files) == 0 {
-			continue
+	seen := map[int64]bool{}
+	for page := 1; page <= subMaxPages; page++ {
+		v.Set("page", strconv.Itoa(page))
+		b, code, err := subGet(ctx, openSubBase+"/subtitles?"+v.Encode(), map[string]string{"Api-Key": key}, 4<<20)
+		if err != nil {
+			if page > 1 {
+				break
+			}
+			return nil, err
 		}
-		n := d.Attributes.Release
-		if n == "" {
-			n = d.Attributes.Files[0].FileName
+		if e := subStatusErr("OpenSubtitles", code); e != nil {
+			if page > 1 {
+				break
+			}
+			return nil, e
 		}
-		out = append(out, subCand{Service: "opensubtitles", ID: strconv.FormatInt(d.Attributes.Files[0].FileID, 10), Name: n, Lang: lang.Code, HI: d.Attributes.HearingImpaired, score: subScore(file, n)})
+		var res struct {
+			TotalPages int `json:"total_pages"`
+			Data       []struct {
+				Attributes struct {
+					Release         string `json:"release"`
+					HearingImpaired bool   `json:"hearing_impaired"`
+					Files           []struct {
+						FileID   int64  `json:"file_id"`
+						FileName string `json:"file_name"`
+					} `json:"files"`
+				} `json:"attributes"`
+			} `json:"data"`
+		}
+		if json.Unmarshal(b, &res) != nil {
+			if page > 1 {
+				break
+			}
+			return nil, errors.New("OpenSubtitles sent an answer Sail could not read.")
+		}
+		added := 0
+		for _, d := range res.Data {
+			if len(d.Attributes.Files) == 0 || seen[d.Attributes.Files[0].FileID] {
+				continue
+			}
+			seen[d.Attributes.Files[0].FileID] = true
+			added++
+			n := d.Attributes.Release
+			if n == "" {
+				n = d.Attributes.Files[0].FileName
+			}
+			out = append(out, subCand{Service: "opensubtitles", ID: strconv.FormatInt(d.Attributes.Files[0].FileID, 10), Name: n, Lang: lang.Code, HI: d.Attributes.HearingImpaired, score: subScore(file, n)})
+		}
+		if added == 0 || page >= res.TotalPages {
+			break
+		}
 	}
+	sailLogC("SUBS", "OpenSubtitles %s: %d result(s)", lang.Code, len(out))
 	return out, nil
 }
 
@@ -707,14 +754,8 @@ func (a *App) autoSubtitleNote(hash, file string) (path string, count int, note 
 	return "", n, note
 }
 
-// autoSubtitles searches the chosen language and the optional second and third languages (best 2 per site loaded, 10 per site listed), downloads them and
+// autoSubtitles searches the chosen language (best 3) and the optional second language (best 2), downloads them and
 // returns the files in that order. Every failure is logged and reported with a note code.
-// subPreloadPerSite results per site and language are downloaded at the start; subListPerSite are listed in the T menu.
-const (
-	subPreloadPerSite = 2
-	subListPerSite    = 10
-)
-
 func (a *App) autoSubtitles(hash, file string) (subs []autoSub, count int, note string) {
 	a.mu.Lock()
 	cfg := a.state.TorrentCfg
@@ -739,9 +780,9 @@ func (a *App) autoSubtitles(hash, file string) (subs []autoSub, count int, note 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	var all, rest []subCand
+	var all []subCand
 	var firstErr error
-	for i, l := range langs {
+	for _, l := range langs {
 		c, err := searchSubtitles(ctx, keys, file, l)
 		if err != nil {
 			sailLogC("SUBS", "automatic subtitle search failed (language %s): %v", l, err)
@@ -750,23 +791,9 @@ func (a *App) autoSubtitles(hash, file string) (subs []autoSub, count int, note 
 			}
 			continue
 		}
-		_ = i
-		// The best two results of every connected site, so each site and language shows several options.
-		// The next ones, up to subListPerSite in all, are only listed: choosing one in the T menu downloads it then,
-		// so a long list costs no download quota or time at the start.
-		perSvc := map[string]int{}
-		var take []subCand
-		for _, x := range c {
-			switch n := perSvc[x.Service]; {
-			case n < subPreloadPerSite:
-				perSvc[x.Service]++
-				take = append(take, x)
-			case n < subListPerSite:
-				perSvc[x.Service]++
-				rest = append(rest, x)
-			}
-		}
-		all = append(all, take...)
+		// Every result is kept, so the U key and the T menu can list them all; only the first
+		// subPreloadPerSite of each language are downloaded up front.
+		all = append(all, c...)
 	}
 	if len(all) == 0 {
 		if firstErr != nil {
@@ -775,37 +802,120 @@ func (a *App) autoSubtitles(hash, file string) (subs []autoSub, count int, note 
 		sailLogC("SUBS", "automatic subtitle search found nothing (languages %v)", langs)
 		return nil, 0, "none"
 	}
-	picked := len(all)
-	all = append(all, rest...)
 	setSubSession(hash, &subSession{File: file, Lang: lang, Cands: all})
-	type res struct {
-		p   string
-		err error
-	}
-	results := make([]res, picked)
-	var wg sync.WaitGroup
-	sem := make(chan struct{}, 4)
-	for k := 0; k < picked; k++ {
-		wg.Add(1)
-		go func(k int) {
-			defer wg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			p, err := a.fetchSubtitleFile(ctx, hash, k)
-			results[k] = res{p, err}
-		}(k)
-	}
-	wg.Wait()
-	for k, r := range results {
-		if r.err != nil {
-			sailLogC("SUBS", "a subtitle could not be downloaded: %v", r.err)
+	failed := false
+	perLang := map[string]int{}
+	for k := range all {
+		if perLang[all[k].Lang] >= subPreloadPerSite {
 			continue
 		}
-		subs = append(subs, autoSub{Path: r.p, Lang: all[k].Lang, Service: all[k].Service})
+		perLang[all[k].Lang]++
+		p, err := a.fetchSubtitleFile(ctx, hash, k)
+		if err != nil {
+			sailLogC("SUBS", "a subtitle could not be downloaded: %v", err)
+			failed = true
+			continue
+		}
+		subs = append(subs, autoSub{Path: p, Lang: all[k].Lang, Service: all[k].Service})
 	}
-	if len(subs) == 0 {
+	if len(subs) == 0 || failed && len(subs) == 0 {
 		return nil, len(all), "error"
 	}
 	sailLogC("SUBS", "automatic subtitle search found %d options, %d loaded", len(all), len(subs))
 	return subs, len(all), ""
+}
+
+// autoSub is one subtitle file Sail downloaded for the player.
+const (
+	subPreloadPerSite = 2
+	subListPerSite    = 1000
+)
+
+
+
+func subLangsFromCfg(cfg TorrentSettings) []string {
+	lang := cfg.SubLang
+	if !validSubLang(lang) {
+		lang = "en"
+	}
+	langs := []string{lang}
+	for _, l := range []string{cfg.SubLang2, cfg.SubLang3} {
+		dup := false
+		for _, have := range langs {
+			dup = dup || have == l
+		}
+		if l != "" && validSubLang(l) && !dup {
+			langs = append(langs, l)
+		}
+	}
+	return langs
+}
+
+// refreshSubtitleList runs the search again and appends every result the session does not hold yet. The
+// list only grows, so the numbers the player already uses stay valid. It returns how many rows were added.
+func (a *App) refreshSubtitleList(hash, file string, langs []string) int {
+	keys := loadSubKeys(a.dir)
+	ss := getSubSession(hash)
+	if ss == nil || keys == (subKeys{}) {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	var fresh []subCand
+	for _, l := range langs {
+		c, err := searchSubtitles(ctx, keys, file, l)
+		if err != nil {
+			continue
+		}
+		fresh = append(fresh, c...)
+	}
+	subSessions.Lock()
+	defer subSessions.Unlock()
+	have := map[string]bool{}
+	for _, x := range ss.Cands {
+		have[x.Service+"|"+x.Lang+"|"+x.ID] = true
+	}
+	n := 0
+	for _, x := range fresh {
+		if !have[x.Service+"|"+x.Lang+"|"+x.ID] {
+			ss.Cands = append(ss.Cands, x)
+			have[x.Service+"|"+x.Lang+"|"+x.ID] = true
+			n++
+		}
+	}
+	return n
+}
+
+func subOnlineFromSession(ss *subSession) map[string][]mpvSubOnline {
+	online := map[string][]mpvSubOnline{}
+	for k, c := range ss.Cands {
+		d := subLangDisplay[strings.ToLower(c.Lang)]
+		if d == "" {
+			d = c.Lang
+		}
+		note := c.Service
+		if c.HI {
+			note += " · Hearing impaired"
+		}
+		fmtExt := strings.ToUpper(strings.TrimPrefix(strings.ToLower(path.Ext(c.Name)), "."))
+		if fmtExt == "" {
+			fmtExt = "SRT"
+		}
+		online[d] = append(online[d], mpvSubOnline{Name: c.Name, Note: note, Fmt: fmtExt, ID: k})
+	}
+	return online
+}
+
+// streamSubtitlesLive keeps the player's subtitle files current while a stream is open.
+func (a *App) streamSubtitlesLive(hash, file string, langs []string, files []mpvSubFile) {
+	subs, _, note := a.autoSubtitles(hash, file)
+	var online map[string][]mpvSubOnline
+	var cands []subCand
+	if ss := getSubSession(hash); ss != nil {
+		online = subOnlineFromSession(ss)
+		cands = ss.Cands
+	}
+	dir := mpvPlayerDir()
+	_ = writeMpvSubsFileNote(dir, langs, files, online, note)
+	writeMpvSubList(dir, cands, subs)
 }

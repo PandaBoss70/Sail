@@ -61,9 +61,7 @@ func streamSwarmPeer(t *testing.T) (e *torrentEngine, hash string, idx int, data
 		t.Fatal(err)
 	}
 	peer = torrent.PeerInfo{Addr: seeder.ListenAddrs()[0], Trusted: true}
-	e.mu.Lock()
-	e.find(got.Hash).AddPeers([]torrent.PeerInfo{peer})
-	e.mu.Unlock()
+	e.AddPeers(got.Hash, []torrent.PeerInfo{peer})
 	for i, f := range got.Files {
 		if filepath.Base(f.Path) == "movie.mkv" {
 			idx = i
@@ -77,9 +75,7 @@ func TestStreamOnlyDeletesData(t *testing.T) {
 	if err := e.StreamStart(hash, idx, true); err != nil {
 		t.Fatal(err)
 	}
-	e.mu.Lock()
-	e.find(hash).AddPeers([]torrent.PeerInfo{peer})
-	e.mu.Unlock()
+	e.AddPeers(hash, []torrent.PeerInfo{peer})
 	cache := filepath.Join(state, "stream-cache", hash)
 	if _, err := os.Stat(cache); err != nil {
 		t.Fatal("cache folder missing")
@@ -128,9 +124,7 @@ func TestStreamOnlyKeep(t *testing.T) {
 	if err := e.StreamStart(hash, idx, true); err != nil {
 		t.Fatal(err)
 	}
-	e.mu.Lock()
-	e.find(hash).AddPeers([]torrent.PeerInfo{peer})
-	e.mu.Unlock()
+	e.AddPeers(hash, []torrent.PeerInfo{peer})
 	rd, _, _ := e.streamReader(hash, idx)
 	b := make(chan []byte, 1)
 	go func() { x, _ := io.ReadAll(rd); b <- x }()
@@ -206,6 +200,7 @@ func TestWatchTorrentFlow(t *testing.T) {
 	torrentPlayerAvailable = func() bool { return true }
 	closePlayer := make(chan struct{})
 	var url string
+	e.AddPeers(hash, []torrent.PeerInfo{peer})
 	startTorrentPlayer = func(u, title string, x playerExtra) (<-chan struct{}, error) { url = u; return closePlayer, nil }
 	if err := a.watchTorrent(hash, idx, true, "x"); err != nil {
 		t.Fatal(err)
@@ -213,9 +208,6 @@ func TestWatchTorrentFlow(t *testing.T) {
 	if url != "http://127.0.0.1:1/tok/torrent-stream/"+hash+"/"+strconv.Itoa(idx) {
 		t.Fatal("player url", url)
 	}
-	e.mu.Lock()
-	e.find(hash).AddPeers([]torrent.PeerInfo{peer})
-	e.mu.Unlock()
 	route := "torrent-stream/" + hash + "/" + strconv.Itoa(idx)
 	req := httptest.NewRequest("GET", "/tok/"+route, nil)
 	req.Header.Set("Range", "bytes=1000-1999")

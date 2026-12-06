@@ -10,7 +10,7 @@ import (
 )
 
 // Fifteen results come back for each language: two per language are loaded, ten per language are listed.
-func TestAutoSubtitlesListTenPerSitePerLanguage(t *testing.T) {
+func TestAutoSubtitlesListEveryResult(t *testing.T) {
 	a := testApp(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/dl/subtitles" {
@@ -34,18 +34,57 @@ func TestAutoSubtitlesListTenPerSitePerLanguage(t *testing.T) {
 	a.mu.Unlock()
 	hash := "1123456789abcdef0123456789abcdef01234567"
 	subs, n, note := a.autoSubtitles(hash, "A.Movie.2019.1080p.mkv")
-	if note != "" || n != 30 || len(subs) != 6 {
+	if note != "" || n != 45 || len(subs) != 6 {
 		t.Fatalf("subs %d total %d note %q", len(subs), n, note)
 	}
 	s := getSubSession(hash)
-	if s == nil || len(s.Cands) != 30 {
-		t.Fatal("session should list ten per language")
+	if s == nil || len(s.Cands) != 45 {
+		t.Fatal("session should list every result")
 	}
 	dir := t.TempDir()
 	writeMpvSubList(dir, s.Cands, subs)
 	raw, _ := os.ReadFile(dir + "/sail-subs.txt")
 	b := string(raw)
-	if lines := strings.Count(b, "\n"); lines != 6+24 {
+	if lines := strings.Count(b, "\n"); lines != 6+39 {
 		t.Fatalf("list lines %d", lines)
+	}
+}
+
+// SubDL answers 30 results on page 1 and 7 on page 2: both pages are read. A refresh adds only what is new.
+func TestSubDLPagesAndRefreshAppendsOnly(t *testing.T) {
+	a := testApp(t)
+	pages := 0
+	extra := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		pages++
+		n := 30
+		if r.URL.Query().Get("page") == "2" {
+			n = 7
+			if extra {
+				n = 9
+			}
+		}
+		var items []string
+		for i := 1; i <= n; i++ {
+			items = append(items, fmt.Sprintf(`{"release_name":"A.Movie.2019.p%s.v%d","lang":"EN","url":"/subtitle/p%s%d.zip"}`, r.URL.Query().Get("page"), i, r.URL.Query().Get("page"), i))
+		}
+		w.Write([]byte(`{"status":true,"subtitles":[` + strings.Join(items, ",") + `]}`))
+	}))
+	defer srv.Close()
+	oldA, oldB := subDLBase, subDLDownload
+	defer func() { subDLBase, subDLDownload = oldA, oldB }()
+	subDLBase, subDLDownload = srv.URL+"/dl", srv.URL
+	saveSubKeys(a.dir, subKeys{SubDL: "dlkey12345"})
+	hash := "2123456789abcdef0123456789abcdef01234567"
+	setSubSession(hash, &subSession{File: "A.Movie.2019.mkv"})
+	if n := a.refreshSubtitleList(hash, "A.Movie.2019.mkv", []string{"en"}); n != 37 {
+		t.Fatalf("first refresh added %d, want 37 (2 pages)", n)
+	}
+	extra = true
+	if n := a.refreshSubtitleList(hash, "A.Movie.2019.mkv", []string{"en"}); n != 2 {
+		t.Fatalf("second refresh added %d, want only the 2 new", n)
+	}
+	if got := len(getSubSession(hash).Cands); got != 39 {
+		t.Fatalf("list holds %d", got)
 	}
 }

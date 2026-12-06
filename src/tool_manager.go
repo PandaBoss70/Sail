@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -116,28 +115,12 @@ func fetchToolReleases(ctx context.Context, id string) ([]ToolRelease, error) {
 	if repo == "" {
 		return nil, errors.New("Unknown external tool")
 	}
-	req, e := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/repos/"+repo+"/releases?per_page=30", nil)
+	body, e := fetchGitHubCatalog(ctx, "tool-"+id, "https://api.github.com/repos/"+repo+"/releases?per_page=30", "Sail-Tool-Manager")
 	if e != nil {
-		return nil, e
-	}
-	req.Header.Set("User-Agent", "Sail-Tool-Manager")
-	req.Header.Set("Accept", "application/vnd.github+json")
-	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if r.URL.Scheme != "https" || r.URL.Host != "api.github.com" || len(via) > 3 {
-			return errors.New("Untrusted tool catalog redirect")
-		}
-		return nil
-	}}
-	resp, e := client.Do(req)
-	if e != nil {
-		return nil, e
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
 		return nil, errors.New("Tool release provider unavailable")
 	}
 	var raw []toolProviderRelease
-	if e = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&raw); e != nil {
+	if e = json.Unmarshal(body, &raw); e != nil {
 		return nil, e
 	}
 	return selectToolReleases(id, raw), nil

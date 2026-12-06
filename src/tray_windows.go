@@ -24,6 +24,10 @@ type trayNotifyData struct {
 }
 type trayPoint struct{ X, Y int32 }
 
+// trayMainEval runs a script in the main window's page (set while the main window lives). It backs the
+// tray's "Pause all" item, which clicks the same button the Downloads view offers.
+var trayMainEval func(script string)
+
 func attachTray(hwnd uintptr, kind string, dir string, customIcon uintptr) (func(), bool) {
 	mainWindow := kind == "main"
 	user := syscall.NewLazyDLL("user32.dll")
@@ -56,7 +60,15 @@ func attachTray(hwnd uintptr, kind string, dir string, customIcon uintptr) (func
 			}
 			return 0
 		}
+		if mainWindow {
+			if msg == 0x232 || (msg == 5 && (wp == 0 || wp == 2)) { // end of move/resize, restored, maximized
+				saveMainPlacement(h, dir)
+			}
+		}
 		if trayHidesWindow(msg, wp, kind) {
+			if mainWindow {
+				saveMainPlacement(h, dir)
+			}
 			show.Call(h, 0)
 			return 0
 		}
@@ -74,6 +86,10 @@ func attachTray(hwnd uintptr, kind string, dir string, customIcon uintptr) (func
 					exit, _ = syscall.UTF16PtrFromString(nativeText(dir, "Exit Sail and pause downloads"))
 				}
 				user.NewProc("AppendMenuW").Call(menu, 0, 1, uintptr(unsafe.Pointer(r)))
+				if mainWindow {
+					pause, _ := syscall.UTF16PtrFromString(nativeText(dir, "Pause all and hold queues"))
+					user.NewProc("AppendMenuW").Call(menu, 0, 3, uintptr(unsafe.Pointer(pause)))
+				}
 				user.NewProc("AppendMenuW").Call(menu, 0, 2, uintptr(unsafe.Pointer(exit)))
 				var pt trayPoint
 				user.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&pt)))
@@ -81,6 +97,11 @@ func attachTray(hwnd uintptr, kind string, dir string, customIcon uintptr) (func
 				choice, _, _ := user.NewProc("TrackPopupMenu").Call(menu, 0x100|2, uintptr(pt.X), uintptr(pt.Y), 0, h, 0)
 				if choice == 1 {
 					restore()
+				}
+				if choice == 3 {
+					if hook := trayMainEval; hook != nil {
+						hook(`(document.getElementById("pauseAll")||{click(){}}).click()`)
+					}
 				}
 				if choice == 2 {
 					callProc.Call(old, h, 0x10, 0, 0)

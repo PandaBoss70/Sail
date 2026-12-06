@@ -1,6 +1,7 @@
 package main
 
 import (
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,12 @@ type TorrentSettings struct {
 	KeepCache bool   // false = delete the streaming cache after watching (default)
 
 	// Network options. The zero value of every one keeps the old behaviour. They apply after Sail restarts.
-	RandomPort    bool    // pick a free port at every start instead of the fixed one
+	RandomPort    bool    // old flag, kept so older saved settings keep their meaning: same as PortMode "auto"
+	// PortMode decides the listen port. "auto" asks the system for a new port at every start, "keep" takes one
+	// free port the first time and reuses it, "fixed" uses the number in Port. An empty value means the setting
+	// was saved before PortMode existed and is read from Port and RandomPort. Port always holds the number Sail
+	// uses, so Settings can show it and the router can be pointed at it.
+	PortMode      string
 	NoPortForward bool    // do not ask the router to open the port (UPnP / NAT-PMP)
 	NoDHT         bool    // do not use the DHT
 	NoPEX         bool    // do not exchange peers with other peers
@@ -73,12 +79,49 @@ func (s TorrentSettings) clean() TorrentSettings {
 	s.CacheGB = int(clamp(int64(s.CacheGB), 0, 2000))
 	s.WatchDir = strings.TrimSpace(s.WatchDir)
 	s.MaxConns = int(clamp(int64(s.MaxConns), 0, 2000))
+	switch s.PortMode {
+	case "auto", "keep", "fixed":
+	default:
+		// Settings saved before this option existed carry only Port and RandomPort: 0 or "random" meant the
+		// system picks the port, a number meant that exact port. Both keep their old meaning.
+		if s.RandomPort || s.Port == 0 {
+			s.PortMode = "auto"
+		} else {
+			s.PortMode = "fixed"
+		}
+	}
+	if s.PortMode == "fixed" && (s.Port < 1024 || s.Port > 65535) {
+		// A port Sail cannot use must not take the rest of the settings down with it.
+		s.PortMode, s.Port = "auto", 0
+	}
+	if s.PortMode == "auto" {
+		s.Port = 0
+	}
+	s.RandomPort = s.PortMode == "auto"
 	s.SeedMinutes = int(clamp(int64(s.SeedMinutes), 0, 10_000_000))
 	if !(s.RatioLimit > 0) || s.RatioLimit > 100000 {
 		s.RatioLimit = 0
 	}
 	if !validSubLang(s.SubLang) {
 		s.SubLang = ""
+	}
+	if s.SubLang2 != "" && !validSubLang(s.SubLang2) {
+		s.SubLang2 = ""
+	}
+	if s.SubLang3 != "" && !validSubLang(s.SubLang3) {
+		s.SubLang3 = ""
+	}
+	if s.SubLang2 != "" && !validSubLang(s.SubLang2) {
+		s.SubLang2 = ""
+	}
+	if s.SubLang3 != "" && !validSubLang(s.SubLang3) {
+		s.SubLang3 = ""
+	}
+	if s.SubLang2 != "" && !validSubLang(s.SubLang2) {
+		s.SubLang2 = ""
+	}
+	if s.SubLang3 != "" && !validSubLang(s.SubLang3) {
+		s.SubLang3 = ""
 	}
 	if s.SubLang2 != "" && !validSubLang(s.SubLang2) {
 		s.SubLang2 = ""
@@ -97,10 +140,12 @@ func (s TorrentSettings) clean() TorrentSettings {
 
 // applyClientConfig sets the network options on a new client configuration.
 func (s TorrentSettings) applyClientConfig(cfg *torrent.ClientConfig) {
-	if s.Port > 0 {
+	// The listen port. "auto" leaves the choice to the system at every start. "keep" and "fixed" both use the
+	// number in Port; "keep" gets that number from Sail the first time (see ensureTorrentPort), so after that it
+	// is the same port at every start.
+	if s.PortMode != "auto" && s.Port > 0 {
 		cfg.ListenPort = s.Port
-	}
-	if s.RandomPort {
+	} else {
 		cfg.ListenPort = 0
 	}
 	cfg.NoDefaultPortForwarding = s.NoPortForward
@@ -338,4 +383,16 @@ func (a *App) torrentWatchLoop() {
 		time.Sleep(10 * time.Second)
 		a.watchFolderStep()
 	}
+}
+
+// freeTorrentPort asks the system for one free TCP port and hands it back. The "keep" mode uses it once, so Sail
+// can show a port number that stays the same at every start.
+func freeTorrentPort() int {
+	l, err := net.Listen("tcp", ":0")
+	if err != nil {
+		return 0
+	}
+	p := l.Addr().(*net.TCPAddr).Port
+	l.Close()
+	return p
 }

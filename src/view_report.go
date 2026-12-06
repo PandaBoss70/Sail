@@ -39,7 +39,9 @@ func (a *App) viewReport(w http.ResponseWriter, r *http.Request, route string) {
 		return
 	}
 	switch q.Kind {
-	case "preflight", "progress", "quality", "complete", "playlistdone", "torrentadd":
+	// Every kind that can open as its own window must be listed here, or the page's load confirmation is
+	// refused with 400 and the window shows the could-not-load page even though the page itself is fine.
+	case "preflight", "progress", "quality", "complete", "playlistdone", "torrentadd", "watch":
 	default:
 		http.Error(w, "Invalid request", 400)
 		return
