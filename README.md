@@ -29,6 +29,8 @@ Sail splits a download into several connections, keeps going after a pause or a 
 
 > **Join the Sail community on Discord:** https://discord.gg/sSReNd58fn
 
+> **Website:** https://sail-dm.vercel.app
+
 > **Beta.** Sail is still under active work. Expect rough edges, and please tell us about them. That is how it gets better.
 
 ## Why we are building it
