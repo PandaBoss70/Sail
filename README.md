@@ -16,6 +16,7 @@
 
 <p align="center">
   <a href="#download">Download</a> ·
+  <a href="https://sail-dm.vercel.app">Website</a> ·
   <a href="#browser-extension">Browser extension</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="#we-need-developers">Join us</a> ·
