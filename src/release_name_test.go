@@ -4,7 +4,7 @@ import "testing"
 
 // The names below are the ones that matter: the user's own test cases, the shapes that used to break
 // (Mad Max losing its Max, 1923 read as a year, the episode name glued to the show title, an anime
-// absolute episode).
+// absolute episode), and an adult release whose identity is site plus performers.
 func TestParseReleaseNameFields(t *testing.T) {
 	cases := []struct {
 		in                     string
@@ -64,3 +64,29 @@ func TestParseReleaseNameSearchQuery(t *testing.T) {
 	}
 }
 
+// An adult release has no movie title: the first token is the site, the numeric group is the date and
+// the rest are the performers, so the fallback query is site plus performers.
+func TestParseReleaseNameAdult(t *testing.T) {
+	r := parseReleaseName("FilthyTaboo.26.11.27.Syren.De.Mer.And.Dee.Williams.XXX.480p.MP4-XXX[XC]")
+	if !r.Adult {
+		t.Fatal("not read as an adult release")
+	}
+	if r.Site != "FilthyTaboo" {
+		t.Errorf("site %q", r.Site)
+	}
+	if r.Performers != "Syren De Mer And Dee Williams" {
+		t.Errorf("performers %q", r.Performers)
+	}
+	if r.Date != "26.11.27" {
+		t.Errorf("date %q", r.Date)
+	}
+	if r.Quality != "480p" {
+		t.Errorf("quality %q", r.Quality)
+	}
+	if r.Season != 0 || r.Episode != 0 {
+		t.Errorf("read as an episode: s=%d e=%d", r.Season, r.Episode)
+	}
+	if plain := parseReleaseName("Reacher.S04E04.720p.x264-FENIX"); plain.Adult {
+		t.Error("a series release was read as adult")
+	}
+}

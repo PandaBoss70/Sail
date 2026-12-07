@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // auxViewClosers lets Sail close an auxiliary window it opened itself. A window registers its own closer when it
@@ -11,10 +12,24 @@ import (
 // same pair. Windows are the only place a closer exists; elsewhere the map stays empty.
 var auxViewClosers sync.Map
 
+// auxViewHandles holds the native window of each auxiliary view. Closing through the window itself works even
+// when the page inside it is too busy to run the code that would close it.
+var auxViewHandles sync.Map
+
 func auxViewKey(kind, id string) string { return kind + "\x00" + id }
 
 // registerAuxViewCloser records how to close one auxiliary window. It returns the function that forgets it again,
 // so a window that closes by itself leaves nothing behind.
+// rememberAuxViewHandle records the native window of an auxiliary view, so it can be closed from the outside.
+func rememberAuxViewHandle(kind, id string, hwnd uintptr) func() {
+	if kind == "" || id == "" || hwnd == 0 {
+		return func() {}
+	}
+	key := auxViewKey(kind, id)
+	auxViewHandles.Store(key, hwnd)
+	return func() { auxViewHandles.Delete(key) }
+}
+
 func registerAuxViewCloser(kind, id string, close func()) func() {
 	if kind == "" || id == "" || close == nil {
 		return func() {}
@@ -37,6 +52,42 @@ func closeAuxView(kind, id string) bool {
 		return true
 	}
 	return false
+}
+
+// closeAuxViewsOfKind closes every open window of that kind and reports how many it closed. The player uses it so
+// the pre-player card goes away the moment playback starts, whatever the page is doing.
+func closeAuxViewsOfKind(kind string) int {
+	if kind == "" {
+		return 0
+	}
+	n, seen := 0, 0
+	prefix := kind + "\x00"
+	auxViewClosers.Range(func(k, v any) bool {
+		key, ok := k.(string)
+		if !ok || !strings.HasPrefix(key, prefix) {
+			return true
+		}
+		seen++
+		closed := false
+		if f, ok := auxViewClosers.LoadAndDelete(key); ok {
+			if close, ok := f.(func()); ok && close != nil {
+				close()
+				closed = true
+			}
+		}
+		if h, ok := auxViewHandles.LoadAndDelete(key); ok {
+			if hwnd, ok := h.(uintptr); ok && hwnd != 0 {
+				postCloseWindow(hwnd)
+				closed = true
+			}
+		}
+		if closed {
+			n++
+		}
+		return true
+	})
+	sailLogC("WINDOW", "closing every %s window: %d of %d registered closers ran", kind, n, seen)
+	return n
 }
 
 // watchWindowID is the identity of the pre-player status window: the torrent, the file being played and the name
@@ -79,4 +130,34 @@ func auxAddressParts(address string) (kind, id string) {
 		raw = un
 	}
 	return kind, raw
+}
+
+// watchCardShown is closed when the pre-player card window has actually been shown on screen. The player is launched
+// only after that: launching first meant the player asked for the video's bytes half a second before the card
+// existed, and the card then opened onto a playback that was already running.
+var watchCardShown atomic.Value // chan struct{}
+
+func resetWatchCardShown() chan struct{} {
+	ch := make(chan struct{})
+	watchCardShown.Store(ch)
+	return ch
+}
+
+func currentWatchCardShown() chan struct{} {
+	if v, ok := watchCardShown.Load().(chan struct{}); ok {
+		return v
+	}
+	return nil
+}
+
+func signalWatchCardShown() {
+	ch := currentWatchCardShown()
+	if ch == nil {
+		return
+	}
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
 }

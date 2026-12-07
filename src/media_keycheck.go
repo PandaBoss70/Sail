@@ -36,6 +36,22 @@ func checkMetaKey(ctx context.Context, service, key string) string {
 		b, code, err = metaGet(ctx, fanartBase+"/movies/tt0133093?api_key="+url.QueryEscape(key), nil, 2<<20)
 	case "omdb":
 		b, code, err = metaGet(ctx, omdbBase+"?apikey="+url.QueryEscape(key)+"&t=matrix&type=movie", nil, 1<<20)
+	case "theporndb":
+		// The account endpoint is the only one that answers for a signed-in token alone.
+		b, code, err = metaGet(ctx, tpdbBase+"/auth/user", map[string]string{"Authorization": "Bearer " + key, "Accept": "application/json"}, 1<<20)
+		switch {
+		case code == 200:
+			return keyValid
+		case code == 401:
+			return keyInvalid
+		case code == 403:
+			// A refused token answers with a short JSON message; a blocked request answers HTML.
+			if json.Valid(b) || strings.Contains(strings.ToLower(string(b)), "unauthenticated") {
+				return keyInvalid
+			}
+			return keyUnreachable
+		}
+		return keyUnreachable
 	default:
 		return keyUnreachable
 	}

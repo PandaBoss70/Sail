@@ -493,6 +493,10 @@ type jikanAnime struct {
 	} `json:"images"`
 }
 
+func jikanAdult(rating string) bool {
+	r := strings.ToLower(rating)
+	return strings.Contains(r, "rx") || strings.Contains(r, "r+") || strings.Contains(r, "hentai")
+}
 
 func jikanFill(m *mediaMeta, a *jikanAnime) {
 	if m.Plot == "" {
@@ -554,12 +558,6 @@ func anilistQuery(ctx context.Context, query string, vars map[string]interface{}
 	return json.Unmarshal(answer, out)
 }
 
-// jikanAdult reports whether a MyAnimeList rating marks a title as mature, so it never reaches the list.
-func jikanAdult(rating string) bool {
-	r := strings.ToLower(rating)
-	return strings.Contains(r, "rx") || strings.Contains(r, "r+") || strings.Contains(r, "hentai")
-}
-
 type anilistMedia struct {
 	ID    int `json:"id"`
 	Title struct {
@@ -608,7 +606,7 @@ func (p anilistProvider) Search(ctx context.Context, title string, year int) ([]
 		if a.SeasonYear > 0 {
 			y = fmt.Sprint(a.SeasonYear)
 		}
-		out = append(out, metaCandidate{Source: "anilist", ID: fmt.Sprint(a.ID), Kind: kind, Title: t, Year: y, Poster: a.CoverImage.Large, Mature: a.IsAdult})
+		out = append(out, metaCandidate{Source: "anilist", ID: fmt.Sprint(a.ID), Kind: kind, Title: t, Year: y, Poster: a.CoverImage.Large, Adult: a.IsAdult})
 	}
 	return out, nil
 }
@@ -682,7 +680,7 @@ func (jikanProvider) Search(ctx context.Context, title string, year int) ([]meta
 		if a.Year > 0 {
 			y = fmt.Sprint(a.Year)
 		}
-		out = append(out, metaCandidate{Source: "myanimelist", ID: fmt.Sprint(a.ID), Kind: kind, Title: t, Year: y, Poster: a.Images.JPG.Large, Mature: jikanAdult(a.Rating)})
+		out = append(out, metaCandidate{Source: "myanimelist", ID: fmt.Sprint(a.ID), Kind: kind, Title: t, Year: y, Poster: a.Images.JPG.Large, Adult: jikanAdult(a.Rating)})
 	}
 	return out, nil
 }

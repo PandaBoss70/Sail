@@ -9,7 +9,7 @@ func TestMetaArtURLFallsBackToPoster(t *testing.T) {
 	if got := metaArtURL(both, "bg"); got != both.Background {
 		t.Fatalf("a wide background must win, got %q", got)
 	}
-	onlyPoster := &mediaMeta{Poster: "https://images.metahub.space/poster/tt2/img"}
+	onlyPoster := &mediaMeta{Poster: "https://cdn.theporndb.net/scene/1/poster.jpg"}
 	if got := metaArtURL(onlyPoster, "bg"); got != onlyPoster.Poster {
 		t.Fatalf("poster fallback: got %q", got)
 	}
@@ -37,7 +37,7 @@ func TestMetaWantsFrameOnlyWhenNoArtwork(t *testing.T) {
 	if !a.metaWantsFrame(hash) {
 		t.Fatal("a record with no artwork wants a frame")
 	}
-	metaCacheWrite(dir, hash, &metaCacheEntry{Query: "x", Meta: &mediaMeta{Title: "X", Poster: "https://images.metahub.space/poster/tt3/img"}})
+	metaCacheWrite(dir, hash, &metaCacheEntry{Query: "x", Meta: &mediaMeta{Title: "X", Poster: "https://cdn.theporndb.net/p.jpg"}})
 	if a.metaWantsFrame(hash) {
 		t.Fatal("a poster means no frame is needed")
 	}

@@ -35,10 +35,16 @@ func (a *App) openAuxWindow(kind, id string) error {
 	if kind != "preflight" && kind != "progress" && kind != "quality" && kind != "complete" && kind != "playlistdone" && kind != "torrentadd" && kind != "watch" {
 		return errors.New("invalid window")
 	}
-	address := "http://" + a.host + "/" + a.token + "/#" + kind + "=" + url.QueryEscape(id)
+	// PathEscape, not QueryEscape: the window id is read back with url.PathUnescape in auxAddressParts, and a
+	// QueryEscape round trip turns a space into "+" so the window could never be found again to be closed.
+	address := "http://" + a.host + "/" + a.token + "/#" + kind + "=" + url.PathEscape(id)
 	// The window opens inside this process, on its own thread, like the main window. A separate program per window
 	// could stay blank on some machines.
 	dir := a.dir
+	if kind == "watch" {
+		// The player waits for this before it launches (see watchTorrentWithSub), so the card is on screen first.
+		resetWatchCardShown()
+	}
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {

@@ -2,9 +2,10 @@ package main
 
 import "strconv"
 
-// A number is never reused. A package takes the next official build number with buildSub 0; a
-// sub-number is only used between releases. The version appears in the About line, the log, the folder
-// and the ZIP name and must match everywhere.
+// Private test builds are sub-numbers of the last public GitHub release: after 0.9.0 Beta build 1 went
+// public, the private builds Ziad gets on Drive are 1.1, 1.2, ... (buildSub > 0). The one that goes public
+// next takes the next official build number (buildMajor 2, buildSub 0). A number is never reused. The
+// version appears in the About line, the log, the folder and the ZIP name and must match everywhere.
 const (
 	baseVersion = "0.10.0"
 	buildMajor  = 3

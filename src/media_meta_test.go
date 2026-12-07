@@ -43,21 +43,31 @@ func TestMetaSearchScoresAndFilters(t *testing.T) {
 	p := &fakeProvider{name: "fake", cands: []metaCandidate{
 		{Source: "fake", ID: "1", Kind: "movie", Title: "Dune", Year: "1984"},
 		{Source: "fake", ID: "2", Kind: "movie", Title: "Dune", Year: "2021"},
-		{Source: "fake", ID: "3", Kind: "movie", Title: "Dune", Year: "2021", Mature: true},
+		{Source: "fake", ID: "3", Kind: "movie", Title: "Adult Dune Parody", Year: "2021", Adult: true},
 		{Source: "fake", ID: "4", Kind: "movie", Title: "Completely Different"},
 	}}
 	down := &fakeProvider{name: "down", searchErr: errors.New("service down")}
-	got, _, _, _ := metaSearch(context.Background(), []metaProvider{down, p}, "", "Dune", 2021)
+	got, _, _, _ := metaSearch(context.Background(), []metaProvider{down, p}, "", "Dune", 2021, false)
 	if len(got) == 0 || got[0].ID != "2" {
 		t.Fatalf("best match must be the 2021 Dune, got %+v", got)
 	}
 	for _, c := range got {
-		if c.Mature {
-			t.Fatal("a mature-tagged candidate must never reach the list")
+		if c.Adult {
+			t.Fatal("adult candidate must be filtered when adultOK is false")
 		}
 		if c.ID == "4" {
 			t.Fatal("unrelated title must not score")
 		}
+	}
+	got, _, _, _ = metaSearch(context.Background(), []metaProvider{p}, "", "Dune", 2021, true)
+	found := false
+	for _, c := range got {
+		if c.ID == "3" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("adult candidate must be listed when the hidden switch is on")
 	}
 }
 
@@ -81,7 +91,7 @@ func TestMetaFetchMergeAndFallback(t *testing.T) {
 		m.addRating("IMDb", "8.5") // duplicate: must not appear twice
 		return nil
 	}}
-	m, err := metaFetch(context.Background(), []metaProvider{lead, broken, fanartish, ratings}, metaCandidate{Source: "lead", ID: "x", Kind: "movie", Title: "T"})
+	m, err := metaFetch(context.Background(), []metaProvider{lead, broken, fanartish, ratings}, metaCandidate{Source: "lead", ID: "x", Kind: "movie", Title: "T"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

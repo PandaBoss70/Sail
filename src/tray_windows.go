@@ -3,8 +3,10 @@
 package main
 
 import (
+	"os"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -104,7 +106,13 @@ func attachTray(hwnd uintptr, kind string, dir string, customIcon uintptr) (func
 					}
 				}
 				if choice == 2 {
+					// Exit from the tray: the window close starts the shutdown, and the watchdog guarantees the
+					// process is gone even if a window or the torrent engine holds on.
 					callProc.Call(old, h, 0x10, 0, 0)
+					go func() {
+						time.Sleep(8 * time.Second)
+						os.Exit(0)
+					}()
 				}
 				return 0
 			}

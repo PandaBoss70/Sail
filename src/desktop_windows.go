@@ -60,30 +60,22 @@ func runDesktop(address, dir string, hidden bool) error {
 		// The thread is left locked, so it ends with this window and takes its COM state with it.
 	}
 	title := nativeText(dir, "Sail Downloads")
-	kind := "main"
-	if strings.Contains(address, "#preflight=") {
+	// The kind decides whether this window is the program's main window or a card of its own: a card that is
+	// mistaken for the main window can never be closed from Sail and takes over the main window's placement.
+	kind := auxWindowKind(address)
+	switch kind {
+	case "preflight":
 		title = "Sail · " + nativeText(dir, "Review download")
-		kind = "preflight"
-	}
-	if strings.Contains(address, "#torrentadd=") {
+	case "torrentadd":
 		title = "Sail · " + nativeText(dir, "Add torrent")
-		kind = "torrentadd"
-	}
-	if strings.Contains(address, "#complete=") {
+	case "complete":
 		title = "Sail · " + nativeText(dir, "Download complete")
-		kind = "complete"
-	}
-	if strings.Contains(address, "#playlistdone=") {
+	case "playlistdone":
 		title = "Sail · " + nativeText(dir, "Playlist finished")
-		kind = "playlistdone"
-	}
-	if strings.Contains(address, "#progress=") {
+	case "progress":
 		title = "Sail · " + nativeText(dir, "Download progress")
-		kind = "progress"
-	}
-	if strings.Contains(address, "#quality=") {
+	case "quality":
 		title = "Sail · " + nativeText(dir, "Video ")
-		kind = "quality"
 	}
 	if kind == "quality" {
 		defer func() {
@@ -180,7 +172,14 @@ func runDesktop(address, dir string, hidden bool) error {
 	w.SetSize(bounds.MinWidth, bounds.MinHeight, webview2.HintMin)
 	hwnd := uintptr(w.Window())
 	if kind == "main" {
+		// Only the program's own window may claim this handle: every raise, every prompt and the tray menu go
+		// through it, so a card that claimed it would send all of them to the card instead.
+		if old := atomic.LoadUintptr(&mainWindowHandle); old != 0 && old != hwnd {
+			sailLogC("WINDOW", "window %d takes over the main window handle from %d", hwnd, old)
+		}
 		atomic.StoreUintptr(&mainWindowHandle, hwnd)
+	} else {
+		sailLogC("WINDOW", "%s window %d opens as a card of its own", kind, hwnd)
 	}
 	webview2.ApplyNativeFeel(w)
 	positionNativeWindow(hwnd, bounds)
@@ -206,7 +205,12 @@ func runDesktop(address, dir string, hidden bool) error {
 		// player has opened does not stay behind.
 		if k, id := auxAddressParts(address); k == kind && id != "" {
 			forget := registerAuxViewCloser(k, id, func() { w.Dispatch(func() { w.Terminate() }) })
+			forgetHandle := rememberAuxViewHandle(k, id, hwnd)
+			sailLogC("WINDOW", "%s window %q can be closed from Sail now", kind, id)
 			defer forget()
+			defer forgetHandle()
+		} else {
+			sailLogC("WINDOW", "window %d is not registered for closing: address kind %q, window kind %q", hwnd, k, kind)
 		}
 	}
 
@@ -231,6 +235,10 @@ func runDesktop(address, dir string, hidden bool) error {
 				syscall.NewLazyDLL("user32.dll").NewProc("ShowWindow").Call(hwnd, 9)
 				forceForeground(hwnd)
 				sailLogC("WINDOW", "%s window: shown (%d ms after the request)", kind, time.Since(openedAt).Milliseconds())
+				if kind == "watch" {
+					// The card is on screen: the player may start now.
+					signalWatchCardShown()
+				}
 				// The web view was created while its window was hidden, so its own child windows can stay invisible and
 				// the page does not paint for seconds. Make it visible at show time, then once more shortly after.
 				webview2.Refresh(w)
@@ -503,7 +511,9 @@ func dirFor(dir string) string {
 // its window was hidden can keep an empty drawing area (a plain white window) until the window size changes.
 func nudgeWebView(w webview2.WebView, dir, kind string, hwnd uintptr) {
 	go func() {
-		for _, d := range []time.Duration{700 * time.Millisecond, 1800 * time.Millisecond} {
+		// Later attempts matter: a window created while the player still held the foreground, or just after it
+		// closed, is the one Windows most often leaves behind the other windows.
+		for _, d := range []time.Duration{700 * time.Millisecond, 1800 * time.Millisecond, 3500 * time.Millisecond, 6000 * time.Millisecond} {
 			time.Sleep(d)
 			w.Dispatch(func() {
 				user := syscall.NewLazyDLL("user32.dll")
@@ -518,6 +528,11 @@ func nudgeWebView(w webview2.WebView, dir, kind string, hwnd uintptr) {
 				setPos.Call(hwnd, 0, uintptr(r.Left), uintptr(r.Top), width, height, flags)
 				appendWindowLog(dir, kind+" window: size nudge done ("+fmt.Sprint(width)+"x"+fmt.Sprint(height)+")")
 				forceForeground(hwnd)
+				// If Windows still refuses the foreground, the taskbar button flashes instead: the window is
+				// then impossible to miss even though it is not on top yet.
+				if fg, _, _ := user.NewProc("GetForegroundWindow").Call(); fg != hwnd {
+					flashWindow(user, hwnd)
+				}
 				logWindowState(kind, "after nudge", hwnd)
 			})
 		}
@@ -526,14 +541,39 @@ func nudgeWebView(w webview2.WebView, dir, kind string, hwnd uintptr) {
 
 var mainWindowHandle uintptr
 
+// mainWindow is the handle of the Sail window, or 0 before it exists. The player tab hangs its stage window here.
+func mainWindow() uintptr { return atomic.LoadUintptr(&mainWindowHandle) }
+
 // raiseMainWindow shows the main window (restoring it from the tray or the taskbar) and brings it to the front.
+// evalInMain runs a script in the main window's page, from any goroutine. It is how the player's close tells the
+// page to show the Keep or Delete question instead of leaving it behind whatever tab was open.
+func evalInMain(script string) {
+	if f := trayMainEval; f != nil {
+		f(script)
+	}
+}
+
 func raiseMainWindow() {
 	h := atomic.LoadUintptr(&mainWindowHandle)
 	if h == 0 {
 		return
 	}
-	syscall.NewLazyDLL("user32.dll").NewProc("ShowWindow").Call(h, 9)
-	forceForeground(h)
+	// This runs when the player closes on a stream-only file, and the Keep or Delete question is shown in this
+	// window. A single raise is not enough there: the player's own window is still the foreground window at that
+	// moment, so Windows refuses the first attempts. It is retried while the player exits, and if Windows still
+	// refuses, the taskbar button flashes so the window cannot be missed.
+	user := syscall.NewLazyDLL("user32.dll")
+	steps := []time.Duration{0, 400 * time.Millisecond, 1200 * time.Millisecond, 2500 * time.Millisecond}
+	for i, d := range steps {
+		if d > 0 {
+			time.Sleep(d)
+		}
+		user.NewProc("ShowWindow").Call(h, 9) // SW_RESTORE
+		forceForeground(h)
+		if fg, _, _ := user.NewProc("GetForegroundWindow").Call(); fg != h && i == len(steps)-1 {
+			flashWindow(user, h)
+		}
+	}
 }
 
 // applyWindowColors gives every Sail window a dark title bar and border in the Sail colours instead of the system
@@ -548,4 +588,20 @@ func applyWindowColors(hwnd uintptr) {
 	set(35, 0x00201810) // title bar: navy (0x00BBGGRR)
 	set(34, 0x00706B1F) // border: teal
 	set(36, 0x00F1F4E8) // title text
+}
+
+// flashWindow makes a window's taskbar button flash until it is activated. It is the fallback for a window that
+// Windows will not let a background process raise.
+func flashWindow(user *syscall.LazyDLL, hwnd uintptr) {
+	var fwi struct {
+		Size     uint32
+		Hwnd     uintptr
+		Flags    uint32
+		Count    uint32
+		Timeout  uint32
+	}
+	fwi.Size = uint32(unsafe.Sizeof(fwi))
+	fwi.Hwnd = hwnd
+	fwi.Flags = 0x00000002 | 0x0000000C // FLASHW_TRAY | FLASHW_TIMERNOFG
+	user.NewProc("FlashWindowEx").Call(uintptr(unsafe.Pointer(&fwi)))
 }

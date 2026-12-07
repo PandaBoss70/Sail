@@ -1,7 +1,7 @@
 package main
 
 // mpvSkinLua is the Sail player skin (OSD replacement). It is written next to the player controls every
-// time the player starts. The design follows the "Sail Player - Desktop UI concept" export exactly.
+// time the player starts. The design follows Ziad's "Sail Player - Desktop UI concept" export exactly.
 const mpvSkinLua = `-- Sail player skin (replaces the built-in mpv OSC). Built to the Sail Player
 -- design export: navy #0B1220, panel #0D1421, mint #3DE8B4, text #E8EEF5,
 -- muted #8FA0B5, Inter, design space 1000x562.
@@ -342,7 +342,7 @@ local function audio_tracks()
       local name = t.title or (t.lang and t.lang:upper()) or ("Track " .. t.id)
       local sub = t.codec or "audio"
       local ch = t["demux-channels"]
-      if ch then sub = sub .. " · " .. ch end
+      if ch then sub = sub .. "    " .. ch end
       out[#out + 1] = {id = t.id, name = name, sub = sub, sel = t.selected}
     end
   end
@@ -525,7 +525,7 @@ local function panel_subs()
   rect(c3x - 1, y0 + 14 * s, c3x, y1 - 14 * s, fill("FFFFFF", 0xEB))
   local lang = state.user_langs[state.sub_sel_lang] or ""
   header(c1x + 14 * s, y0 + pad + 10 * s, "Languages")
-  header(c2x + 20 * s, y0 + pad + 10 * s, state.sub_sel_group == "lang" and lang ~= "" and ("Variants · " .. lang) or "Variants")
+  header(c2x + 20 * s, y0 + pad + 10 * s, state.sub_sel_group == "lang" and lang ~= "" and ("Variants    " .. lang) or "Variants")
   header(c3x + 20 * s, y0 + pad + 10 * s, "Settings")
   -- close button
   local kx, ky = x1 - 24 * s, y0 + 22 * s
@@ -1082,7 +1082,7 @@ local function render_impl()
     if enabled then
       local cw, th_h, pad = 300 * s, 158 * s, 10 * s
       local idx = which == "prev" and pn.prev_idx or pn.next_idx
-      local label = ((which == "prev") and "Previous" or "Next") .. " · " .. idx .. " of " .. pn.count
+      local label = ((which == "prev") and "Previous" or "Next") .. "    " .. idx .. " of " .. pn.count
       local fname = which == "prev" and pn.prev_name or pn.next_name
       local ep = which == "prev" and pn.prev_ep or pn.next_ep
       local plot = which == "prev" and pn.prev_plot or pn.next_plot
@@ -1112,12 +1112,12 @@ local function render_impl()
       vgrad_r(tx0, ty0, tx1, ty1, 12 * s, "332014", {{0, 200}, {1, 0}}, math.ceil((ty1 - ty0) / 2))
       rrect_o(tx0, ty0, tx1, ty1, 12 * s, 2 * s, fill(C.panel, 0x08))
       text(tx0 + 4 * s, ty1 + 10 * s, 12 * s, txc(C.muted), label, 7, "\fsp1")
-      if #fname > maxc then fname = fname:sub(1, maxc - 1) .. "…" end
+      if #fname > maxc then fname = fname:sub(1, maxc - 1) .. "   " end
       text(tx0 + 4 * s, ty1 + 10 * s + 22 * s, 15 * s, txc(C.text), fname, 7)
       local ey = ty1 + 10 * s + 22 * s + 20 * s
       if ep ~= "" then
         local ept = ep
-        if #ept > maxc then ept = ept:sub(1, maxc - 1) .. "…" end
+        if #ept > maxc then ept = ept:sub(1, maxc - 1) .. "   " end
         text(tx0 + 4 * s, ey, 13 * s, txc(C.mint), ept, 7)
         ey = ey + 20 * s
       end
@@ -1198,9 +1198,14 @@ end
 local function try_hide()
   hide_timer = nil
   if not state.visible or state.locked or state.demo then return end
+  mp.msg.info("hide check: visible=" .. tostring(state.visible) .. " hover=" .. tostring(state.hover_id)
+    .. " idle=" .. string.format("%.1f", mp.get_time() - (state.last_move or 0))
+    .. " sinceShow=" .. string.format("%.1f", mp.get_time() - (state.last_show or 0)))
   if mp.get_property_bool("pause", false) then return end        -- stay up while paused
   if state.vol_drag or state.seek_drag or state.speed_drag then return end -- stay up while a control is used
-  if state.hover_id then return end                               -- stay up while the mouse is over a control
+  -- Stay up while the mouse is over a control, but only while the mouse is actually moving. A pointer left
+  -- resting on a control used to keep the whole layout on screen for ever.
+  if state.hover_id and (mp.get_time() - (state.last_move or 0)) < state.hide_after then return end
   if state.menu or state.preview then return end
   state.visible = false
   set_cursor(false)
@@ -1221,11 +1226,15 @@ local function show(permanent)
   render()
   arm_hide()
 end
--- safety net: if the deadline was dropped (drag released, menu closed, playback resumed) arm it again
-mp.add_periodic_timer(1, function()
+-- safety net. A timer that was dropped, or a deadline that passed while the timer object was still around, used
+-- to leave the controls on screen for ever; this checks the deadline itself and hides, whatever the timer did.
+mp.add_periodic_timer(0.5, function()
   if not state.visible or state.locked or state.demo then return end
-  if hide_timer then return end
-  arm_hide()
+  if state.vol_drag or state.seek_drag or state.speed_drag or state.menu or state.preview then return end
+  if mp.get_property_bool("pause", false) then return end
+  if mp.get_time() - (state.last_show or 0) < state.hide_after then return end
+  if hide_timer then pcall(function() hide_timer:kill() end); hide_timer = nil end
+  try_hide()
 end)
 -- Sail reads this file to tell a paused player from a stalled download when it writes its stall line.
 local function write_player_state()
@@ -1280,10 +1289,14 @@ local hit_at
 mp.observe_property("mouse-pos", "native", function(_, m)
   if not m then return end
   if state.demo then return end
-  local moved = state.mouse.x ~= (m.x or -1) or state.mouse.y ~= (m.y or -1)
+  -- A mouse that sits still can still report positions that differ by a pixel, especially while the video is
+  -- being drawn under it. Counting that as movement kept resetting the hide clock, so only a real move counts.
+  local dx, dy = math.abs((m.x or -1) - state.mouse.x), math.abs((m.y or -1) - state.mouse.y)
+  local moved = dx >= 3 or dy >= 3
   state.mouse.x, state.mouse.y = m.x or -1, m.y or -1
   if state.locked then render() return end
   if moved then
+    state.last_move = mp.get_time()
     if not state.visible then show() else state.last_show = mp.get_time(); arm_hide() end
   end
   local id = state.visible and hit_at(state.mouse.x, state.mouse.y) or nil
@@ -1347,13 +1360,10 @@ end
 local function do_skip(dir)
   local now = mp.get_time()
   local sk = state.skip
-  if dir ~= sk.dir or (now - sk.last) > SKIP_WINDOW then
-    sk.streak = 0
-    sk.step = SKIP_BASE
-  else
-    sk.streak = sk.streak + 1
-    if sk.streak % 3 == 0 then sk.step = sk.step + 5 end
-  end
+  -- One press is one step of the advertised amount, always. Presses used to add up and grow the step, so the
+  -- number on screen and the distance moved could disagree; holding the button still repeats the step.
+  sk.streak = 0
+  sk.step = SKIP_BASE
   sk.dir = dir
   sk.last = now
   local cur = propn("time-pos", 0)
@@ -1731,6 +1741,15 @@ mp.register_script_message("sail-online-subs", function(json)
   local t = parsejson(json)
   if type(t) == "table" then state.online = t end
   if state.visible then render() end
+end)
+-- A seek that came from outside the skin (the player script's skip message, a key bound elsewhere) shows the same
+-- flash the mouse and the buttons do, so every way of seeking looks the same on screen.
+mp.register_script_message("sail-seek-flash", function(sec)
+  local d = tonumber(sec) or 0
+  if d == 0 then return end
+  state.flash = {text = (d > 0 and "+" or "") .. string.format("%g", d) .. "s", tend = mp.get_time() + 1.2}
+  show(false)
+  mp.add_timeout(1.3, function() if state.visible then render() end end)
 end)
 mp.register_script_message("sail-osc-show", function() if not state.locked then show(false) end end)
 mp.register_script_message("sail-osc-hide", hide)

@@ -37,7 +37,7 @@ async function act(item,t){
  try{
  if(item==='Export .torrent file'){const r=await call('export',{Hash:t.hash});const bin=atob(r.torrentB64),u=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([u],{type:'application/x-bittorrent'}));a.download=(r.name||'torrent').replace(/[\\/:*?"<>|]/g,'_')+'.torrent';document.body.append(a);a.click();a.remove();return}
  if(item==='Edit trackers'){openTrackerEditor(t);return}
- if(item==='Watch now'){await playerDownloadNote();await watchWithStatus(t.hash,bigVideo(t.files),t.name,document.body,async()=>{await call('watch',{Hash:t.hash,File:bigVideo(t.files),Temp:false,Name:t.name})});refresh();return}
+ if(item==='Watch now'){await playerDownloadNote();await watchInWindow(t.hash,bigVideo(t.files),t.name,document.body,async()=>{await call('watch',{Hash:t.hash,File:bigVideo(t.files),Temp:false,Name:t.name})});refresh();return}
  if(['Top','Up','Down','Bottom'].includes(item)){await call('move',{Hash:t.hash,How:item.toLowerCase()});refresh();return}
  if(item==='Force reannounce'){await call('reannounce',{Hash:t.hash});toast(T('Contacting trackers again'));refresh();return}
  if(item==='Set location'){openLocation(t);return}
@@ -64,23 +64,38 @@ function menu(x,y,t){const m=el('trMenu');m.replaceChildren(menuList(MENU,t,true
  m.style.left=Math.min(x,innerWidth-240)+'px';m.style.top=Math.max(8,Math.min(y,innerHeight-m.offsetHeight-8))+'px';
  m.classList.toggle('flip',x>innerWidth-520)}
 const kv=(a,b)=>{const r=h('div','tr-kv');r.append(h('span','',T(a)),h('b','',b));return r};
+// The piece map's written percentage: one decimal below 1%, whole numbers above it.
+const fmtPct=p=>{const v=p*100;return (v>0&&v<1?v.toFixed(1):Math.round(v))+'%'};
+// Tables live in the same scrolling box as the torrent list, so a long path or client name can never paint outside
+// the window.
+const wrapTbl=tb=>{const w=h('div','download-table-wrap');w.append(tb);return w};
 const flag=c=>{const f=h('span','tr-flag');let nm=c;if(c){try{nm=new Intl.DisplayNames([document.documentElement.lang||'en'],{type:'region'}).of(c)}catch{}}f.title=c?nm:'';if(c&&/^[A-Za-z]{2}$/.test(c)&&!window.SAIL_TORRENT_SAMPLE){const i=document.createElement('img');i.src='flag?c='+c.toLowerCase();i.alt=c;i.width=20;i.height=15;i.onerror=()=>{i.remove();f.textContent=c};f.append(i)}else if(c)f.textContent=c;else f.append(ic('globe',13));return f};
 
 function renderDetails(){const d=el('trDetails');d.replaceChildren();const t=list.find(x=>x.hash===sel);
  const tabs=h('div','tr-tabs');for(const[k,l]of[['general','General'],['files','Files'],['peers','Peers'],['trackers','Trackers'],['speed','Speed']]){const b=h('button',k===pane?'on':'',T(l));b.onclick=()=>{pane=k;renderDetails()};tabs.append(b)}d.append(tabs);
  if(!t){d.append(h('p','meta',T('Select a torrent to see its details.')));return}
  const box=h('div','tr-pane');
- if(pane==='general'){const pc=h('div','tr-pieces');for(let i=0;i<120;i++){const s=h('i');if(i/120<t.progress)s.className='ok';pc.append(s)}box.append(pc);
+ if(pane==='general'){
+  // The piece map: 120 segments, each one turning the accent colour as that part of the file completes. It sits in a
+  // bordered bar with the percentage written beside it, so it reads as progress instead of as a striped strip.
+  const wrap=h('div','tr-piecewrap'),pc=h('div','tr-pieces');
+  for(let i=0;i<120;i++){const s=h('i');if(i/120<t.progress)s.className='ok';pc.append(s)}
+  wrap.append(pc,h('span','tr-pct',fmtPct(t.progress)));box.append(wrap);
+  // One grid of four columns, label value label value, so both halves share a row and their rule lines line up. A
+  // label never wraps and a long value truncates with an ellipsis, the whole value in its tooltip.
+  const rows=[['Downloaded',fmt(t.size*t.progress)],['Uploaded',fmt(t.uploaded)],['Ratio',(t.uploaded/Math.max(1,t.size*t.progress)).toFixed(2)],['Availability',t.availability.toFixed(2)],['Time remaining',eta(t.eta)],['Active time',eta(t.active)],['Save folder',t.dir],['Info hash',t.hash],['Pieces',t.pieces],['Created by',t.creator||'-'],['Comment',t.comment||'-']];
   const g=h('div','tr-grid');
-  for(const[a,b]of[['Downloaded',fmt(t.size*t.progress)],['Uploaded',fmt(t.uploaded)],['Ratio',(t.uploaded/Math.max(1,t.size*t.progress)).toFixed(2)],['Availability',t.availability.toFixed(2)],['Time remaining',eta(t.eta)],['Active time',eta(t.active)],['Save folder',t.dir],['Info hash',t.hash],['Pieces',t.pieces],['Created by',t.creator||'-'],['Comment',t.comment||'-']])g.append(kv(a,b));box.append(g)}
+  const cell=p=>{const k=h('div','tr-k',T(p[0])),v=h('div','tr-v',String(p[1]));v.title=String(p[1]);return[k,v]};
+  for(let i=0;i<rows.length;i+=2){const[k1,v1]=cell(rows[i]);g.append(k1,v1);const p2=rows[i+1];if(p2){const[k2,v2]=cell(p2);g.append(k2,v2)}else{g.append(h('div','tr-k'),h('div','tr-v'))}}
+  box.append(g)}
  if(pane==='files'){const tb=h('table','tr-t');const hd=h('tr');for(const x of['Name','Size','Progress','Priority','Status'])hd.append(h('th','',T(x)));tb.append(hd);
-  for(const f of t.files){const r=h('tr');const n=h('td','tr-name');const w=h('div','tr-nm');w.append(ic(/\.(mkv|mp4|avi|webm)$/i.test(f.path)?'video':'file'),h('span','',f.path));n.title=f.path;n.append(w);r.append(n,h('td','num',fmt(f.size)),h('td','num',Math.round(f.progress*100)+'%'),h('td','',T(f.priority==='skip'?'Skip':f.priority==='high'?'High':'Normal')));const sc=h('td','tr-filechk');if(t.status==='checking'){const pct=Math.round((f.check||0)*100);const bar=h('div','tr-bar');const fi=h('i');fi.style.width=pct+'%';bar.append(fi);sc.append(h('span','',T('Checking files')),h('div','tr-chkrow'));sc.lastChild.append(bar,h('span','',pct+'%'))}r.append(sc);tb.append(r)}box.append(tb)}
+  for(const f of t.files){const r=h('tr');const n=h('td','tr-name');const w=h('div','tr-nm');w.append(ic(/\.(mkv|mp4|avi|webm)$/i.test(f.path)?'video':'file'),h('span','',f.path));n.title=f.path;n.append(w);r.append(n,h('td','num',fmt(f.size)),h('td','num',Math.round(f.progress*100)+'%'),h('td','',T(f.priority==='skip'?'Skip':f.priority==='high'?'High':'Normal')));const sc=h('td','tr-filechk');if(t.status==='checking'){const pct=Math.round((f.check||0)*100);const bar=h('div','tr-bar');const fi=h('i');fi.style.width=pct+'%';bar.append(fi);sc.append(h('span','',T('Checking files')),h('div','tr-chkrow'));sc.lastChild.append(bar,h('span','',pct+'%'))}r.append(sc);tb.append(r)}box.append(wrapTbl(tb))}
  if(pane==='peers'){const tb=h('table','tr-t');const hd=h('tr');for(const x of['Country','IP','Client','Progress','Down','Up'])hd.append(h('th','',T(x)));tb.append(hd);
-  for(const p of t.peerList){const r=h('tr');const c=h('td');c.append(flag(p.cc));r.append(c);const ip=h('td','code',p.ip+':'+p.port);ip.dir='ltr';r.append(ip,h('td','',p.client),h('td','num',Math.round(p.progress*100)+'%'),h('td','num',rate(p.down)),h('td','num',rate(p.up)));tb.append(r)}box.append(tb);
+  for(const p of t.peerList){const r=h('tr');const c=h('td');c.append(flag(p.cc));r.append(c);const ip=h('td','code',p.ip+':'+p.port);ip.dir='ltr';r.append(ip,h('td','',p.client),h('td','num',Math.round(p.progress*100)+'%'),h('td','num',rate(p.down)),h('td','num',rate(p.up)));tb.append(r)}box.append(wrapTbl(tb));
   box.append(h('p','meta',T('Peers see your IP address. A VPN can help if you want to hide it.')))}
  if(pane==='trackers'){const tb=h('table','tr-t tr-trk-table');const hd=h('tr');for(const x of['Tracker','Status','Seeds','Peers','Leechers','Message'])hd.append(h('th','',T(x)));tb.append(hd);
   for(const k of t.trackers){const r=h('tr');const u=h('td','code tr-trk-url',k.url);u.dir='ltr';u.title=k.url;const sc=h('td','tr-st '+(k.ok?'ok':'bad'));sc.append(ic(k.message==='Checking'?'clock':k.ok?'check':'alert',15),h('span','',T(k.message==='Checking'?'Checking':k.ok?'Working':'Not working')));
-   r.append(u,sc,h('td','num',k.seeds<0?'-':String(k.seeds)),h('td','num',k.peers<0?'-':String(k.peers)),h('td','num',k.leechers<0?'-':String(k.leechers)),(()=>{const m=h('td','tr-trk-msg',k.message?T(k.message):'-');if(k.detail)m.title=k.detail;return m})());tb.append(r)}box.append(tb)}
+   r.append(u,sc,h('td','num',k.seeds<0?'-':String(k.seeds)),h('td','num',k.peers<0?'-':String(k.peers)),h('td','num',k.leechers<0?'-':String(k.leechers)),(()=>{const m=h('td','tr-trk-msg',k.message?T(k.message):'-');if(k.detail)m.title=k.detail;return m})());tb.append(r)}box.append(wrapTbl(tb))}
  if(pane==='speed'){const H=hist[t.hash]||[];const W=720,Ht=150;const mx=Math.max(1,...H.map(p=>Math.max(p[0],p[1])));
   const pts=i=>H.map((p,j)=>(j*W/Math.max(1,H.length-1)).toFixed(1)+','+(Ht-4-(Ht-12)*p[i]/mx).toFixed(1)).join(' ');
   const g=h('div','tr-graph');g.innerHTML='<svg viewBox="0 0 '+W+' '+Ht+'" preserveAspectRatio="none" width="100%" height="'+Ht+'"><line x1="0" x2="'+W+'" y1="'+(Ht/2)+'" y2="'+(Ht/2)+'" class="gl"/><polyline points="'+pts(0)+'" class="gd"/><polyline points="'+pts(1)+'" class="gu"/></svg>';
@@ -164,15 +179,15 @@ function drawMetaRows(rows,files,poster){
 function metaPickDialog(hash,name,box,r){
  const d=el('trLocDialog'),b=el('trLocBody');b.replaceChildren();
  b.append(h('h2','',T('Pick the right title')),h('p','tr-title',name));
- const inp=h('input');inp.dir='auto';inp.placeholder=T('Search titles...');inp.value=(r.meta&&r.meta.title)||name;
+ const inp=h('input');inp.dir='auto';inp.placeholder=T('Search titles...');inp.value=(r.query)||(r.meta&&r.meta.title)||name;
  const list=h('div','tr-meta-cands');
- const show=(cs)=>{list.replaceChildren();if(!cs.length){list.append(h('p','meta',T('No match found')));return}
+ const show=(cs,off)=>{list.replaceChildren();if(!cs.length){list.append(h('p','meta',T('No match found')));return}
   for(const c of cs){const bt=h('button','tr-meta-cand');
    if(c.poster){const img=document.createElement('img');img.alt='';img.loading='lazy';img.src=metaImg(c.poster);bt.append(img)}
    const tx=h('div');tx.append(h('b','',c.title+(c.year?' ('+c.year+')':'')),h('span','meta',c.source+' · '+(c.kind==='movie'?T('Movie'):T('Series'))));bt.append(tx);
    bt.onclick=async()=>{bt.disabled=true;try{const rr=await call('meta-pick',{Hash:hash,Name:name,Candidate:c});d.close();drawMeta(box,hash,name,rr)}catch(e){toast(SailLocale.errorText(e.message),true);bt.disabled=false}};
    list.append(bt)}};
- const go=async()=>{list.replaceChildren(h('p','meta',T('Looking up the title...')));try{const rr=await call('meta-search',{Query:inp.value.trim(),Hash:hash});show(rr.candidates||[])}catch(e){list.replaceChildren(h('p','meta',SailLocale.errorText(e.message)))}};
+ const go=async()=>{list.replaceChildren(h('p','meta',T('Looking up the title...')));try{const rr=await call('meta-search',{Query:inp.value.trim(),Hash:hash});show(rr.candidates||[],rr.adultoff)}catch(e){list.replaceChildren(h('p','meta',SailLocale.errorText(e.message)))}};
  inp.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go()}};
  const a=h('div','actions');const sb=h('button','primary',T('Search'));sb.onclick=go;const cx=h('button','',T('Cancel'));cx.onclick=()=>d.close();a.append(sb,cx);
  b.append(inp,list,a);d.showModal();go();
@@ -246,8 +261,8 @@ window.torrentsOpenAdd=function(info){add=info;let d=el('trAddDialog');let b=el(
 
  const a=h('div','actions');const go=h('button','primary',T('Download'));const vi=bigVideo(info.files);const w=h('button','',T('Watch now'));w.disabled=vi<0;const so=h('button','',T('Stream only (not saved)'));so.disabled=vi<0;const x=h('button','',T('Cancel'));x.onclick=()=>d.close();
  let ok=false;d.addEventListener('close',()=>{if(!ok)call('remove',{Hash:info.hash}).catch(()=>{})},{once:true});go.onclick=()=>{ok=true;d.close();call('add-confirm',{Hash:info.hash,Files:info.files,Dir:inp.value,Name:info.name,Sub:chk['Create a subfolder'].checked,Paused:sm.value==='paused',Force:sm.value==='force',Seq:chk['Download in order (good for watching)'].checked,Keep:chk['Keep the .torrent file'].checked,Cat:ci.value.trim(),Down:Math.max(0,parseInt(di.value)||0),Up:Math.max(0,parseInt(ui.value)||0),At:si.value?Math.floor(new Date(si.value).getTime()/1000):0}).then(refresh).catch(()=>{})};const conf=()=>call('add-confirm',{Hash:info.hash,Files:info.files,Dir:inp.value,Name:info.name,Sub:chk['Create a subfolder'].checked,Paused:false,Seq:true,Keep:chk['Keep the .torrent file'].checked,Cat:ci.value.trim(),Down:Math.max(0,parseInt(di.value)||0),Up:Math.max(0,parseInt(ui.value)||0),At:0});
- w.onclick=async()=>{w.disabled=so.disabled=go.disabled=true;try{ok=true;await conf();await playerDownloadNote();await watchWithStatus(info.hash,vi,info.name,b,async()=>{await call('watch',{Hash:info.hash,File:vi,Temp:false,Name:info.name,...await subPart()})});d.close();refresh()}catch(e){ok=true;toast(SailLocale.errorText(e.message),true);d.close();refresh()}};
- so.onclick=async()=>{w.disabled=so.disabled=go.disabled=true;try{await playerDownloadNote();await watchWithStatus(info.hash,vi,info.name,b,async()=>{await call('watch',{Hash:info.hash,File:vi,Temp:true,Name:info.name,...await subPart()})});ok=true;d.close();refresh()}catch(e){toast(SailLocale.errorText(e.message),true);w.disabled=so.disabled=go.disabled=false}};
+ w.onclick=async()=>{w.disabled=so.disabled=go.disabled=true;try{ok=true;await conf();await playerDownloadNote();await watchInWindow(info.hash,vi,info.name,b,async()=>{await call('watch',{Hash:info.hash,File:vi,Temp:false,Name:info.name,...await subPart()})});d.close();refresh()}catch(e){ok=true;toast(SailLocale.errorText(e.message),true);d.close();refresh()}};
+ so.onclick=async()=>{w.disabled=so.disabled=go.disabled=true;try{await playerDownloadNote();await watchInWindow(info.hash,vi,info.name,b,async()=>{await call('watch',{Hash:info.hash,File:vi,Temp:true,Name:info.name,...await subPart()})});ok=true;d.close();refresh()}catch(e){toast(SailLocale.errorText(e.message),true);w.disabled=so.disabled=go.disabled=false}};
  a.append(go,w,so,x);b.append(a);
  const seen=window.state&&state.state&&state.state.TorrentNoticeSeen;if(!seen){b.append(h('p','meta',T('Torrent downloads share your IP address with other peers. A VPN can help.')));d.addEventListener('close',()=>{if(ok)api('torrent-notice',{}).catch(()=>{})},{once:true})}d.showModal()};
 function watchStatus(name,host,hash){
@@ -276,9 +291,11 @@ function watchTicker(hash,fileIdx,ws){
  const tm=setInterval(tick,1000);tick();
  return ()=>{alive=false;clearInterval(tm)};
 }
-// The pre-player status is its own window: it opens at once, sits above everything, carries the title's wide
-// backdrop, and closes when the player opens. The inline card is only used when no window can open at all.
-async function watchWithStatus(hash,fileIdx,name,host,fn){
+// The player is a tab inside Sail. Two tabs: one that carries the build-2 card while the video is prepared, and one
+// that holds the player itself. The card tab closes the moment playback starts.
+// The card is a window of its own, and the player is a window of its own: build 2's arrangement, which is
+// what the user asked for.
+async function watchInWindow(hash,fileIdx,name,host,fn){
  let windowed=false;
  try{const r=await call('watch-window',{Hash:hash,File:fileIdx,Name:name});windowed=!!(r&&r.window)}catch(e){windowed=false}
  let ws=null,stop=null;
@@ -287,7 +304,8 @@ async function watchWithStatus(hash,fileIdx,name,host,fn){
  finally{
   if(stop)stop();
   if(ws)ws.close();
-  else if(windowed)setTimeout(()=>{call('watch-window',{Hash:hash,File:fileIdx,Name:name,Close:true}).catch(()=>{})},600);
+  // A windowed card is not closed here, and the card never closes itself. Sail closes it when the player reports
+  // that the video is really playing; until then the card stays up with its loading state.
  }
 }
 function init(){
@@ -295,6 +313,9 @@ function init(){
   // The status window's own page: the card fills it, and the wide backdrop of the title fills the card.
   (async()=>{
    document.body.classList.add('auxwatch');
+   // The card never closes itself. It used to ask Sail whether the player was up and close on that answer, and
+   // because the player was already running when the page loaded, the card closed 375 ms after it appeared: that
+   // was the flash. Only Sail closes a card, and only when the player reports that the video is really playing.
    const parts=String(auxID||'').split('|');
    const hash=parts[0]||'';const idx=parseInt(parts[1],10);const name=parts.slice(2).join('|');
    const ws=watchStatus(name,document.body,hash);

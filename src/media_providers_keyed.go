@@ -64,7 +64,7 @@ func (p tmdbProvider) Search(ctx context.Context, title string, year int) ([]met
 		default:
 			continue
 		}
-		out = append(out, metaCandidate{Source: "tmdb", ID: kind + ":" + fmt.Sprint(x.ID), Kind: kind, Title: t, Year: yearOf(d), Poster: tmdbPoster(x.Poster), Mature: x.Adult})
+		out = append(out, metaCandidate{Source: "tmdb", ID: kind + ":" + fmt.Sprint(x.ID), Kind: kind, Title: t, Year: yearOf(d), Poster: tmdbPoster(x.Poster), Adult: x.Adult})
 	}
 	return out, nil
 }
@@ -101,7 +101,8 @@ func (p tmdbProvider) Meta(ctx context.Context, c metaCandidate, m *mediaMeta) e
 		Poster   string  `json:"poster_path"`
 		Backdrop string  `json:"backdrop_path"`
 		Vote     float64 `json:"vote_average"`
-			IMDbID   string  `json:"imdb_id"`
+		Adult    bool    `json:"adult"`
+		IMDbID   string  `json:"imdb_id"`
 		Seasons  []struct {
 			Number int `json:"season_number"`
 		} `json:"seasons"`
@@ -149,6 +150,9 @@ func (p tmdbProvider) Meta(ctx context.Context, c metaCandidate, m *mediaMeta) e
 	}
 	if r.Vote > 0 {
 		m.addRating("TMDb", fmt.Sprintf("%.1f", r.Vote))
+	}
+	if r.Adult {
+		m.Adult = true
 	}
 	// episodes, one call per season (ordinary shows have a handful)
 	if kind == "tv" && len(m.Episodes) == 0 {

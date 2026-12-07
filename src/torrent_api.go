@@ -90,6 +90,9 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		Query                                 string
 		Candidate                             metaCandidate
 		Close                                 bool
+		Action2                               string
+		X, Y, W, H                            int
+		Show                                  bool
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<20)
 	if json.NewDecoder(r.Body).Decode(&q) != nil {
@@ -141,9 +144,9 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 			out[sv] = k.get(sv) != ""
 		}
 		a.mu.Lock()
-		on := !a.state.NoMetaLookup
+		on, adult := !a.state.NoMetaLookup, a.state.MetaAdult
 		a.mu.Unlock()
-		jsonOut(w, map[string]interface{}{"saved": out, "on": on})
+		jsonOut(w, map[string]interface{}{"saved": out, "on": on, "adult": adult})
 	case "meta-key-check":
 		key := strings.TrimSpace(q.Key)
 		if !metaKeyOK(q.Service, key) || !validMetaService(q.Service) {
@@ -195,8 +198,37 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		jsonOut(w, map[string]bool{"window": true})
+	case "player-alive":
+		// The card page asks this once it is open: when the player is up the card closes itself, which works even
+		// when the window-close message is missed.
+		jsonOut(w, map[string]bool{"playing": playerRunning.Load()})
+	case "meta-adult":
+		// Turning the setting on is locked behind the owner's password; turning it off never is, so it
+		// can always be shut. On is stored with a signature from this install's lock, so the switch
+		// cannot be turned on by editing the settings file or by copying it from another computer.
+		if q.On && !adultLockCheck(a.dir, q.Pass) {
+			http.Error(w, "Invalid password", 403)
+			return
+		}
+		oldOn, oldSig := a.state.MetaAdult, a.state.MetaAdultSig
+		if q.On {
+			sig := adultSig(a.dir)
+			if sig == "" {
+				http.Error(w, "The password record is missing", 500)
+				return
+			}
+			a.state.MetaAdult, a.state.MetaAdultSig = true, sig
+		} else {
+			a.state.MetaAdult, a.state.MetaAdultSig = false, ""
+		}
+		if e := a.save(); e != nil {
+			a.state.MetaAdult, a.state.MetaAdultSig = oldOn, oldSig
+			http.Error(w, e.Error(), 500)
+			return
+		}
+		jsonOut(w, map[string]bool{"ok": true})
 	case "meta-lookup":
-		e := a.metaLookup(q.Hash, q.Name)
+		e := a.metaLookup(q.Hash, q.Name, a.metaAdultOK())
 		if e == nil {
 			jsonOut(w, map[string]interface{}{"off": true})
 			return
@@ -211,22 +243,29 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, map[string]interface{}{"found": false, "reason": e.Reason})
 			return
 		}
-		jsonOut(w, map[string]interface{}{"found": true, "candidate": e.Candidate, "meta": e.Meta, "files": a.metaFilesFor(q.Hash, e.Meta)})
+		jsonOut(w, map[string]interface{}{"found": true, "candidate": e.Candidate, "meta": e.Meta, "query": e.SceneQuery, "files": a.metaFilesFor(q.Hash, e.Meta)})
 	case "meta-search":
 		keys := loadMetaKeys(a.dir)
-		// A pasted release name is read the same way the automatic lookup reads it: the title and year
-		// come out of it.
+		// A pasted release name is read the same way the automatic lookup reads it: the title and year come
+		// out of it, and a site-date-cast name also gets the adult source's several readings.
 		rel := parseReleaseName(q.Query)
 		if strings.TrimSpace(rel.Title) == "" {
 			rel.Title = q.Query
 		}
-		cands, _, _, _ := metaSearch(r.Context(), metaProviders(keys), q.Query, rel.Title, rel.Year)
+		var cands []metaCandidate
+		if sceneLookupApplies(rel) && a.metaAdultOK() {
+			// A pasted scene name is resolved the way the automatic lookup resolves it, so the picker
+			// lists the item's own scene instead of the performer's other videos.
+			cands, _, _, _, _ = metaFind(r.Context(), keys, rel, q.Query, true)
+		} else {
+			cands, _, _, _ = metaSearch(r.Context(), metaProviders(keys, a.metaAdultOK()), q.Query, rel.Title, rel.Year, a.metaAdultOK())
+		}
 		if cands == nil {
 			cands = []metaCandidate{}
 		}
-		jsonOut(w, map[string]interface{}{"candidates": cands})
+		jsonOut(w, map[string]interface{}{"candidates": cands, "adultoff": len(cands) == 0 && (rel.Adult || rel.Scene) && !a.metaAdultOK()})
 	case "meta-pick":
-		m, err := a.metaPick(q.Hash, q.Name, q.Candidate)
+		m, err := a.metaPick(q.Hash, q.Name, q.Candidate, a.metaAdultOK())
 		if err != nil {
 			http.Error(w, err.Error(), 502)
 			return
@@ -374,7 +413,7 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
 		info.Dir = a.nextDownloadFolder()
 		a.mu.Unlock()
-		a.metaLookup(info.Hash, info.Name)
+		a.metaLookup(info.Hash, info.Name, a.metaAdultOK())
 		jsonOut(w, info)
 	case "add-confirm":
 		skip := map[int]bool{}

@@ -54,8 +54,18 @@ func TestControlsHideOnDeadlineNotOnNotifications(t *testing.T) {
 	if strings.Contains(skin, `mp.get_time() - state.last_show < state.hide_after`) {
 		t.Fatal("the old polling hide check is still there")
 	}
-	if !strings.Contains(skin, `local moved = state.mouse.x ~= (m.x or -1) or state.mouse.y ~= (m.y or -1)`) {
-		t.Fatal("the mouse handler does not tell a real move from a repeated notification")
+	// A pointer that sits still can still report positions a pixel apart, so only a real move counts as movement.
+	if !strings.Contains(skin, `local moved = dx >= 3 or dy >= 3`) {
+		t.Fatal("the mouse handler does not tell a real move from a jittering position")
+	}
+	// The deadline is also checked on its own, so a timer that is dropped or never fires cannot leave the controls
+	// on screen: that is what he saw twice.
+	if !strings.Contains(skin, `mp.get_time() - (state.last_show or 0) < state.hide_after`) {
+		t.Fatal("the deadline is not re-checked on its own")
+	}
+	// A pointer resting on a control holds the layout up only while it is actually moving.
+	if !strings.Contains(skin, `if state.hover_id and (mp.get_time() - (state.last_move or 0)) < state.hide_after then return end`) {
+		t.Fatal("a still pointer over a control can keep the layout up for ever")
 	}
 	if !strings.Contains(skin, `if moved then`) {
 		t.Fatal("the mouse handler does not gate show and arm on a real move")

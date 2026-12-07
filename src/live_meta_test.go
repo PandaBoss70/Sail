@@ -17,7 +17,7 @@ func TestLiveMetaNames(t *testing.T) {
 		t.Skip("set SAIL_LIVE_META=1")
 	}
 	names := strings.Split(strings.TrimSpace(os.Getenv("SAIL_LIVE_NAMES")), "\n")
-	provs := metaProviders(metaKeys{})
+	provs := metaProviders(metaKeys{}, false)
 	var wg sync.WaitGroup
 	res := make([]string, len(names))
 	for i, n := range names {
@@ -26,7 +26,7 @@ func TestLiveMetaNames(t *testing.T) {
 			defer wg.Done()
 			rel := parseReleaseName(n)
 			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-			cs, ans, asked, _ := metaSearch(ctx, provs, n, rel.Title, rel.Year)
+			cs, ans, asked, _ := metaSearch(ctx, provs, n, rel.Title, rel.Year, false)
 			cancel()
 			best := "-"
 			if len(cs) > 0 {

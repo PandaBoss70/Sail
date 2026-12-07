@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,17 +30,15 @@ import (
 //	3/4 brightness down/up   1/2 contrast down/up   7/8 saturation down/up   B picture back to normal
 //	3/4 brightness down/up   1/2 contrast down/up   7/8 saturation down/up   B picture back to normal
 const mpvInputConf = `# Sail player keys. This file is rewritten every time Sail starts the player.
-# Space, F, M, Up/Down, Left/Right and the mouse wheel belong to the Sail skin (sail-osc.lua).
+# Space, F, M, Up/Down, Left/Right and the mouse wheel belong to the Sail skin (sail-osc.lua). Left and Right are
+# deliberately not bound here: a second binding for the same key made one press seek through a different code path
+# that showed mpv's own "+20 s" text instead of the Sail flash.
 # Esc and left double-click also belong to the skin, so mpv's builtin "Esc toggles fullscreen" and
 # "double-click anywhere toggles fullscreen" can never fire over a Sail control.
 ESC script-message sail-esc
 MBTN_LEFT_DBL script-message sail-dblclick
 SPACE cycle pause
 f cycle fullscreen
-RIGHT script-message sail-skip 10
-LEFT script-message sail-skip -10
-SHIFT+RIGHT script-message sail-skip 30
-SHIFT+LEFT script-message sail-skip -15
 k cycle pause
 v cycle sub-visibility
 c cycle sub
@@ -68,19 +67,14 @@ local mp_options = require 'mp.options'
 local opts = { next = "", hasnext = "no", prev = "", hasprev = "no", sub = "", subk = "0", subnote = "", subfile = "" }
 mp_options.read_options(opts, "sail")
 
--- Skips add up while keys are pressed quickly: Right, Right, Right shows +30 s, then one seek happens.
-local acc, timer = 0, nil
+-- A skip is one immediate step of the amount asked for. It used to add presses up and seek once after a pause of
+-- 0.6 s, which meant one press could look like nothing had happened and the text on screen was mpv's own; now the
+-- seek happens at once and the skin draws the flash for it.
 mp.register_script_message("sail-skip", function(sec)
-  acc = acc + tonumber(sec)
-  local sign = acc > 0 and "+" or ""
-  mp.osd_message(sign .. tostring(acc) .. " s", 1.5)
-  if timer then timer:kill() end
-  timer = mp.add_timeout(0.6, function()
-    timer = nil
-    local d = acc
-    acc = 0
-    if d ~= 0 then mp.commandv("seek", tostring(d), "relative+exact") end
-  end)
+  local d = tonumber(sec) or 0
+  if d == 0 then return end
+  mp.commandv("seek", tostring(d), "relative+exact")
+  mp.commandv("script-message", "sail-seek-flash", tostring(d))
 end)
 
 -- Aspect ratio: the video's own, then common shapes, then fill the window (crops the edges).
@@ -913,7 +907,12 @@ func writeMpvControls(dir string) (input, script, skin string, err error) {
 	if err = os.WriteFile(script, []byte(mpvLuaScript), 0o600); err != nil {
 		return
 	}
-	if err = os.WriteFile(skin, []byte(mpvSkinLua), 0o600); err != nil {
+	skinSrc := mpvSkinLua
+	if playerNativeFrame {
+		// The skin reads this one global; nothing else about it changes.
+		skinSrc = "SAIL_NATIVE_FRAME = true\n" + skinSrc
+	}
+	if err = os.WriteFile(skin, []byte(skinSrc), 0o600); err != nil {
 		return
 	}
 	fonts := filepath.Join(dir, "fonts")
@@ -962,6 +961,7 @@ type playerExtra struct {
 	SubOnline  map[string][]mpvSubOnline // online results, grouped by language
 	SubCands   []subCand                 // online subtitles found for this video, listed in the T menu
 	Style      []string
+	Hash       string                    // torrent this player belongs to, so its playback can close that torrent's card
 }
 
 // mpvPlayerArgs builds the player's command line. The Sail skin replaces mpv's default on-screen controller;
@@ -972,9 +972,16 @@ func mpvPlayerArgs(url, title, inputConf, script, skin string, x playerExtra) []
 	if next != "" {
 		has = "yes"
 	}
-	// No native window frame and no mpv on-screen controller: the Sail skin is the whole player layout, so when it
-	// hides itself only the video is left on screen. The skin carries its own close button, and ESC and q quit.
-	args := []string{"--force-window=yes", "--keep-open=no", "--title=" + title, "--osc=no", "--border=no"}
+	// The player is a window of its own with the standard Windows frame: the file name in the title bar, and
+	// minimise, maximise and close where Windows puts them, exactly as build 2 had it. Only mpv's own on-screen
+	// controller is replaced, by the Sail skin. --no-config first: an mpv.conf next to the bundled mpv or in the
+	// user profile must never re-enable the on-screen controller.
+	args := []string{"--no-config", "--force-window=yes", "--keep-open=no", "--title=" + title, "--osc=no"}
+	if runtime.GOOS == "windows" {
+		// A command pipe, so Sail can tell the player to hide or show its controls itself rather than relying on
+		// what the player reports about the mouse.
+		args = append(args, "--input-ipc-server="+currentPlayerPipeName())
+	}
 	if skin != "" {
 		args = append(args, "--script="+skin, "--sub-fonts-dir="+filepath.Join(filepath.Dir(skin), "fonts"))
 	}

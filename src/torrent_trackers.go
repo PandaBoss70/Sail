@@ -72,7 +72,13 @@ func (e *torrentEngine) trackerInfos(t *torrent.Torrent) []torrentTrackerInfo {
 		}
 		trackerProbes.Lock()
 		p := trackerProbes.m[k]
-		start := p == nil || (!p.busy && time.Since(p.at) > time.Minute)
+		// A tracker that answered is checked again a minute later; one that failed is left alone for ten minutes,
+		// so a list full of dead addresses does not get dialled and logged every minute for nothing.
+		every := time.Minute
+		if p != nil && !p.ok {
+			every = 10 * time.Minute
+		}
+		start := p == nil || (!p.busy && time.Since(p.at) > every)
 		if start {
 			p = &trackerProbe{busy: true, at: time.Now()}
 			trackerProbes.m[k] = p

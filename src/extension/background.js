@@ -49,6 +49,19 @@ async function write(records) {
   });
 }
 let sailConnected = null;
+// One failed request is not proof that Sail is gone: a kept-alive connection the server just closed, or a reply
+// that took longer than the probe waits for, looks exactly like a disconnection for a moment. The state only
+// changes after two real failures in a row, and a timeout never changes it at all.
+let probeFailures = 0;
+function noteFailure(e) {
+  if (e && (e.name === 'TimeoutError' || e.name === 'AbortError')) return;
+  probeFailures++;
+  if (probeFailures >= 2) setConnected(false);
+}
+function noteSuccess() {
+  probeFailures = 0;
+  setConnected(true);
+}
 function setConnected(ok) {
   if (sailConnected === ok) return;
   sailConnected = ok;
@@ -61,21 +74,24 @@ async function probeConnection() {
   try {
     const s = await chrome.storage.local.get('connection');
     if (!s.connection) return setConnected(false);
-    const r = await fetch(s.connection + 'state', { headers: { 'X-Sail': '1' }, signal: AbortSignal.timeout(4000) });
+    const r = await fetch(s.connection + 'state', { headers: { 'X-Sail': '1' }, signal: AbortSignal.timeout(8000) });
     if (r.ok) {
       try { const j = await r.json(); chrome.storage.local.set({ torrentCapture: j.torrentCapture !== false }); } catch (e3) {}
-      return setConnected(true);
+      return noteSuccess();
     }
     throw Error('Sail did not accept the saved link');
   } catch (e) {
     // The saved link may point to a port Sail has left. Look for Sail in its port block with the same private link.
-    try { setConnected(!!(await sailRediscover())); } catch (e2) { setConnected(false); }
+    try { if (await sailRediscover()) return noteSuccess(); } catch (e2) {}
+    noteFailure(e);
   }
 }
 SailLocale.log('startup', 'extension started, version ' + chrome.runtime.getManifest().version);
 probeConnection();
 chrome.storage.onChanged.addListener(c => { if (c.connection) probeConnection(); });
-chrome.alarms.create('sail-probe', { periodInMinutes: 1 });
+// Two minutes, not one: Sail closes an idle connection after 120 s, and a probe on the same minute as that
+// boundary kept meeting the connection the server had just closed.
+chrome.alarms.create('sail-probe', { periodInMinutes: 2 });
 chrome.alarms.onAlarm.addListener(a => { if (a.name === 'sail-probe') probeConnection(); });
 async function api(base, path, data, retried) {
   let r;
@@ -90,7 +106,7 @@ async function api(base, path, data, retried) {
     signal: AbortSignal.timeout(10000)
   });
   } catch (e) {
-    setConnected(false);
+    noteFailure(e);
     SailLocale.report('request ' + path + ' failed', e);
     // One retry on the port where Sail answers now, if it moved inside its block.
     let moved = '';
@@ -98,7 +114,7 @@ async function api(base, path, data, retried) {
     if (moved && typeof moved === 'string' && moved !== base) return api(moved, path, data, true);
     throw e;
   }
-  setConnected(true);
+  noteSuccess();
   if (!r.ok) {const e=Error(await r.text());e.responseReceived=true;SailLocale.report('request ' + path + ' refused (' + r.status + ')', e);throw e;}
   return r.json();
 }

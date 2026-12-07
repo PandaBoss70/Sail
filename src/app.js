@@ -703,6 +703,9 @@ el('pauseSelected').onclick=()=>bulkDownloadAction('pause');
 el('resumeSelected').onclick=()=>bulkDownloadAction('resume');
 el('removeSelected').onclick=async()=>{const ids=[...selectedDownloads];if(await removeDownloads(ids,()=>bulkDownloadAction('remove'))){selectedDownloads.clear();downloadSelectionState()}};
 el('pauseAll').onclick=()=>{if(confirm(st('Pause all transfers and hold every queue? Partial files stay in place. Queue start timers are cleared.')))bulkDownloadAction('pause-all')};
+// One control that cannot draw must never blank the rest of the page. Each writer runs on its own and names itself
+// in the Sail log, so a single bad element cannot hide the connection status and the port line as well.
+function safeDraw(what,fn){try{return fn()}catch(e){if(window.sailLogViewError)window.sailLogViewError('state drawing failed: '+what+': '+(e&&e.message?e.message:e))}}
 let refreshFailures = 0;
 async function refresh() {
   let stateLoaded = false;
@@ -735,13 +738,13 @@ async function refresh() {
       el('folder').dataset.loaded = '1';
     }
     if(!el('temporaryFolder').dataset.loaded){el('temporaryFolder').value=state.state.TemporaryFolder||'';el('temporaryFolder').dataset.loaded='1';resetEditToken('temporary-storage')}
-    if(typeof refreshTheme==="function")refreshTheme();refreshToolbar();refreshUserAgent();refreshDownloadProxy();refreshServerDate();if(window.refreshScanSettings)window.refreshScanSettings();if(window.refreshCompletionSound)refreshCompletionSound();if(window.refreshQuotaWarn)refreshQuotaWarn();if(window.refreshVirusCheck)refreshVirusCheck();if(window.refreshClipboard)refreshClipboard();if(window.refreshWhenDone)refreshWhenDone();if(window.refreshStartup)refreshStartup();
-    refreshPortInUse();
-    refreshListAppearance();
-    refreshCategoryUI();
- refreshDownloadQuota();
-    refreshManualURLHistory();
-    renderQueues();
+    safeDraw('theme',()=>{if(typeof refreshTheme==="function")refreshTheme()});safeDraw('toolbar',()=>refreshToolbar());safeDraw('user agent',()=>{if(typeof refreshUserAgent==="function")refreshUserAgent()});safeDraw('download proxy',()=>refreshDownloadProxy());safeDraw('server date',()=>refreshServerDate());safeDraw('scan',()=>{if(window.refreshScanSettings)window.refreshScanSettings()});safeDraw('completion sound',()=>{if(window.refreshCompletionSound)refreshCompletionSound()});safeDraw('quota warning',()=>{if(window.refreshQuotaWarn)refreshQuotaWarn()});safeDraw('virus check',()=>{if(window.refreshVirusCheck)refreshVirusCheck()});safeDraw('clipboard',()=>{if(window.refreshClipboard)refreshClipboard()});safeDraw('when done',()=>{if(window.refreshWhenDone)refreshWhenDone()});safeDraw('startup',()=>{if(window.refreshStartup)refreshStartup()});
+    safeDraw('listen port',()=>refreshPortInUse());
+    safeDraw('list appearance',()=>refreshListAppearance());
+    safeDraw('categories',()=>refreshCategoryUI());
+    safeDraw('download quota',()=>refreshDownloadQuota());
+    safeDraw('url history',()=>refreshManualURLHistory());
+    safeDraw('queues',()=>renderQueues());
     const filterQueue=el('downloadQueue'),oldQueue=filterQueue.value;
     const queueSignature=SailLocale.language+JSON.stringify((state.state.Queues||[]).map(q=>[q.ID,q.Name]));
     if(filterQueue.dataset.signature!==queueSignature){filterQueue.replaceChildren(new Option(st('All queues'),''));for(const q of state.state.Queues||[])filterQueue.add(new Option(queueName(q),q.ID));filterQueue.value=oldQueue;filterQueue.dataset.signature=queueSignature}
@@ -770,13 +773,17 @@ async function refresh() {
     }
     if(savedFocus)document.querySelector('[data-download-focus="'+CSS.escape(savedFocus)+'"]')?.focus({preventScroll:true});
     const connectionPanel=el('auxContent')?.querySelector('details');if(connectionPanel)connectionPanel.scrollTop=detailScroll;
-    {
+    safeDraw('connection status', () => {
       const box = el('extStatus'), x = state.extension || {};
       if (box) {
-        const fresh = x.lastSeen && (!x.staleSeen || x.lastSeen >= x.staleSeen);
+        // Connected means a real request from the extension arrived in the last minute. The extension's background asks for
+        // state every 1.5 s, so an older stamp is a closed or broken extension, not a live one. The stamp is memory only:
+        // it starts empty on every launch and is never read from the saved profile.
+        const seenAge = x.lastSeen ? (Date.now() - x.lastSeen) : null;
+        const fresh = seenAge !== null && seenAge <= 60000 && (!x.staleSeen || x.lastSeen >= x.staleSeen);
         let line;
-        if (x.staleSeen && !fresh) line = st('Not connected. The extension is using an old connection link. Copy the private connection link again and paste it into the extension.');
-        else if (x.lastSeen) line = st('Connected. Last request received at') + ' ' + new Date(x.lastSeen).toLocaleTimeString() + (x.lastRoute ? ' (' + x.lastRoute + ')' : '');
+        if (x.staleSeen && x.lastSeen && x.lastSeen < x.staleSeen) line = st('Not connected. The extension is using an old connection link. Copy the private connection link again and paste it into the extension.');
+        else if (fresh) line = st('Connected. Last request received at') + ' ' + new Date(x.lastSeen).toLocaleTimeString() + (x.lastRoute ? ' (' + x.lastRoute + ')' : '');
         else line = st('Not connected yet. Sail has not received any request from the extension.');
         box.textContent = st('Extension status') + ': ' + line;
         const pn = x.portNotice;
@@ -787,7 +794,7 @@ async function refresh() {
           box.append(document.createElement('br'), document.createElement('br'), document.createTextNode(msg));
         }
       }
-    }
+    });
     if (state.pendingVideoURL && state.pendingVideoURL !== lastVideo) {
       lastVideo = state.pendingVideoURL;
       if (auxKind === 'quality' || !state.desktop) {
@@ -1520,7 +1527,7 @@ let trCfgDirty=false;
 // The listen port setting: "auto" is a new port at every start, "keep" is one port Sail picks once, "fixed" is
 // the number typed here. The line under it always shows the port the engine really opened.
 function portModeValue(){const s=el('trPortMode');return s&&['auto','keep','fixed'].includes(s.value)?s.value:'auto'}
-function setPortMode(mode,port){const s=el('trPortMode');if(!s)return;if(!['auto','keep','fixed'].includes(mode))mode='auto';s.value=mode;const p=el('trPort');if(p){p.value=port||0;p.disabled=mode!=='fixed'}}
+function setPortMode(mode,port){const s=el('trPortMode');if(!s)return;if(!['auto','keep','fixed'].includes(mode))mode='auto';s.value=mode;const p=el('trPort');if(p){if(document.activeElement!==p)p.value=port||0;p.readOnly=mode!=='fixed';p.setAttribute('aria-readonly',mode!=='fixed'?'true':'false')}}
 // Connectability, measured locally: a port is open, and whether a peer has ever connected in from outside.
 // Nothing here is an outside test, so the label never claims more than Sail can see.
 function connectLabel(k){return k==='online'?st('Reachable'):(k==='firewalled'?st('Listening, no incoming connection yet'):st('Offline'))}
@@ -1533,6 +1540,10 @@ function refreshPortInUse(){
   const c=(state&&state.torrentConnect)||{state:'offline',port:0};
   const k=['online','firewalled','offline'].includes(c.state)?c.state:'offline';
   const v=Number((state&&state.torrentPort)||c.port||0);
+  // The port number stays visible in every mode. Automatic and Sail-picked show the port the engine really opened; only
+  // "A port I choose" lets it be typed.
+  const mode=portModeValue(),num=el('trPort');
+  if(num){num.readOnly=mode!=='fixed';if(mode!=='fixed'&&v>0&&document.activeElement!==num)num.value=v}
   const n=el('trPortInUse');if(n)n.textContent=v>0?st('Port in use: {v0}',{v0:v}):st('The torrent engine is not running yet.');
   const d=el('trPortStatus');if(d)d.textContent=connectDetail(k);
   const bar=el('netBar');
@@ -1592,14 +1603,61 @@ const trT=(k,a)=>String(st(k,a));
   window.open=function(u,...r){if(state.desktop){const x=external(u);if(x){openOut(x);return null}}return wo.call(window,u,...r)};
 })();
 async function loadSubKeyState(){return loadKeyStates('sub')}
+// The mature-results gate: the key field for the adult source exists only while the setting is on,
+// and turning the setting on asks for the owner's password first. Turning it off never asks.
+let adultRevealed=false;
+function applyMetaAdultGate(){
+  const ad=el('trMetaAdult');if(!ad)return;
+  const on=!!ad.checked;
+  // The option itself stays out of sight until the hidden gesture in About reveals it for this session.
+  const box=el('trMetaAdultBox');if(box){box.hidden=!adultRevealed;box.style.display=adultRevealed?'':'none'}
+  const row=el('trMetaAdultRow');if(row){row.hidden=!adultRevealed;row.style.display=adultRevealed?'':'none'}
+  const key=el('trMetaAdultKey');if(key){const k=on&&adultRevealed;key.hidden=!k;key.style.display=k?'':'none'}
+  // The password row is shown only while it is being asked for, never on its own.
+  const pr=el('trMetaAdultPass');if(pr){pr.hidden=true;pr.style.display='none'}
+  const pi=el('trMetaAdultPassInput');if(pi)pi.value='';
+  const st=el('trMetaAdultPassState');if(st)st.textContent='';
+}
+function showAdultPassError(text){
+  const st=el('trMetaAdultPassState');if(!st)return;
+  st.textContent=text||'';st.style.color=text?'#d64545':'';
+}
+function askAdultPassword(){
+  const ad=el('trMetaAdult');if(!ad)return;
+  ad.checked=false;
+  const key=el('trMetaAdultKey');if(key){key.hidden=true;key.style.display='none'}
+  const pr=el('trMetaAdultPass');if(pr){pr.hidden=false;pr.style.display=''}
+  const pi=el('trMetaAdultPassInput');if(pi){pi.value='';pi.focus()}
+  showAdultPassError('');
+}
+async function unlockAdult(){
+  const ad=el('trMetaAdult'),pi=el('trMetaAdultPassInput');if(!ad||!pi)return;
+  const pass=pi.value;
+  if(!pass){showAdultPassError(trT('Invalid password'));pi.focus();return}
+  const btn=el('trMetaAdultUnlock');if(btn)btn.disabled=true;
+  try{
+    await api('torrents',{Action:'meta-adult',On:true,Pass:pass});
+    pi.value='';ad.checked=true;applyMetaAdultGate();
+  }catch(e){
+    showAdultPassError(SailLocale.errorText(e.message));
+    pi.value='';pi.focus();
+  }finally{if(btn)btn.disabled=false}
+}
+async function lockAdult(){
+  const ad=el('trMetaAdult');if(!ad)return;
+  try{await api('torrents',{Action:'meta-adult',On:false});ad.checked=false;applyMetaAdultGate()}
+  catch(e){toast(SailLocale.errorText(e.message),true);ad.checked=true;applyMetaAdultGate()}
+}
 async function loadMetaKeyState(){
   await loadKeyStates('meta');
-  try{const r=await api('torrents',{Action:'meta-keys'});const on=el('trMetaOn');if(on&&document.activeElement!==on)on.checked=r.on!==false}catch(_){}
+  try{const r=await api('torrents',{Action:'meta-keys'});const on=el('trMetaOn'),ad=el('trMetaAdult');if(on&&document.activeElement!==on)on.checked=r.on!==false;if(ad&&document.activeElement!==ad)ad.checked=!!r.adult}catch(_){}
+  applyMetaAdultGate();
 }
 async function loadKeyStates(kind){
   try{const r=await api('torrents',{Action:kind+'-keys'});document.querySelectorAll('.subkey').forEach(b=>{if((b.dataset.kind||'sub')!==kind)return;const on=!!(r.saved||{})[b.dataset.svc];const sv=b.querySelector('.subkey-state');sv.dataset.i18n=on?'Key saved':'No key saved';sv.textContent=trT(on?'Key saved':'No key saved');b.querySelector('.subkey-remove').disabled=!on;const ip=b.querySelector('.subkey-input');if(on&&(ip.value===''||ip.dataset.masked==='1')){ip.value='\u2022'.repeat(24);ip.dataset.masked='1'}else if(!on&&ip.dataset.masked==='1'){ip.value='';ip.dataset.masked=''}})}catch(_){}
 }
-const keyShape=(k,svc)=>/^[A-Za-z0-9._\-]{8,200}$/.test(k);
+// ThePornDB hands out tokens with a separator, so its field accepts one more character.
+const keyShape=(k,svc)=>(svc==='theporndb'?/^[A-Za-z0-9._\-|]{8,200}$/:/^[A-Za-z0-9._\-]{8,200}$/).test(k);
 document.querySelectorAll('.subkey').forEach(b=>{
   const kind=b.dataset.kind||'sub';
   const reload=()=>loadKeyStates(kind);
@@ -1621,6 +1679,11 @@ el('trSettingsApply').onclick=async()=>{const n=id=>Math.max(0,parseInt(el(id).v
 el('trSettingsDefault').onclick=()=>{el('trDownKB').value=0;el('trUpKB').value=0;el('trMaxActive').value=0;el('trPort').value=0;el('trWatchDir').value='';el('trCacheGB').value=5;el('trDeleteCache').checked=true;setPortMode('auto',0);el('trPortForward').checked=true;el('trDHT').checked=true;el('trPEX').checked=true;el('trLSD').checked=false;el('trUTP').checked=true;el('trTCP').checked=true;el('trEncryption').value='';el('trAnon').checked=false;el('trMaxConns').value=0;el('trRatio').value=0;el('trSeedMin').value=0;loadSubCfg({});trCfgDirty=true};
 el('trSettingsCancel').onclick=()=>{trCfgDirty=false;loadTorrentCfg()};
 el('trMetaOn').onchange=async()=>{const on=el('trMetaOn').checked;try{await api('torrents',{Action:'meta-toggle',On:on})}catch(e){toast(SailLocale.errorText(e.message),true);el('trMetaOn').checked=!on}};
+el('trMetaAdult').onchange=()=>{if(el('trMetaAdult').checked){askAdultPassword();return}lockAdult()};
+el('trMetaAdultUnlock').onclick=unlockAdult;
+el('trMetaAdultCancel').onclick=()=>{const ad=el('trMetaAdult');if(ad)ad.checked=false;applyMetaAdultGate()};
+el('trMetaAdultPassInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();unlockAdult()}});
+applyMetaAdultGate();
 el('trAssoc').onchange=async()=>{if(trAssocBusy)return;trAssocBusy=true;const want=el('trAssoc').checked;try{await api('torrents',{Action:'assoc-set',On:want})}catch(e){toast(SailLocale.errorText(e.message),true)}trAssocBusy=false;try{await refresh()}catch(_){}};
 el('trCaptureLinks').onchange=async()=>{const on=el('trCaptureLinks').checked;try{await api('torrent-capture',{NoTorrentCapture:!on});if(state.state)state.state.NoTorrentCapture=!on}catch(e){toast(SailLocale.errorText(e.message),true);el('trCaptureLinks').checked=!(state.state&&state.state.NoTorrentCapture)}};
 el('showTorrentsTab').onchange=async()=>{const show=el('showTorrentsTab').checked;try{await api('torrents-tab',{HideTorrents:!show});if(state.state)state.state.HideTorrents=!show;document.querySelectorAll('[data-tab="torrents"]').forEach(b=>b.hidden=!show)}catch(e){toast(SailLocale.errorText(e.message),true);el('showTorrentsTab').checked=!(state.state&&state.state.HideTorrents)}};
@@ -1746,3 +1809,4 @@ async function loadLogView() {
   } catch (e) { status.textContent = SailLocale.errorText(e.message); }
 }
 if (el('refreshLog')) el('refreshLog').onclick = loadLogView;
+(function(){const v=el('updateVersion');if(!v)return;let n=0,t=0;v.addEventListener('click',()=>{const now=Date.now();if(now-t>1500)n=0;t=now;n++;if(n>=10){n=0;adultRevealed=true;applyMetaAdultGate();v.style.transition='opacity .25s';v.style.opacity='.25';setTimeout(()=>{v.style.opacity=''},300)}})})();

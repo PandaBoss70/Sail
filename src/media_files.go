@@ -62,6 +62,8 @@ var metaImageHosts = map[string]bool{
 	"assets.fanart.tv":       true,
 	"m.media-amazon.com":     true,
 	"ia.media-imdb.com":      true,
+	"cdn.theporndb.net":      true,
+	"thumb.theporndb.net":    true,
 }
 
 // metaImageHostOK reports whether an artwork address belongs to a provider host Sail will fetch from. The

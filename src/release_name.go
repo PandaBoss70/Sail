@@ -22,6 +22,23 @@ type releaseName struct {
 	Codec    string // x264, x265, HEVC, AV1 ...
 	Audio    string // AAC51, DDP51, DTS, TrueHD ...
 	Group    string // the release group after the last dash
+	// Adult releases carry no movie title: the site name, a release date and the performers are the
+	// whole identity. Site and Performers hold that reading, and the date is kept apart from them.
+	Adult      bool
+	Site       string
+	Performers string
+	Date       string
+	// Rest is everything after the site and the release date, in the order the site wrote it: the film
+	// words, the cast, or the cast and then the film words. It is what the search is asked with, because
+	// a name's own words identify the scene and the cast on its own does not.
+	Rest string
+	// SitePrefix is true when the name carried its site in front of the title (a bracketed studio, a host
+	// address, a spaced dash), which is what makes a name worth asking the scene source with when it has
+	// no release date. A bare "xxx" mark alone never does: that is also how a film called xXx is written.
+	SitePrefix bool
+	// Scene is true for a site-date-cast name even without an adult mark in it (a file inside a torrent
+	// usually drops the XXX tag). It only lets the adult source be asked; it never marks the release adult.
+	Scene bool
 }
 
 // IsSeries reports whether the name carries a season or an episode marker.
@@ -47,6 +64,13 @@ var (
 	reSeparators = regexp.MustCompile(`[._+\-]+`)
 	reSpaces     = regexp.MustCompile(`\s+`)
 	reYearToken  = regexp.MustCompile(`^(19|20)\d{2}$`)
+	reAdultMark  = regexp.MustCompile(`(?i)(^|[^a-z])xxx([^a-z]|$)`)
+	reAdultDate  = regexp.MustCompile(`\b(\d{2})[.\-](\d{2})[.\-](\d{2})\b`)
+	// A site or studio stands in front of the title in adult file names: bracketed, as a host name, or
+	// before a spaced dash. Each shape is matched on its own so the title in the middle stays the title.
+	reLeadBracket = regexp.MustCompile(`^[\[\(\{]([^\]\)\}]{1,40})[\]\)\}]`)
+	reLeadHost    = regexp.MustCompile(`(?i)^([a-z0-9][a-z0-9-]{0,30}\.(?:com|net|org|xxx|tv|co|me|cc|io|xyz))[^a-z0-9]`)
+	reLeadDash    = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]{0,30}?)\s+-\s+(.+)$`)
 )
 
 // tagQuality, tagSource, tagCodec and tagAudio are the unambiguous release tags: one of these ends
@@ -58,7 +82,7 @@ var (
 	tagSource  = map[string]bool{"web": true, "webdl": true, "webrip": true, "bluray": true, "brrip": true, "bdrip": true, "bdremux": true, "remux": true, "hdtv": true, "pdtv": true, "dvdrip": true, "dvd": true, "dvdscr": true, "hdrip": true, "hdcam": true, "cam": true, "telesync": true, "telecine": true, "amzn": true, "dsnp": true, "hmax": true, "atvp": true, "pcok": true, "hulu": true, "itunes": true, "nf": true, "dl": true, "ray": true}
 	tagCodec   = map[string]bool{"x264": true, "x265": true, "h264": true, "h265": true, "264": true, "265": true, "hevc": true, "avc": true, "av1": true, "vp9": true, "xvid": true, "divx": true, "10bit": true, "8bit": true, "hi10p": true}
 	tagAudio   = map[string]bool{"aac": true, "aac20": true, "aac51": true, "ac3": true, "ac351": true, "eac3": true, "dd": true, "dd20": true, "dd51": true, "ddp": true, "ddp20": true, "ddp51": true, "dts": true, "dtshd": true, "dtsx": true, "truehd": true, "atmos": true, "flac": true, "mp3": true, "opus": true, "lpcm": true, "pcm": true, "20": true, "51": true, "71": true, "10": true}
-	tagNoise   = map[string]bool{"proper": true, "repack": true, "rerip": true, "extended": true, "unrated": true, "remastered": true, "restored": true, "theatrical": true, "uncut": true, "multi": true, "multisub": true, "dual": true, "dubbed": true, "subbed": true, "sub": true, "subs": true, "internal": true, "limited": true, "complete": true, "final": true, "readnfo": true, "nfofix": true, "swesub": true, "hdr": true, "hdr10": true, "sdr": true, "dv": true, "dolby": true, "vision": true, "directors": true, "director": true, "cut": true, "fullhd": true, "retail": true, "ntb": true}
+	tagNoise   = map[string]bool{"proper": true, "repack": true, "rerip": true, "extended": true, "unrated": true, "remastered": true, "restored": true, "theatrical": true, "uncut": true, "multi": true, "multisub": true, "dual": true, "dubbed": true, "subbed": true, "sub": true, "subs": true, "internal": true, "limited": true, "complete": true, "final": true, "readnfo": true, "nfofix": true, "swesub": true, "hdr": true, "hdr10": true, "sdr": true, "dv": true, "dolby": true, "vision": true, "directors": true, "director": true, "xxx": true, "cut": true, "fullhd": true, "retail": true, "ntb": true}
 )
 
 func isReleaseTag(t string) bool {
@@ -82,6 +106,19 @@ func parseReleaseName(name string) releaseName {
 	if reReleaseExt.MatchString(base) {
 		base = base[:len(base)-len(filepath.Ext(base))]
 	}
+	// The site or studio in front of the title comes off first, so the title in the middle is the title
+	// and the front junk never reaches it.
+	marked := reAdultMark.MatchString(base)
+	site, rest, hostSite := adultPrefix(base)
+	if site != "" {
+		r.Site = site
+		r.SitePrefix = true
+		base = rest
+	}
+	// A site in front of a real title is a studio-style adult release only when the name says so another
+	// way too: the adult mark, a release date, or a host-style address. A bare bracketed or dashed prefix
+	// is also what an uploader tag looks like, and that must not turn an ordinary release adult.
+	studioMark := hostSite || marked || reAdultDate.MatchString(base)
 	// Bracket groups are dropped, but a group that holds a tag, a year or a season marker is kept as
 	// a token, because that is where the quality or the episode often sits: [1080p], (2021), [S01E01].
 	var kept []string
@@ -95,6 +132,17 @@ func parseReleaseName(name string) releaseName {
 		}
 		return " "
 	})
+	r.Adult = studioMark
+	if r.Adult {
+		// Site, release date, performers: the first token is the site, a numeric group is the date, and
+		// what is left between the date and the tags is the cast.
+		if m := reAdultDate.FindStringSubmatchIndex(s); m != nil {
+			r.Date = s[m[2]:m[3]] + "." + s[m[4]:m[5]] + "." + s[m[6]:m[7]]
+			s = s[:m[0]] + " " + s[m[1]:]
+			// A site, a release date and the cast is a scene release, mark or no mark.
+			r.Scene = true
+		}
+	}
 	// Season and episode come out first. Everything after the marker is the episode's own name and
 	// the release tags, so it can never become part of the show title.
 	head, tail := s, ""
@@ -123,7 +171,7 @@ func parseReleaseName(name string) releaseName {
 	if strings.TrimSpace(groupOn) == "" {
 		groupOn = head
 	}
-	if m := reGroupTail.FindStringSubmatchIndex(groupOn); m != nil && len(groupOn[m[2]:m[3]]) >= 3 && strings.ContainsAny(groupOn[:m[0]], " ._-") {
+	if m := reGroupTail.FindStringSubmatchIndex(groupOn); m != nil && !r.Adult && len(groupOn[m[2]:m[3]]) >= 3 && strings.ContainsAny(groupOn[:m[0]], " ._-") {
 		g := groupOn[m[2]:m[3]]
 		if !isReleaseTag(strings.ToLower(g)) && !reYearToken.MatchString(g) && !tagNoise[strings.ToLower(g)] && !containerWord[strings.ToLower(g)] {
 			r.Group = g
@@ -198,7 +246,42 @@ func parseReleaseName(name string) releaseName {
 			r.Year, _ = strconv.Atoi(lt)
 		}
 	}
+	if r.Adult {
+		words := strings.Fields(r.Title)
+		if r.Site == "" && len(words) > 0 {
+			// No site in front: the first word is the site, which on these sites is also the series word,
+			// and everything after it is the scene's own words.
+			r.Site = words[0]
+			words = words[1:]
+		}
+		r.Rest = strings.Join(words, " ")
+		if r.Scene {
+			// Only a site-date-cast name carries a cast line; a studio release in front of a real title
+			// does not.
+			r.Performers = r.Rest
+		}
+	}
 	return r
+}
+
+// AdultName is an adult name's own identity with the technical tags gone: the site, the release date and
+// the rest of the words exactly as the site wrote them. It never comes down to a bare performer name,
+// because the site and the date stay in front of the cast.
+func (r releaseName) AdultName() string {
+	var parts []string
+	if r.Site != "" {
+		parts = append(parts, strings.Join(strings.Fields(strings.ReplaceAll(r.Site, ".", " ")), " "))
+	}
+	if r.Date != "" {
+		parts = append(parts, r.Date)
+	}
+	if r.Rest != "" {
+		parts = append(parts, r.Rest)
+	}
+	if len(parts) == 0 {
+		return r.Title
+	}
+	return strings.Join(parts, " ")
 }
 
 // hasWord reports whether any token before the year looks like part of a title, so a name that is
@@ -213,6 +296,48 @@ func hasWord(tokens []string) bool {
 	return false
 }
 
+// tagPhrase reports whether every word of s is a release tag, a noise word or a year, which is what a
+// bracketed quality or episode marker looks like and what a site name never does.
+func tagPhrase(s string) bool {
+	f := strings.Fields(normalizeRelease(s))
+	if len(f) == 0 {
+		return true
+	}
+	for _, t := range f {
+		lt := strings.ToLower(t)
+		if !isReleaseTag(lt) && !tagNoise[lt] && !reYearToken.MatchString(lt) {
+			return false
+		}
+	}
+	return true
+}
+
+// adultPrefix takes a site or studio off the front of an adult file name and returns it with the rest of
+// the name. A name only counts as adult-shaped when it carries the adult mark or a release date, so a
+// bracketed uploader group on an ordinary release is never read as a site. A host-style address
+// ("site.com.Title...") is adult-shaped on its own.
+func adultPrefix(base string) (site, rest string, host bool) {
+	// An uploader tag rides on a scene series release, so a name that carries an episode marker keeps its
+	// first word: that is not where a site goes.
+	episodic := reSeasonEp.MatchString(base) || reAltEp.MatchString(base) || reSeasonWord.MatchString(base)
+	if m := reLeadHost.FindStringSubmatch(base); m != nil {
+		return m[1], strings.TrimSpace(base[len(m[0]):]), true
+	}
+	if episodic {
+		return "", "", false
+	}
+	if m := reLeadBracket.FindStringSubmatch(base); m != nil {
+		if inner := strings.TrimSpace(m[1]); inner != "" && !tagPhrase(inner) {
+			return inner, strings.TrimSpace(base[len(m[0]):]), false
+		}
+	}
+	if m := reLeadDash.FindStringSubmatch(base); m != nil {
+		if rest := strings.TrimSpace(m[2]); len(strings.Fields(normalizeRelease(rest))) >= 2 {
+			return m[1], rest, false
+		}
+	}
+	return "", "", false
+}
 
 // containerWord is a file container, not a release group: a name that ends "...x264-MKV" ends with its
 // container, so the word after the last dash is not the group.

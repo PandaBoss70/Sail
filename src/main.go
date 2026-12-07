@@ -96,7 +96,7 @@ var scanUIJS []byte
 //go:embed native_feel_ui.js
 var nativeFeelUIJS []byte
 
-//go:embed native_feel_ui.js
+//go:embed user_agent_ui.js
 var userAgentUIJS []byte
 
 //go:embed link_drop.js
@@ -293,6 +293,12 @@ type State struct {
 	TorrentNoticeSeen bool
 	// NoMetaLookup turns the whole movie/series metadata feature off. Default (false) looks titles up.
 	NoMetaLookup bool
+	// MetaAdult allows adult-tagged results in metadata searches. It can only be switched on with the
+	// owner's password (see adult_lock.go) and is off by default.
+	MetaAdult bool
+	// MetaAdultSig signs MetaAdult with a key kept in this install's adult-lock.dat, so a settings file
+	// edited by hand or copied from another computer leaves the option off (see adultSigValid).
+	MetaAdultSig string
 	// NoAutoUpdateCheck: when true Sail does not look for a newer version by itself when it starts. Default (false) checks.
 	NoAutoUpdateCheck bool
 	// SkipStartDialog: when true, a download captured from the browser is queued and started without opening the review dialog.
@@ -335,7 +341,11 @@ type SoundChoice struct{ File, Copy string }
 
 type App struct {
 	// overwriteOnce is set for one review decision when the user chose to replace a file with the same name.
-	overwriteOnce            bool
+	overwriteOnce bool
+	// updaterAutoAt is when the automatic update check last ran: the page asks on every load, and without this the
+	// check ran again for every reload (21 times in half an hour in one log), which is what exhausted the GitHub
+	// request allowance and left the update check and the tool list answering "rate limited".
+	updaterAutoAt            time.Time
 	torrentMu                sync.Mutex
 	torrents                 *torrentEngine
 	torrentInbox             []torrentInboxItem
@@ -3127,7 +3137,7 @@ func main() {
 	if link != nil {
 		a.openLinkAtStart(link)
 	}
-	srv := &http.Server{Handler: http.HandlerFunc(a.loggedHandler), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	srv := &http.Server{Handler: http.HandlerFunc(a.loggedHandler), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 120 * time.Second}
 	if a.desktop {
 		go func() {
 			if e := srv.Serve(ln); e != nil && e != http.ErrServerClosed {
@@ -3138,10 +3148,19 @@ func main() {
 			desktopMessage(e.Error())
 			log.Println(e)
 		}
+		// The window is gone, so Sail must go too. Closing the torrent engine waits for peers and the DHT to let
+		// go, and that can outlast the user's patience: the process would stay in Task Manager after Exit. A
+		// watchdog ends it a few seconds later whatever the engine does, so closing Sail always ends Sail.
+		go func() {
+			time.Sleep(6 * time.Second)
+			sailLogC("APP", "shutdown did not finish in 6 seconds; exiting anyway")
+			os.Exit(0)
+		}()
 		a.prepareDesktopClose()
-		a.torrentEngine().Close()
 		srv.Close()
-		return
+		a.torrentEngine().Close()
+		sailLogC("APP", "shutdown complete")
+		os.Exit(0)
 	}
 	log.Fatal(srv.Serve(ln))
 }

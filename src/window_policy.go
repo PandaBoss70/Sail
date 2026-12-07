@@ -23,8 +23,8 @@ func fitWindow(kind string, left, top, workWidth, workHeight, dpi int) windowBou
 	case "playlistdone":
 		width, height = 700, 620
 	case "watch":
-		// The pre-player status card: wide enough for the title's backdrop to read, larger than the old card.
-		width, height = 960, 620
+		// The pre-player status card: the size the beta.2 card had. It must never open filling the screen.
+		width, height = 780, 560
 	}
 	if workWidth <= 0 {
 		workWidth = 1024
@@ -45,6 +45,15 @@ func fitWindow(kind string, left, top, workWidth, workHeight, dpi int) windowBou
 	if height > maxH {
 		height = maxH
 	}
+	// A high-DPI display must not turn a normal card into a screen-filling window. The work area is already in
+	// physical pixels, so on a 1366-wide screen at 150% the scaled size alone would fill it; these caps keep every
+	// auxiliary window at a size that reads as a card.
+	if capW := workWidth * 65 / 100; capW > 0 && width > capW {
+		width = capW
+	}
+	if capH := workHeight * 80 / 100; capH > 0 && height > capH {
+		height = capH
+	}
 	minW, minH := scale(540), scale(420)
 	if minW > width {
 		minW = width
@@ -54,3 +63,8 @@ func fitWindow(kind string, left, top, workWidth, workHeight, dpi int) windowBou
 	}
 	return windowBounds{left + (workWidth-width)/2, top + (workHeight-height)/2, width, height, minW, minH}
 }
+
+// playerNativeFrame decides how the player window is dressed. False: Sail draws the whole player, so the native
+// title bar is stripped and the skin carries close, minimise and drag. True: the normal Windows title bar stays and
+// the skin draws no window buttons. It is one line on purpose: Ziad has not confirmed which he wants.
+const playerNativeFrame = true

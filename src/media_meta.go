@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -16,7 +18,8 @@ import (
 // Metadata for movies and series, pulled from several free providers. Keyless providers (Cinemeta,
 // TVmaze, Jikan, AniList) work out of the box; the rest answer once the user saves his own free key
 // in Settings. Every field falls back down the provider order when a service is down or does not
-// know the title, and ratings are collected from every provider that has one.
+// know the title, and ratings are collected from every provider that has one. ThePornDB is an adult
+// source: it joins the registry only while mature results are on and its own key is saved.
 
 type metaRating struct {
 	Source string `json:"source"`
@@ -46,6 +49,7 @@ type mediaMeta struct {
 	Episodes   []metaEpisode `json:"episodes,omitempty"`
 	IMDbID     string        `json:"imdb,omitempty"`
 	TVDBID     string        `json:"tvdb,omitempty"`
+	Adult      bool          `json:"adult,omitempty"`
 	Sources    []string      `json:"sources,omitempty"`
 }
 
@@ -55,10 +59,9 @@ type metaCandidate struct {
 	Kind   string `json:"kind"`
 	Title  string `json:"title"`
 	Year   string `json:"year,omitempty"`
+	Date   string `json:"date,omitempty"`
 	Poster string `json:"poster,omitempty"`
-	// Mature marks a candidate the providers tag as adult. It is never sent to the window: such a
-	// candidate is dropped in metaSearch, so it can never appear in a list or be picked.
-	Mature bool `json:"-"`
+	Adult  bool   `json:"adult,omitempty"`
 	score  int
 }
 
@@ -75,10 +78,10 @@ type metaProvider interface {
 
 // metaKeys are the user's own service keys, stored sealed on disk like the subtitle keys.
 type metaKeys struct {
-	TMDB, MDBList, TVDB, Fanart, OMDb string
+	TMDB, MDBList, TVDB, Fanart, OMDb, ThePornDB string
 }
 
-var metaServices = []string{"tmdb", "mdblist", "tvdb", "fanart", "omdb"}
+var metaServices = []string{"tmdb", "mdblist", "tvdb", "fanart", "omdb", "theporndb"}
 
 func metaKeysFile(dir string) string { return filepath.Join(dir, "meta-keys.dat") }
 
@@ -122,6 +125,8 @@ func (k metaKeys) get(service string) string {
 		return k.Fanart
 	case "omdb":
 		return k.OMDb
+	case "theporndb":
+		return k.ThePornDB
 	}
 	return ""
 }
@@ -138,14 +143,20 @@ func (k *metaKeys) set(service, v string) bool {
 		k.Fanart = v
 	case "omdb":
 		k.OMDb = v
+	case "theporndb":
+		k.ThePornDB = v
 	default:
 		return false
 	}
 	return true
 }
 
-// metaKeyOK checks the shape of a key before it is saved or checked.
+// metaKeyOK checks the shape of a key before it is saved or checked. ThePornDB hands out tokens that
+// carry a separator, so its keys may hold one more character than the other services allow.
 func metaKeyOK(service, key string) bool {
+	if service == "theporndb" {
+		return tpdbKeyPattern.MatchString(key)
+	}
 	return subKeyPattern.MatchString(key)
 }
 
@@ -164,8 +175,9 @@ var metaHTTP = &http.Client{Timeout: 15 * time.Second}
 const metaUserAgent = "Sail/" + baseVersion
 
 // metaProviders builds the registry for the keys that are set. Keyless providers are always there;
-// a keyed provider without its key is skipped silently.
-func metaProviders(keys metaKeys) []metaProvider {
+// a keyed provider without its key is skipped silently. The adult source is left out entirely while
+// mature results are off, so it is never asked and its results can never appear.
+func metaProviders(keys metaKeys, adult bool) []metaProvider {
 	out := []metaProvider{
 		cinemetaProvider{},
 		tvmazeProvider{},
@@ -186,6 +198,9 @@ func metaProviders(keys metaKeys) []metaProvider {
 	}
 	if keys.OMDb != "" {
 		out = append(out, omdbProvider{key: keys.OMDb})
+	}
+	if adult && keys.ThePornDB != "" {
+		out = append(out, tpdbProvider{key: keys.ThePornDB})
 	}
 	return out
 }
@@ -228,8 +243,12 @@ type metaCacheEntry struct {
 	Meta      *mediaMeta    `json:"meta,omitempty"`
 	Pending   bool          `json:"pending,omitempty"`
 	Failed    bool          `json:"failed,omitempty"`
+	Adult     bool          `json:"adult,omitempty"`
 	Reason    string        `json:"reason,omitempty"`
-	Updated   time.Time     `json:"updated"`
+	// SceneQuery is the reading of an adult name that resolved it, so the picker opens on the item's own
+	// words instead of the cast name the record happens to carry.
+	SceneQuery string    `json:"sceneQuery,omitempty"`
+	Updated    time.Time `json:"updated"`
 }
 
 func metaCacheDir(stateDir string) string { return filepath.Join(stateDir, "meta-cache") }
@@ -272,7 +291,7 @@ var errMetaNoMatch = errors.New("no matching title found")
 
 // metaLookup resolves a torrent's metadata: cached first, otherwise a background search across the
 // enabled providers. It never blocks the caller for more than the cache read.
-func (a *App) metaLookup(hash, name string) *metaCacheEntry {
+func (a *App) metaLookup(hash, name string, adultOK bool) *metaCacheEntry {
 	a.mu.Lock()
 	off := a.state.NoMetaLookup
 	dir := a.dir
@@ -280,7 +299,9 @@ func (a *App) metaLookup(hash, name string) *metaCacheEntry {
 	if off {
 		return nil
 	}
-	if e := metaCacheRead(dir, hash); e != nil && (e.Meta != nil || e.Failed) {
+	if e := metaCacheRead(dir, hash); e != nil && (e.Meta != nil || e.Failed) && e.Adult == adultOK {
+		// A record looked up while mature results were off never asked the adult source, so it is
+		// stale once the setting changes; the same goes for turning the setting back off.
 		return e
 	}
 	metaLookupState.Lock()
@@ -299,9 +320,9 @@ func (a *App) metaLookup(hash, name string) *metaCacheEntry {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		e := &metaCacheEntry{Query: name}
+		e := &metaCacheEntry{Query: name, Adult: adultOK}
 		rel := parseReleaseName(name)
-		cands, answered, _, unreachable := metaFind(ctx, keys, rel, name)
+		cands, answered, _, unreachable, used := metaFind(ctx, keys, rel, name, adultOK)
 		if len(cands) == 0 {
 			if answered == 0 {
 				// Nothing answered at all. A slow or dropped connection is not a verdict on the title, so
@@ -314,11 +335,18 @@ func (a *App) metaLookup(hash, name string) *metaCacheEntry {
 			return
 		}
 		e.Candidate = cands[0]
-		m, err := metaFetch(ctx, metaProviders(keys), cands[0])
+		m, err := metaFetch(ctx, metaProviders(keys, adultOK), cands[0], adultOK)
 		if err != nil {
 			e.Failed = true
 			metaCacheWrite(dir, hash, e)
 			return
+		}
+		if rel.Adult && m.Adult {
+			// The card carries the item's own title. A record titled only by its cast is the performer's
+			// entry, not the video, and the query the lookup settled on is what the picker starts from.
+			m.Title = adultCardTitle(rel, m.Title)
+			e.SceneQuery = used
+			sailLogC("META", "scene %q resolved by %q as %q", name, used, m.Title)
 		}
 		e.Meta = m
 		metaCacheWrite(dir, hash, e)
@@ -382,7 +410,7 @@ func metaSearchOne(ctx context.Context, p metaProvider, raw, title string, year 
 
 // metaSearch asks every search-capable provider and returns the candidates best-first, with how many providers
 // were asked, how many answered, and whether every source was unreachable.
-func metaSearch(ctx context.Context, providers []metaProvider, raw, title string, year int) ([]metaCandidate, int, int, bool) {
+func metaSearch(ctx context.Context, providers []metaProvider, raw, title string, year int, adultOK bool) ([]metaCandidate, int, int, bool) {
 	var mu sync.Mutex
 	var out []metaCandidate
 	var wg sync.WaitGroup
@@ -413,7 +441,7 @@ func metaSearch(ctx context.Context, providers []metaProvider, raw, title string
 	var scored []metaCandidate
 	seen := map[string]bool{}
 	for _, c := range out {
-		if c.Mature {
+		if c.Adult && !adultOK {
 			continue
 		}
 		key := c.Source + "|" + c.ID
@@ -436,7 +464,7 @@ func metaSearch(ctx context.Context, providers []metaProvider, raw, title string
 
 // metaFetch fills the merged record for one picked candidate: full meta from its own provider, then
 // every other provider that can enrich it (ratings, artwork, episodes it is missing).
-func metaFetch(ctx context.Context, providers []metaProvider, c metaCandidate) (*mediaMeta, error) {
+func metaFetch(ctx context.Context, providers []metaProvider, c metaCandidate, adultOK bool) (*mediaMeta, error) {
 	var src metaProvider
 	for _, p := range providers {
 		if p.Name() == c.Source {
@@ -447,7 +475,7 @@ func metaFetch(ctx context.Context, providers []metaProvider, c metaCandidate) (
 	if src == nil {
 		return nil, errMetaNoMatch
 	}
-	m := &mediaMeta{Kind: c.Kind, Title: c.Title, Year: c.Year, Poster: c.Poster}
+	m := &mediaMeta{Kind: c.Kind, Title: c.Title, Year: c.Year, Poster: c.Poster, Adult: c.Adult}
 	if err := src.Meta(ctx, c, m); err != nil {
 		return nil, err
 	}
@@ -504,18 +532,18 @@ func (m *mediaMeta) episodeFor(fileName string) *metaEpisode {
 }
 
 // metaPick replaces the cached match for a torrent with a candidate the user chose by hand.
-func (a *App) metaPick(hash, name string, c metaCandidate) (*mediaMeta, error) {
+func (a *App) metaPick(hash, name string, c metaCandidate, adultOK bool) (*mediaMeta, error) {
 	a.mu.Lock()
 	dir := a.dir
 	a.mu.Unlock()
 	keys := loadMetaKeys(a.dir)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	m, err := metaFetch(ctx, metaProviders(keys), c)
+	m, err := metaFetch(ctx, metaProviders(keys, adultOK), c, adultOK)
 	if err != nil {
 		return nil, err
 	}
-	metaCacheWrite(dir, hash, &metaCacheEntry{Query: name, Candidate: c, Meta: m})
+	metaCacheWrite(dir, hash, &metaCacheEntry{Query: name, Candidate: c, Meta: m, Adult: adultOK})
 	return m, nil
 }
 
@@ -540,10 +568,251 @@ func (a *App) metaEpisodeFields(hash, fileName string) (title, plot string) {
 	return ep.Name, ep.Overview
 }
 
-// metaFind searches the enabled providers and returns the candidates best-first, with how many were
-// asked, how many answered, and whether every source was unreachable.
-func metaFind(ctx context.Context, keys metaKeys, rel releaseName, raw string) ([]metaCandidate, int, int, bool) {
-	return metaSearch(ctx, metaProviders(keys), raw, rel.Title, rel.Year)
+// metaAdultOK reports whether searches may include adult-tagged results. It is the single gate every
+// lookup uses: the switch must be on AND carry this install's signature, so a hand-edited or copied
+// settings file leaves the extra source off.
+func (a *App) metaAdultOK() bool {
+	a.mu.Lock()
+	on, sig, dir := a.state.MetaAdult, a.state.MetaAdultSig, a.dir
+	a.mu.Unlock()
+	if !on || sig == "" {
+		return false
+	}
+	return adultSigValid(dir, sig)
+}
+
+// metaFind resolves a release name to the candidates it could be and returns the query that produced
+// them. An adult name is asked of the adult source first, with the name's own words and a check that the
+// answer really is this video; an ordinary release goes to the ordinary sources exactly as before.
+func metaFind(ctx context.Context, keys metaKeys, rel releaseName, raw string, adultOK bool) ([]metaCandidate, int, int, bool, string) {
+	if sceneLookupApplies(rel) && adultOK && keys.ThePornDB != "" {
+		cs, answered, asked, unreachable, used := metaFindScene(ctx, keys, rel, raw)
+		if len(cs) > 0 || answered > 0 {
+			// The scene source answered, so a scene name is its to resolve: a film database cannot know
+			// this video, and a wrong match is worse than an empty card.
+			return cs, answered, asked, unreachable, used
+		}
+	}
+	cands, answered, asked, unreachable := metaSearch(ctx, metaProviders(keys, false), raw, rel.Title, rel.Year, adultOK)
+	return cands, answered, asked, unreachable, rel.Title
+}
+
+// sceneLookupApplies reports whether a name is one the scene source should be asked about: a site with a
+// release date and a cast, or a site written in front of the title. An ordinary film that merely carries
+// an "xxx" in its name is not, and neither is a short name with nothing to identify it.
+func sceneLookupApplies(rel releaseName) bool {
+	return rel.Adult && (rel.Scene || rel.SitePrefix)
+}
+
+// metaFindScene asks the adult source with the readings of a scene name, most specific first, and keeps
+// the first reading that answers with a scene the name can actually be.
+// sceneSource builds the adult source. It is a variable so a test can stand in for the service and the
+// whole resolution path is exercised without the network.
+var sceneSource = func(key string) metaProvider { return tpdbProvider{key: key} }
+
+func metaFindScene(ctx context.Context, keys metaKeys, rel releaseName, raw string) ([]metaCandidate, int, int, bool, string) {
+	prov := []metaProvider{sceneSource(keys.ThePornDB)}
+	answered, asked, unreachable := 0, 0, false
+	for _, q := range sceneQueries(rel, raw) {
+		cs, a, n, u := metaSearchRaw(ctx, prov, q, q)
+		answered += a
+		asked += n
+		unreachable = unreachable || u
+		if a == 0 {
+			continue
+		}
+		if picked, ok := scenePick(rel, cs); ok {
+			sailLogC("META", "scene %q asked %q: %d of %d candidate(s) are this video", raw, q, len(picked), len(cs))
+			return picked, answered, asked, unreachable, q
+		}
+		sailLogC("META", "scene %q asked %q: none of %d candidate(s) is this video", raw, q, len(cs))
+	}
+	return nil, answered, asked, unreachable, rel.AdultName()
+}
+
+// metaSearchRaw asks the given sources once and returns their candidates as they came, without the title
+// containment test. A scene's own title is the site's words, not the search string, so scoring by title
+// containment throws away every correct answer and keeps the performer entry instead.
+func metaSearchRaw(ctx context.Context, providers []metaProvider, raw, title string) ([]metaCandidate, int, int, bool) {
+	var out []metaCandidate
+	answered, asked, unreachable := 0, 0, false
+	for _, p := range providers {
+		asked++
+		cs, err := metaSearchOne(ctx, p, raw, title, 0)
+		if err != nil {
+			var u *metaUnreachable
+			if errors.As(err, &u) {
+				unreachable = true
+			}
+			continue
+		}
+		answered++
+		out = append(out, cs...)
+	}
+	return out, answered, asked, unreachable
+}
+
+// scenePick keeps the candidates a scene name can actually be, best first, and returns nothing when no
+// candidate can be told apart from the site's other scenes. A name with a release date keeps only scenes
+// released that day; a name without one must share the site and some of its own words. Provider order
+// never decides.
+func scenePick(rel releaseName, cs []metaCandidate) ([]metaCandidate, bool) {
+	type scored struct {
+		c metaCandidate
+		s int
+	}
+	var best []scored
+	for _, c := range cs {
+		if s := sceneScore(rel, c); s > 0 {
+			best = append(best, scored{c, s})
+		}
+	}
+	if len(best) == 0 {
+		return nil, false
+	}
+	sort.SliceStable(best, func(i, j int) bool { return best[i].s > best[j].s })
+	var out []metaCandidate
+	for _, b := range best {
+		if b.s == best[0].s {
+			out = append(out, b.c)
+		}
+	}
+	return out, len(out) > 0
+}
+
+// sceneScore rates one candidate against the name. A matching release date decides it; the site and the
+// name's own words support it; a scene released on another day is never this video.
+func sceneScore(rel releaseName, c metaCandidate) int {
+	words := " " + normWords(c.Title) + " "
+	sc := 0
+	dated := rel.Date != "" && c.Date != ""
+	if dated {
+		if !sameSceneDate(rel.Date, c.Date) {
+			return -1
+		}
+		sc += 100
+	}
+	if site := normWords(strings.ReplaceAll(rel.Site, ".", " ")); site != "" && strings.Contains(words, " "+site+" ") {
+		sc += 30
+	}
+	hits := 0
+	for _, w := range strings.Fields(rel.Rest) {
+		if len([]rune(w)) < 3 {
+			continue
+		}
+		if strings.Contains(words, " "+strings.ToLower(w)+" ") {
+			hits++
+		}
+	}
+	if hits > 3 {
+		hits = 3
+	}
+	sc += 10 * hits
+	if dated {
+		return sc
+	}
+	if sc >= 40 {
+		return sc
+	}
+	return -1
+}
+
+// sameSceneDate compares a name's YY.MM.DD release date with a source's YYYY-MM-DD date.
+func sameSceneDate(relDate, candDate string) bool {
+	p := strings.Split(relDate, ".")
+	if len(p) != 3 {
+		return false
+	}
+	y, _ := strconv.Atoi(p[0])
+	m, _ := strconv.Atoi(p[1])
+	d, _ := strconv.Atoi(p[2])
+	if y < 100 {
+		y += 2000
+	}
+	want := fmt.Sprintf("%04d-%02d-%02d", y, m, d)
+	got := strings.TrimSpace(candDate)
+	if len(got) >= 10 {
+		got = got[:10]
+	}
+	return got == want
+}
+
+// normWords lowercases a title and turns its punctuation into single spaces, so a word test is a word
+// test and not a substring accident.
+func normWords(s string) string {
+	s = strings.ToLower(s)
+	s = strings.NewReplacer(":", " ", "-", " ", "'", " ", ".", " ", ",", " ", "_", " ", "/", " ", "(", " ", ")", " ", "[", " ", "]", " ").Replace(s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// adultCardTitle is the title the card shows for an adult scene: the record's own title when it names the
+// film, otherwise the item's own name, so the card never reads as a different video.
+func adultCardTitle(rel releaseName, record string) string {
+	words := " " + normWords(record) + " "
+	if site := normWords(strings.ReplaceAll(rel.Site, ".", " ")); site != "" && strings.Contains(words, " "+site+" ") {
+		return record
+	}
+	// A short record whose words all come out of the name's own cast is the performer's entry, not the
+	// video: the card shows the item's name instead. A record that brings words of its own is the film.
+	rec := strings.Fields(normWords(record))
+	if len(rec) > 0 && len(rec) <= 3 && wordsInside(rec, rel.Rest) {
+		if n := rel.AdultName(); n != "" {
+			return n
+		}
+	}
+	if len(rec) >= 2 {
+		return record
+	}
+	if n := rel.AdultName(); n != "" {
+		return n
+	}
+	return record
+}
+
+// wordsInside reports whether every word of a record title appears in the name's own words.
+func wordsInside(rec []string, rest string) bool {
+	have := map[string]bool{}
+	for _, w := range strings.Fields(normWords(rest)) {
+		have[w] = true
+	}
+	for _, w := range rec {
+		if !have[w] {
+			return false
+		}
+	}
+	return true
+}
+
+// sceneQueries are the readings of an adult name the source is asked with, most specific first: the
+// name's own words with the technical tokens gone (site, date, film and cast as the site wrote them),
+// then the site with its release date, then the site alone. A bare cast name is never asked on its own,
+// because that is what resolves to another video of the same performer.
+func sceneQueries(rel releaseName, raw string) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(s string) {
+		s = strings.Join(strings.Fields(strings.TrimSpace(s)), " ")
+		if s == "" || seen[strings.ToLower(s)] {
+			return
+		}
+		seen[strings.ToLower(s)] = true
+		out = append(out, s)
+	}
+	add(rel.AdultName())
+	site := strings.Join(strings.Fields(strings.ReplaceAll(rel.Site, ".", " ")), " ")
+	if site != "" {
+		if rel.Date != "" {
+			add(site + " " + rel.Date)
+		}
+		add(site)
+	} else if rel.Rest != "" {
+		add(rel.Rest)
+	}
+	if len(out) == 0 {
+		add(rel.Title)
+		add(raw)
+	}
+	return out
 }
 
 // metaNameProvider is implemented by providers that can search the raw release name as well as the

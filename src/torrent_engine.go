@@ -154,6 +154,18 @@ func (e *torrentEngine) start() (*torrent.Client, error) {
 	}
 	cfg.DownloadRateLimiter, cfg.UploadRateLimiter = e.dlim, e.ulim
 	e.set.applyClientConfig(cfg)
+	// The library's ceiling of 25 half-open dials per torrent is what a magnet sits on when the peers it found
+	// are unreachable: the log showed exactly 25 half-open and 0 connected for minutes, so no new peer was ever
+	// dialled while those hung. More slots and a shorter handshake timeout keep discovery moving.
+	if cfg.HalfOpenConnsPerTorrent < 50 {
+		cfg.HalfOpenConnsPerTorrent = 50
+	}
+	if cfg.TotalHalfOpenConns > 0 && cfg.TotalHalfOpenConns < 100 {
+		cfg.TotalHalfOpenConns = 100
+	}
+	if cfg.HandshakesTimeout <= 0 || cfg.HandshakesTimeout > 8*time.Second {
+		cfg.HandshakesTimeout = 8 * time.Second
+	}
 	if e.local {
 		cfg.NoDHT = true
 		cfg.ListenPort = 0
@@ -175,9 +187,10 @@ func (e *torrentEngine) start() (*torrent.Client, error) {
 	e.incomingSeen, e.incomingPort = false, 0 // a new listener has not been reached yet
 	// One line at start so the log says what the engine is allowed to do, instead of leaving it to inference
 	// when a magnet later finds no peers.
-	sailLogC("TORRENT", "engine started: listen port %d, dht %v, trackers %v, ipv6 %v, port mode %s settings port %d dht-off %v no-port-forward %v max-conns %d",
+	sailLogC("TORRENT", "engine started: listen port %d, dht %v, trackers %v, ipv6 %v, port mode %s settings port %d dht-off %v no-port-forward %v max-conns %d half-open %d handshake %s",
 		c.LocalPort(), !cfg.NoDHT, !cfg.DisableTrackers, !cfg.DisableIPv6,
-		e.set.PortMode, e.set.Port, e.set.NoDHT, e.set.NoPortForward, e.set.MaxConns)
+		e.set.PortMode, e.set.Port, e.set.NoDHT, e.set.NoPortForward, e.set.MaxConns,
+		cfg.HalfOpenConnsPerTorrent, cfg.HandshakesTimeout)
 	e.watchStop = make(chan struct{})
 	go e.watchDone(e.watchStop)
 	return c, nil

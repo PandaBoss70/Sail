@@ -34,16 +34,29 @@ func TestMpvControlsFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(in)
-	for _, k := range []string{"RIGHT script-message sail-skip 10", "SHIFT+LEFT script-message sail-skip -15", "a script-message sail-aspect next", "n script-message sail-next", "SPACE cycle pause", "f cycle fullscreen", "4 add brightness 4", "b script-message sail-picture-reset"} {
+	for _, k := range []string{"a script-message sail-aspect next", "n script-message sail-next", "SPACE cycle pause", "f cycle fullscreen", "4 add brightness 4", "b script-message sail-picture-reset"} {
 		if !strings.Contains(string(b), k) {
 			t.Fatalf("input.conf lacks %q", k)
 		}
 	}
+	// Left and Right belong to the skin alone. A second binding here is what made one key press seek through a
+	// path that showed mpv's own text instead of the Sail flash.
+	if strings.Contains(string(b), "sail-skip") {
+		t.Fatal("input.conf must not bind the seek keys: the skin owns them")
+	}
 	l, _ := os.ReadFile(lua)
-	for _, k := range []string{"sail-skip", "sail-aspect", "sail-next", "acc = acc + tonumber(sec)", "relative+exact", "sail-picture-reset", "sail-picture-reset", "sail-picture-reset", "sail-picture-reset", `"1:1"`} {
+	for _, k := range []string{"sail-skip", "sail-seek-flash", "sail-aspect", "sail-next", "relative+exact", "sail-picture-reset", `"1:1"`} {
 		if !strings.Contains(string(l), k) {
 			t.Fatalf("script lacks %q", k)
 		}
+	}
+	// A skip seeks at once and asks the skin for the flash; presses are never added up and no mpv text is shown.
+	if strings.Contains(string(l), "acc = acc") {
+		t.Fatal("a skip must not be accumulated")
+	}
+	skipAt := strings.Index(string(l), `register_script_message("sail-skip"`)
+	if skipAt < 0 || !strings.Contains(string(l)[skipAt:skipAt+400], "sail-seek-flash") {
+		t.Fatal("a skip must seek at once and ask the skin for the flash")
 	}
 	args := mpvPlayerArgs("http://h/t/torrent-stream/x/0", "T", in, lua, skin, playerExtra{NextURL: "http://h/t/torrent-stream-next/x", SubFile: "/s/a.srt", SubURL: "http://h/t/subtitle-auto/x", SubStart: 1})
 	j := strings.Join(args, "\n")

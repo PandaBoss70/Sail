@@ -56,7 +56,7 @@ func TestMetaSearchCountsFailuresAsNoAnswer(t *testing.T) {
 	cinemetaBase = srv.URL
 	defer func() { cinemetaBase = old }()
 	dead := &fakeProvider{name: "dead", searchErr: errors.New("context deadline exceeded")}
-	cands, answered, asked, _ := metaSearch(context.Background(), []metaProvider{cinemetaProvider{}, dead}, "", "Reacher", 0)
+	cands, answered, asked, _ := metaSearch(context.Background(), []metaProvider{cinemetaProvider{}, dead}, "", "Reacher", 0, false)
 	if answered != 0 || asked != 2 || len(cands) != 0 {
 		t.Fatalf("answered=%d asked=%d cands=%d, want 0 answered of 2", answered, asked, len(cands))
 	}

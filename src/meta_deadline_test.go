@@ -34,7 +34,7 @@ func TestMetaSearchAllowsSlowSource(t *testing.T) {
 	slow := slowProvider{d: 6500 * time.Millisecond, cands: []metaCandidate{
 		{Source: "slow", ID: "1", Kind: "series", Title: "Reacher", Year: "2022"},
 	}}
-	got, answered, asked, unreachable := metaSearch(context.Background(), []metaProvider{slow}, "", "Reacher", 2022)
+	got, answered, asked, unreachable := metaSearch(context.Background(), []metaProvider{slow}, "", "Reacher", 2022, false)
 	if answered != 1 || asked != 1 || len(got) != 1 || unreachable {
 		t.Fatalf("a 6.5s source must answer: answered=%d asked=%d got=%d unreachable=%v", answered, asked, len(got), unreachable)
 	}
@@ -45,12 +45,12 @@ func TestMetaSearchAllowsSlowSource(t *testing.T) {
 func TestMetaSearchFlagsUnreachable(t *testing.T) {
 	dead1 := &fakeProvider{name: "dead1", searchErr: &metaUnreachable{errors.New("context deadline exceeded")}}
 	dead2 := &fakeProvider{name: "dead2", searchErr: &metaUnreachable{errors.New("no such host")}}
-	cands, answered, asked, unreachable := metaSearch(context.Background(), []metaProvider{dead1, dead2}, "", "Reacher", 0)
+	cands, answered, asked, unreachable := metaSearch(context.Background(), []metaProvider{dead1, dead2}, "", "Reacher", 0, false)
 	if !unreachable || answered != 0 || asked != 2 || len(cands) != 0 {
 		t.Fatalf("unreachable=%v answered=%d asked=%d cands=%d", unreachable, answered, asked, len(cands))
 	}
 	ok := &fakeProvider{name: "ok"}
-	_, _, _, unreachable = metaSearch(context.Background(), []metaProvider{dead1, ok}, "", "Reacher", 0)
+	_, _, _, unreachable = metaSearch(context.Background(), []metaProvider{dead1, ok}, "", "Reacher", 0, false)
 	if unreachable {
 		t.Fatal("a search where one source answered must not be called unreachable")
 	}

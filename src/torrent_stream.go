@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/anacrolix/torrent"
@@ -409,6 +410,9 @@ func (a *App) torrentStreamHTTP(w http.ResponseWriter, r *http.Request, route st
 		http.Error(w, err.Error(), 404)
 		return
 	}
+	// The player asking for these bytes is NOT playback starting: mpv requests the first byte about 170 ms after it
+	// launches, before it has drawn anything, and closing the card there is what made it flash and vanish. The card
+	// closes on the player's own report that time is moving (see watchPlayerPlayback).
 	// Every seek opens a new range request. Raise the pieces under it to now priority before the read
 	// starts, so the client re-targets the download to where the player is now instead of finishing a
 	// request order built for the old position. That is what made a backward seek sit in buffering
@@ -583,6 +587,28 @@ const errMpvMissing = "mpv was not found and could not be downloaded."
 // mpvEnsure installs the player when it is missing. A test replaces it.
 var mpvEnsure = ensureMpv
 
+// playerRunning is true from the moment the player actually starts on the video's bytes until it exits. The card
+// page asks about it and closes itself then, so the card never stays behind on screen and never closes before the
+// player has something to show.
+var playerRunning atomic.Bool
+
+// playerStartSeen remembers the streams the player has already asked this server for, so one playback closes the
+// card once and a second playback of the same torrent closes the next one.
+var playerStartSeen sync.Map
+
+// notePlayerPlayback runs when the player itself reports that the video is playing (its position moving), which is
+// the only evidence that something is on screen. The player's first byte request is not: mpv asks for bytes before
+// it draws a frame, so the card closed while the window was still empty. why names the signal for the log.
+func notePlayerPlayback(hash, why string) {
+	if _, seen := playerStartSeen.LoadOrStore(hash, true); seen {
+		return
+	}
+	playerRunning.Store(true)
+	if n := closeAuxViewsOfKind("watch"); n > 0 {
+		sailLogC("PLAYER", "closed %d watch card(s): playback started (%s)", n, why)
+	}
+}
+
 // startTorrentPlayer starts the player on url; the returned channel closes when the player exits. A test replaces it.
 var startTorrentPlayer = func(url, title string, x playerExtra) (<-chan struct{}, error) {
 	if err := mpvCheckBeforeLaunch(); err != nil {
@@ -592,18 +618,56 @@ var startTorrentPlayer = func(url, title string, x playerExtra) (<-chan struct{}
 	if _, err := os.Stat(p); err != nil {
 		return nil, errors.New(errMpvMissing)
 	}
-	input, script, skin, _ := writeMpvControls(mpvPlayerDir())
+	input, script, skin, wErr := writeMpvControls(mpvPlayerDir())
+	if wErr != nil {
+		sailLogC("PLAYER", "control files could not be written: %v", wErr)
+	}
+	for _, f := range []string{input, script, skin} {
+		if st, e := os.Stat(f); e == nil {
+			sailLogC("PLAYER", "%s: %d bytes", f, st.Size())
+		} else {
+			sailLogC("PLAYER", "%s: MISSING (%v)", f, e)
+		}
+	}
 	writeMpvSubList(mpvPlayerDir(), x.SubCands, x.AutoSubs)
-	cmd := exec.Command(p, mpvPlayerArgs(url, title, input, script, skin, x)...)
+	// This launch gets its own command pipe: a fixed name is one slot for the whole machine, and a player left
+	// open holds it, which makes the next player fail to bind and exit the instant it starts.
+	newPlayerPipeName()
+	// This launch's pipe, captured once: the next launch replaces the package-level name, and the playback watcher
+	// below must keep listening to the player it was started for.
+	pipe := currentPlayerPipeName()
+	args := mpvPlayerArgs(url, title, input, script, skin, x)
+	sailLogC("PLAYER", "launching: %q", append([]string{p}, args...))
+	cmd := exec.Command(p, args...)
 	quietProcess(cmd)
+	// The player's own output is the only way to see why a flag or the skin did not take effect, so it goes to the
+	// Sail log instead of nowhere.
+	if lf, e := os.Create(filepath.Join(mpvPlayerDir(), "mpv-last.log")); e == nil {
+		cmd.Stdout, cmd.Stderr = lf, lf
+		go func() { <-time.After(30 * time.Second); _ = lf.Close() }()
+	}
 	if err := cmd.Start(); err != nil {
+		sailLogC("PLAYER", "launch failed: %v (pipe %s)", err, currentPlayerPipeName())
 		return nil, fmt.Errorf("The player could not start: %v", err)
 	}
-	go bringPlayerToFront(cmd.Process.Pid)
-	go bringPlayerToFront(cmd.Process.Pid)
+	launchedAt := time.Now()
+	sailLogC("PLAYER", "launched: pid %d, pipe %s", cmd.Process.Pid, currentPlayerPipeName())
+	// The card stays open until playback really starts: the player's own request for the video's bytes is what
+	// closes it (see notePlayerPlayback), never the player process merely existing.
+	playerRunning.Store(false)
+	playerStartSeen.Range(func(k, _ any) bool { playerStartSeen.Delete(k); return true })
 	go bringPlayerToFront(cmd.Process.Pid)
 	ch := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(ch) }()
+	// The card closes on the player's own word that it is playing, never on the first byte request.
+	go watchPlayerPlayback(pipe, x.Hash, ch)
+	go startPlayerIdleWatch(ch, 2500*time.Millisecond)
+	go func() {
+		err := cmd.Wait()
+		played := playerRunning.Load()
+		playerRunning.Store(false)
+		sailLogC("PLAYER", "the player exited after %.1f s (%v), playback had started: %v", time.Since(launchedAt).Seconds(), err, played)
+		close(ch)
+	}()
 	return ch, nil
 }
 
@@ -635,7 +699,7 @@ func (a *App) watchTorrentWithSub(hash string, idx int, temp bool, title, localS
 	a.mu.Lock()
 	style := subStyleArgs(a.state.TorrentCfg)
 	a.mu.Unlock()
-	x := playerExtra{NextURL: nextURL, Style: style}
+	x := playerExtra{NextURL: nextURL, Style: style, Hash: hash}
 	watchName := ""
 	if localSub != "" {
 		x.SubFile = localSub
@@ -654,6 +718,16 @@ func (a *App) watchTorrentWithSub(hash string, idx int, temp bool, title, localS
 			x.SubCands = ss.Cands
 		}
 	}
+	// The card goes on screen first. The player used to launch before the card window existed, so the card opened
+	// onto a playback that had already asked for its first byte half a second earlier, and that is what made it
+	// flash. The wait is capped so a card that never opens cannot hold the player back.
+	if ch := currentWatchCardShown(); ch != nil {
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			sailLogC("PLAYER", "the card window did not report being shown within 5 s; starting the player anyway")
+		}
+	}
 	done, err := startTorrentPlayer(url, title, x)
 	if err != nil {
 		if temp {
@@ -663,9 +737,20 @@ func (a *App) watchTorrentWithSub(hash string, idx int, temp bool, title, localS
 	}
 	go func() {
 		<-done
+		// The card belongs to a playback that started. A player that ended before it ever read a byte never
+		// showed anything, so the card stays up with its own message instead of flashing away with no trace.
+		if playerRunning.Load() {
+			closeAuxViewsOfKind("watch")
+		} else {
+			sailLogC("PLAYER", "the player ended before playback started; the card was left open")
+		}
 		e.StreamReleased(hash)
 		if temp {
-			go raiseMain() // the window shows the Keep or Delete question
+			// The Keep or Delete question lives in the main window's torrents view, so the page is told to show
+			// that view and to refresh, and the window is raised: the question must be in front of him, not
+			// waiting behind the window for him to find the right tab.
+			evalInMain("try{if(typeof tab==='function')tab('torrents')}catch(e){}try{if(typeof refresh==='function')refresh()}catch(e){}")
+			go raiseMain()
 		}
 	}()
 	// The player's loading screen takes the title's artwork, and the hover cards take frames of the videos
