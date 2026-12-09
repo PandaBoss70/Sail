@@ -36,7 +36,7 @@ func (a *App) settingsTokens() map[string]string {
 		out["job-category:"+j.ID] = settingsToken(j.CategoryID)
 		out["job-properties:"+j.ID] = settingsToken([]string{j.Description, j.Referrer})
 		out["job-speed-limit:"+j.ID] = settingsToken(j.SpeedLimitOverride)
-		out["job-retry-policy:"+j.ID] = settingsToken(j.RetryPolicy)
+		out["job-retry-policy:"+j.ID] = settingsToken([]interface{}{j.RetryPolicy, j.RetryOff})
 	}
 	for _, q := range a.state.Queues {
 		out["managed-queue:"+q.ID] = settingsToken([]interface{}{q.Name, q.Folder, q.Concurrent})

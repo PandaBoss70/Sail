@@ -96,3 +96,15 @@ func ApplyNativeFeel(wv WebView) {
 
 // ApplyNativeFeel turns off the browser features that make a window feel like a web page: zoom, browser shortcut keys,
 // the status bar and swipe navigation. Failures are ignored; the page script blocks the same things as well.
+
+// PinZoom sets the page zoom to exactly 1. WebView2 keeps a zoom factor per site inside the profile, so a window that
+// inherits an old profile can render every page larger than the window and clip it. Pinning the factor after the view
+// is created and after every navigation makes the page always match the window.
+func PinZoom(wv WebView) {
+	defer func() { _ = recover() }()
+	c := chromiumOf(wv)
+	if c == nil || c.GetController() == nil {
+		return
+	}
+	_ = c.GetController().PutZoomFactor(1)
+}

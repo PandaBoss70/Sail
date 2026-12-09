@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/anacrolix/dht/v2"
@@ -39,24 +41,54 @@ func (a *announceOutcome) snapshot() (answered, failed, seeds int) {
 	return a.answered, a.failed, a.seeds
 }
 
+// How long one tracker request may take. The Trackers tab can wait for a slow tracker; the add window
+// cannot, so it runs on a shorter budget and shows whatever answered inside it.
+const (
+	announceBudget        = 12 * time.Second
+	inspectAnnounceBudget = 4 * time.Second
+)
+
 // announceOnce asks one tracker about one torrent and reports what came back. It is the same request the
 // Trackers tab makes: it only asks the tracker to count the swarm, so it works before the file list is known.
-func announceOnce(u string, ih [20]byte, left int64, port uint16) (seeds, leechers int, took time.Duration, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+func announceOnce(u string, ih [20]byte, left int64, port uint16, peerID [20]byte) (seeds, leechers int, peers []torrent.PeerInfo, took time.Duration, err error) {
+	return announceOnceWithin(u, ih, left, port, peerID, announceBudget)
+}
+
+// announceOnceWithin is announceOnce with an explicit deadline, for callers that cannot wait the full budget.
+func announceOnceWithin(u string, ih [20]byte, left int64, port uint16, peerID [20]byte, within time.Duration) (seeds, leechers int, peers []torrent.PeerInfo, took time.Duration, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
 	a := tracker.Announce{TrackerUrl: u, Context: ctx}
 	a.Request.InfoHash = ih
 	a.Request.Left = left
 	a.Request.NumWant = 0
 	a.Request.Port = port
-	copy(a.Request.PeerId[:], "-SL0001-announce0000")
+	a.Request.PeerId = peerID
 	started := time.Now()
 	r, err := a.Do()
 	took = time.Since(started)
 	if err != nil {
-		return 0, 0, took, err
+		return 0, 0, nil, took, err
 	}
-	return int(r.Seeders), int(r.Leechers), took, nil
+	return int(r.Seeders), int(r.Leechers), announcePeers(r.Peers), took, nil
+}
+
+// announcePeers turns the peer list a tracker answered with into addresses the torrent can dial. A
+// torrent that has lost its peers has nothing else to go on while the library's own announce retry is
+// backed off, so the list is kept instead of thrown away. A peer without a usable address is dropped.
+func announcePeers(ps []tracker.Peer) []torrent.PeerInfo {
+	out := make([]torrent.PeerInfo, 0, len(ps))
+	for _, p := range ps {
+		if p.Port <= 0 || p.Port > 65535 || len(p.IP) == 0 || p.IP.IsUnspecified() {
+			continue
+		}
+		ip := p.IP
+		if v4 := ip.To4(); v4 != nil {
+			ip = v4
+		}
+		out = append(out, torrent.PeerInfo{Addr: &net.TCPAddr{IP: ip, Port: p.Port}})
+	}
+	return out
 }
 
 // logTrackers asks every tracker of a torrent, one line each, so the log says which tracker was asked, what
@@ -79,7 +111,7 @@ func (e *torrentEngine) logTrackers(hash string, t *torrent.Torrent, out *announ
 		wg.Add(1)
 		go func(u string) {
 			defer wg.Done()
-			seeds, leechers, took, err := announceOnce(u, t.InfoHash(), left, port)
+			seeds, leechers, _, took, err := announceOnceWithin(u, t.InfoHash(), left, port, announcePeerID(), inspectAnnounceBudget)
 			if err != nil {
 				sailLogC("TORRENT", "inspect %s: tracker %s gave no answer in %d ms: %s", short, u, took.Milliseconds(), shortErr(err))
 				out.record(false, 0)
@@ -93,14 +125,24 @@ func (e *torrentEngine) logTrackers(hash string, t *torrent.Torrent, out *announ
 }
 
 // listenPort is the port the engine is listening on, 0 when the client is not running.
+// lastListenPort is the port the engine last opened. A busy engine lock answers from it, so a state request never
+// waits behind an engine that is still starting or restoring.
+var lastListenPort atomic.Int64
+
 func (e *torrentEngine) listenPort() int {
-	e.mu.Lock()
+	if !e.mu.TryLock() {
+		return int(lastListenPort.Load())
+	}
 	c := e.client
 	e.mu.Unlock()
 	if c == nil {
 		return 0
 	}
-	return c.LocalPort()
+	port := c.LocalPort()
+	if port > 0 {
+		lastListenPort.Store(int64(port))
+	}
+	return port
 }
 
 // dhtNodeCount is how many DHT nodes the client knows. Zero with the DHT on means its bootstrap could not

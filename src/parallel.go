@@ -218,8 +218,9 @@ func (a *App) parallel(ctx context.Context, j *Job) (bool, error) {
 				}
 				j.Segments[i].Speed = 0
 			}()
-			e := func() error {
-				start := starts[i] + offsets[i]
+			var got int64 // bytes this segment has already written, across attempts
+			e := runSegment(child.Done(), hostOf(j.URL), count, func() error {
+				start := starts[i] + offsets[i] + got
 				end := ends[i]
 				if start > end {
 					a.connectionState(j, i, "complete")
@@ -307,6 +308,7 @@ func (a *App) parallel(ctx context.Context, j *Job) (bool, error) {
 							return io.ErrShortWrite
 						}
 						remaining -= int64(n)
+						got += int64(n)
 						a.mu.Lock()
 						j.Done += int64(n)
 						a.connectionBytes(j, i, int64(n))
@@ -357,7 +359,7 @@ func (a *App) parallel(ctx context.Context, j *Job) (bool, error) {
 				}
 				a.connectionState(j, i, "complete")
 				return f.Sync()
-			}()
+			})
 			if e != nil {
 				errs <- e
 				cancel()

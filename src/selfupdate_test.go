@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func relFor(tag, asset string, digest string) sailProviderRelease {
@@ -45,6 +47,47 @@ func TestSelectSailRelease(t *testing.T) {
 	v, _ := sailTagParts("v0.8.0-beta.1")
 	if sailPartsNewer(v, currentSailParts()) {
 		t.Fatal("older build reported newer")
+	}
+}
+
+// The check reads GitHub in the background: the request that starts it answers at once and the page reads the
+// outcome separately, so a slow connection cannot hold a request open.
+func TestUpdateCheckAnswersBeforeTheReadFinishes(t *testing.T) {
+	a := testApp(t)
+	gate := make(chan struct{})
+	old := sailCheckFetch
+	sailCheckFetch = func(context.Context) ([]sailProviderRelease, error) {
+		<-gate
+		return []sailProviderRelease{relFor("v0.8.0-beta.6", "Sail-0.8.0-Beta-Build6-Portable.zip", "sha256:"+strings.Repeat("ab", 32))}, nil
+	}
+	defer func() { sailCheckFetch = old }()
+	sailUpdate.Lock()
+	sailUpdate.Check = sailCheckState{}
+	sailUpdate.Unlock()
+	started := time.Now()
+	w := repairRequest(t, a, "sail-update", map[string]interface{}{"Action": "check"})
+	waited := time.Since(started)
+	t.Logf("the check request answered in %v while the release list read is still open", waited)
+	if waited > 2*time.Second {
+		t.Fatalf("the check request waited %v for the release list", waited)
+	}
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"started":true`) {
+		t.Fatalf("check answered %d: %s", w.Code, w.Body.String())
+	}
+	if w = repairRequest(t, a, "sail-update", map[string]interface{}{"Action": "check-result"}); !strings.Contains(w.Body.String(), `"running":true`) {
+		t.Fatalf("a read in progress must say so: %s", w.Body.String())
+	}
+	close(gate)
+	var body string
+	for i := 0; i < 600; i++ {
+		body = repairRequest(t, a, "sail-update", map[string]interface{}{"Action": "check-result"}).Body.String()
+		if !strings.Contains(body, `"running":true`) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(body, `"outcome":"current"`) || !strings.Contains(body, `"current":"`) {
+		t.Fatalf("check result: %s", body)
 	}
 }
 

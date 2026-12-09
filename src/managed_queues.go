@@ -260,7 +260,7 @@ func (a *App) startReadyJobs() {
 			sailLogC("QUEUE", "download started: %s (%s)", j.Name, j.Source)
 			j.RetryAt = 0
 			running++
-			go a.download(ctx, j)
+			safeGo("the download of a job", func() { a.download(ctx, j) })
 		}
 	}
 }

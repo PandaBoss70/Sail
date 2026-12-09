@@ -20,8 +20,11 @@ let fails=0;const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)fails++};
  const shot=async n=>{const s=await send('Page.captureScreenshot',{format:'png'});fs.writeFileSync(path.join(shots,n),Buffer.from(s.result.data,'base64'))};
  await send('Page.enable');
  // Stub installed right after load, before the 6 s startup timer fires.
- const stub=(outcome)=>`(()=>{if(window.__calls&&window.__real){window.__calls=[]}window.__calls=[];const real=window.api;window.__real=window.__real||real;window.api=async(a,b)=>{window.__calls.push(a+':'+JSON.stringify(b));if(a==='sail-update'&&b.Action==='check')return ${outcome==='newer'?`{outcome:'newer',newer:true,current:'0.8.1 Beta build 5',latest:{tag:'v0.8.1-beta.7',version:'0.8.1 Beta build 7',size:6779198,notes:'Fixed: the update dialog appears at startup again and Cancel closes it.'}}`:`{outcome:'current',newer:false,current:'0.8.1 Beta build 5'}`};if(a==='sail-update'&&b.Action==='cancel')return {};if(a==='sail-update'&&b.Action==='download')return {};if(a==='sail-update'&&b.Action==='status')return {total:6779198,done:1000000,running:true};if(a==='auto-update-check')return {};return window.__real(a,b)};return 1})()`;
+ const stub=(outcome)=>`(()=>{if(window.__calls&&window.__real){window.__calls=[]}window.__calls=[];const real=window.api;window.__real=window.__real||real;window.api=async(a,b)=>{window.__calls.push(a+':'+JSON.stringify(b));if(a==='sail-update'&&b.Action==='check')return {started:true};if(a==='sail-update'&&b.Action==='check-result')return {running:false,result:${outcome==='newer'?`{outcome:'newer',newer:true,current:'0.8.1 Beta build 5',latest:{tag:'v0.8.1-beta.7',version:'0.8.1 Beta build 7',size:6779198,notes:'Fixed: the update dialog appears at startup again and Cancel closes it.'}}`:`{outcome:'current',newer:false,current:'0.8.1 Beta build 5'}`}};if(a==='sail-update'&&b.Action==='cancel')return {};if(a==='sail-update'&&b.Action==='download')return {};if(a==='sail-update'&&b.Action==='status')return {total:6779198,done:1000000,running:true};if(a==='auto-update-check')return {};return window.__real(a,b)};return 1})()`;
  const load=async()=>{await send('Page.navigate',{url});for(let i=0;i<100;i++){await sleep(50);if(await ev(`document.readyState!=='loading'&&typeof api==='function'&&typeof updateAutoCheck==='function'&&!window.__calls`)===true)break}};
+ // A new window starts with empty sessionStorage, which is what a fresh start of Sail gives the page. A plain reload
+ // of the same window keeps it: that is the case where the popup must stay away.
+ const restart=async()=>{await ev('sessionStorage.clear()');await load()};
  const errs=[];
  await send('Page.navigate',{url});await sleep(2000);await ev(`api('auto-update-check',{NoAutoUpdateCheck:false})`); // start from the default: check on
  // 1 startup check, newer -> dialog appears by itself
@@ -33,22 +36,31 @@ let fails=0;const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)fails++};
  await ev(`el('updateDialogCancel').click()`);await sleep(400);
  ok(await ev(`el('updateDialog').open`)===false,'Cancel closes the dialog (offer)');
  await shot('startup_dialog_after_cancel.png');
- // 3 comes back at next start (dismissal is per session)
+ // 3 the same run must not offer it again, even when the page is loaded again
  await load();await ev(stub('newer'));await sleep(7500);
+ ok(await ev(`el('updateDialog').open`)===false,'same run after a page load: no second popup');
+ ok(!(await ev(`window.__calls.join('|')`)).includes('"Auto":true'),'same run after a page load: no second automatic check');
+ await shot('same_run_after_page_load.png');
+ // 4 a manual check still shows the result when the user asks for it
+ await ev(`el('updateCheck').click()`);await sleep(1500);
+ ok(await ev(`el('updateDialog').open`)===true,'same run: a manual check still shows the result');
+ await ev(`el('updateDialogCancel').click()`);await sleep(400);
+ // 5 comes back at the next start of Sail
+ await restart();await ev(stub('newer'));await sleep(7500);
  ok(await ev(`el('updateDialog').open`)===true,'next start: dialog shows again');
- // 4 Cancel while downloading closes and cancels
+ // 6 Cancel while downloading closes and cancels
  await ev(`el('updateDialogGo').click()`);await sleep(600);
  ok(await ev(`updateDialogMode`)==='downloading','Download and install moves to downloading');
  await shot('dialog_downloading.png');
  await ev(`el('updateDialogCancel').click()`);await sleep(600);
  ok(await ev(`el('updateDialog').open`)===false,'Cancel closes the dialog (downloading)');
  ok((await ev(`window.__calls.join('|')`)).includes('"Action":"cancel"'),'Cancel while downloading sends the cancel request');
- // 5 current -> no dialog
- await load();await ev(stub('current'));await sleep(7500);
+ // 7 current -> no dialog
+ await restart();await ev(stub('current'));await sleep(7500);
  ok(await ev(`el('updateDialog').open`)===false,'startup: no dialog when up to date');
- // 6 checkbox saves and the server then skips the startup check
+ // 8 checkbox saves and the server then skips the startup check
  await ev(`window.__real('auto-update-check',{NoAutoUpdateCheck:true})`);
- await load();await ev(stub('newer'));await sleep(7500);
+ await restart();await ev(stub('newer'));await sleep(7500);
  ok(await ev(`el('autoUpdateCheck').checked`)===false,'checkbox shows the saved off state');
  ok(!(await ev(`window.__calls.join('|')`)).includes('Auto'),'setting off: no startup check is sent');
  ok(await ev(`el('updateDialog').open`)===false,'setting off: no dialog');

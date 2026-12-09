@@ -38,3 +38,14 @@ func sameDynamicVolume(a, b string) (bool, error) {
 	}
 	return left.Dev == right.Dev, nil
 }
+
+func freeDynamicSpace(path string) (uint64, error) {
+	var stat unix.Statfs_t
+	if e := unix.Statfs(path, &stat); e != nil {
+		return 0, e
+	}
+	if stat.Bsize <= 0 {
+		return 0, fmt.Errorf("Cannot determine available dynamic workspace space")
+	}
+	return uint64(stat.Bavail) * uint64(stat.Bsize), nil
+}

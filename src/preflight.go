@@ -50,6 +50,10 @@ func (a *App) openAuxWindow(kind, id string) error {
 			if r := recover(); r != nil {
 				sailLogC("WINDOW", "%s window: panic %v\n%s", kind, r, debug.Stack())
 			}
+			// The window is gone, however it ended, so the video it was showing must not keep blocking later ones.
+			if kind == "quality" {
+				a.clearPendingVideoView(id)
+			}
 		}()
 		sailLogC("WINDOW", "opening %s window in this process", kind)
 		if e := runDesktop(address, dir, false); e != nil {
@@ -410,4 +414,14 @@ func (a *App) removeEntries(id string, all bool) error {
 		return e
 	}
 	return nil
+}
+
+// clearPendingVideoView frees the waiting video when the window that showed it has ended. Only the window that owns
+// the slot may free it, so a newer candidate is never dropped by an older window closing late.
+func (a *App) clearPendingVideoView(id string) {
+	a.videoPendingMu.Lock()
+	defer a.videoPendingMu.Unlock()
+	if a.pendingVideoView == id {
+		a.pendingVideoURL, a.pendingVideoTitle, a.pendingVideoView = "", "", ""
+	}
 }

@@ -28,11 +28,12 @@ let fails=0;const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)fails++};
   window.__views=[
    {active:true,done:0,total:136*${MB},tools:[row('yt-dlp','yt-dlp','waiting',0,18),row('deno','Deno','waiting',0,38),row('ffmpeg','FFmpeg','waiting',0,80),row('ffprobe','ffprobe','waiting',0,0)]},
    {active:true,done:33*${MB},total:136*${MB},tools:[row('yt-dlp','yt-dlp','done',18,18),row('deno','Deno','downloading',15,38),row('ffmpeg','FFmpeg','waiting',0,80),row('ffprobe','ffprobe','waiting',0,0)]},
-   {active:true,done:106*${MB},total:136*${MB},tools:[row('yt-dlp','yt-dlp','done',18,18),row('deno','Deno','done',38,38),row('ffmpeg','FFmpeg','downloading',50,80),row('ffprobe','ffprobe','downloading',0,0)]}];
+   {active:true,done:106*${MB},total:136*${MB},tools:[row('yt-dlp','yt-dlp','done',18,18),row('deno','Deno','done',38,38),row('ffmpeg','FFmpeg','downloading',50,80),row('ffprobe','ffprobe','downloading',0,0)]},
+   {active:false,done:136*${MB},total:136*${MB},tools:[row('yt-dlp','yt-dlp','done',18,18),row('deno','Deno','done',38,38),row('ffmpeg','FFmpeg','done',80,80),row('ffprobe','ffprobe','done',0,0)]}];
   window.api=async(a,b)=>{
    if(a==='tools'){
     if(b.Action==='status')return {supported:true,platform:'windows/amd64',selection:{},selectionToken:'t',tools:[{ID:'yt-dlp',Name:'yt-dlp',Error:'Not installed'},{ID:'deno',Name:'Deno',Error:'Not installed'},{ID:'ffmpeg',Name:'FFmpeg',Error:'Not installed'},{ID:'ffprobe',Name:'ffprobe',Error:'Not installed'}]};
-    if(b.Action==='releases')return {releases:[{Version:'v1'}]};
+    if(b.Action==='releases')return {started:true};if(b.Action==='releases-result')return {running:false,releases:[{Version:'v1'}]};
     if(b.Action==='progress')return window.__views[window.__phase];
     if(b.Action==='apply'){window.__applies++;return new Promise((r,j)=>{window.__finish=r;window.__fail=j})}
    }
@@ -66,12 +67,12 @@ let fails=0;const ok=(c,m)=>{console.log((c?'PASS ':'FAIL ')+m);if(!c)fails++};
  await shot('tools-progress-4-failed.png');
  await ev(`window.__phase=0;[...el('toolsBanner').querySelectorAll('button')].find(b=>b.textContent==='Try again').click()`);await sleep(1000);
  ok(await ev(`window.__applies===2`),'Try again starts one new attempt');
- await ev(`window.__finish({ok:true})`);await sleep(1500);
+ await ev(`window.__phase=3;window.__finish({ok:true})`);await sleep(1500);
  ok(await ev(`!el('toolsBanner').querySelector('.tools-progress')`),'progress panel is gone after the install ends');
  // with the switch on, pressing Check tools again with missing tools repairs them (one attempt, no loop)
  await ev(`toolsLaunchCheck(true)`);await sleep(1000);
  ok(await ev(`window.__applies===3`),'switch on: Check tools again with missing tools starts one download');
- await ev(`window.__finish({ok:true})`);await sleep(1500);
+ await ev(`window.__phase=3;window.__finish({ok:true})`);await sleep(1500);
  // automatic download setting: on by default, off stops the automatic start but keeps the manual button
  ok(await ev(`el('autoTools')&&el('autoTools').checked&&!state.state.NoAutoTools`),'automatic download is on by default');
  await ev(`el('autoTools').click()`);await sleep(800);

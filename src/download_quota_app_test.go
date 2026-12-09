@@ -350,7 +350,7 @@ func TestDownloadQuotaErrorAutomaticRetryPolicyRemainsExplicit(t *testing.T) {
 				j.Status = "downloading"
 				j.Running = true
 				a.download(context.Background(), j)
-				if j.Status != "error" || (j.RetryAt > 0) != enabled || j.QuotaWaiting != 0 {
+				if j.Status != "error" || (j.RetryAt > 0) != (enabled || mode != "dynamic") || j.QuotaWaiting != 0 {
 					t.Fatal(mode, enabled, j.Status, j.Error, j.RetryAt, j.QuotaWaiting)
 				}
 			})

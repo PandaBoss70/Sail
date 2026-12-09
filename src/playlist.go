@@ -400,7 +400,7 @@ func (a *App) playlistAdd(w http.ResponseWriter, r *http.Request) {
 	items := append([]playlistItem(nil), q.Items...)
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Index < items[j].Index })
 	total := len(ins.Entries)
-	go a.playlistWorker(ctx, run, ins, items, folder, q.Number, q.Start, q.Inspection, total)
+	safeGo("a playlist download", func() { a.playlistWorker(ctx, run, ins, items, folder, q.Number, q.Start, q.Inspection, total) })
 	jsonOut(w, map[string]interface{}{"total": len(items), "folder": folder})
 }
 

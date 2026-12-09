@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"github.com/anacrolix/torrent/bencode"
-	"github.com/anacrolix/torrent/storage"
 	"golang.org/x/time/rate"
 	"math"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -26,46 +26,49 @@ const maxTorrentFileBytes = 10 << 20
 // torrentEngine starts the BitTorrent client lazily: no port is opened
 // until the first torrent is added, and it is closed when idle.
 type torrentEngine struct {
-	sched       map[string]*time.Timer // timed starts waiting to fire, by hash
-	mu          sync.Mutex
-	client      *torrent.Client
-	dir         string
-	seed        bool
-	prev        map[string]torrentSample
-	paused      map[string]bool
-	lastPeers   map[string][]torrent.PeerInfo // peers a paused torrent was connected to, tried again on resume
-	addedPeers  map[string][]torrent.PeerInfo // peers handed to the engine, kept so a storage move can carry them over
-	checking    map[string]bool
-	checkDone   map[string]int // pieces verified so far in a running recheck
-	pending     map[string]bool
-	seq         map[string]bool
-	limits      map[string][2]int64
-	cats        map[string]string
-	seqStop     chan struct{}
-	dirs        map[string]string
-	order       []string
-	names       map[string]string
-	noUpload    map[string]bool
-	torrentFile map[string]string // the .torrent file saved next to the download, when the user asked to keep it
-	skipSaved   map[string][]int
-	stateDir    string
-	local       bool              // tests: loopback only, no DHT
-	onDone      func(name string) // called once when a torrent that was downloading finishes
-	working     map[string]bool
-	seedSince   map[string]time.Time // when a torrent was first seen seeding in this session
-	limitHit    map[string]bool      // seeding stopped by the ratio or time limit; the user may turn it back on
-	metaText    map[string][2]string // comment and creator read from the .torrent file when it was added
-	watchStop   chan struct{}
-	set         TorrentSettings
-	dlim        *rate.Limiter
-	ulim        *rate.Limiter
-	queued      map[string]bool
-	qSkip       map[string][]int
-	forced      map[string]bool
-	streams     map[string]*torrentStreamState
-	listURL     func() string // public tracker list address chosen in Settings, empty = off
-	incomingSeen bool // a peer has connected in from outside this session: the port works
-	incomingPort int  // the port that connection arrived on; a different port starts over
+	// broken keeps saved records that could not be restored, so they stay visible and removable instead of
+	// disappearing or taking the whole list down with them.
+	broken       map[string]brokenTorrent
+	sched        map[string]*time.Timer // timed starts waiting to fire, by hash
+	mu           sync.Mutex
+	client       *torrent.Client
+	dir          string
+	seed         bool
+	prev         map[string]torrentSample
+	paused       map[string]bool
+	lastPeers    map[string][]torrent.PeerInfo // peers a paused torrent was connected to, tried again on resume
+	addedPeers   map[string][]torrent.PeerInfo // peers handed to the engine, kept so a storage move can carry them over
+	checking     map[string]bool
+	checkDone    map[string]int // pieces verified so far in a running recheck
+	pending      map[string]bool
+	seq          map[string]bool
+	limits       map[string][2]int64
+	cats         map[string]string
+	seqStop      chan struct{}
+	dirs         map[string]string
+	order        []string
+	names        map[string]string
+	noUpload     map[string]bool
+	torrentFile  map[string]string // the .torrent file saved next to the download, when the user asked to keep it
+	skipSaved    map[string][]int
+	stateDir     string
+	local        bool              // tests: loopback only, no DHT
+	onDone       func(name string) // called once when a torrent that was downloading finishes
+	working      map[string]bool
+	seedSince    map[string]time.Time // when a torrent was first seen seeding in this session
+	limitHit     map[string]bool      // seeding stopped by the ratio or time limit; the user may turn it back on
+	metaText     map[string][2]string // comment and creator read from the .torrent file when it was added
+	watchStop    chan struct{}
+	set          TorrentSettings
+	dlim         *rate.Limiter
+	ulim         *rate.Limiter
+	queued       map[string]bool
+	qSkip        map[string][]int
+	forced       map[string]bool
+	streams      map[string]*torrentStreamState
+	listURL      func() string // public tracker list address chosen in Settings, empty = off
+	incomingSeen bool          // a peer has connected in from outside this session: the port works
+	incomingPort int           // the port that connection arrived on; a different port starts over
 }
 
 type torrentFileInfo struct {
@@ -124,6 +127,7 @@ type torrentInfo struct {
 	DownLimit      int64                `json:"downLimit"`
 	UpLimit        int64                `json:"upLimit"`
 	Category       string               `json:"category"`
+	Broken         string               `json:"broken,omitempty"`
 	PeerList       []torrentPeerInfo    `json:"peerList"`
 	Trackers       []torrentTrackerInfo `json:"trackers"`
 }
@@ -143,6 +147,11 @@ func (e *torrentEngine) start() (*torrent.Client, error) {
 	}
 	cfg := torrent.NewDefaultClientConfig()
 	cfg.DataDir = e.dir
+	// A magnet or a new .torrent is added without a spec of its own, so the library uses the client's default storage
+	// for it. The default storage is the library's own piece database, unguarded: a corrupt one in the default folder
+	// could still take the process down when he adds something. Point it at the guarded storage for the default folder
+	// so every path (restore, add, magnet, move) goes through the guard.
+	cfg.DefaultStorage = e.fileStorage(e.dir)
 	// Sail shares while downloading and after: Stop seeding on a torrent turns upload off for that torrent only.
 	cfg.Seed = true
 	cfg.NoUpload = false
@@ -154,17 +163,28 @@ func (e *torrentEngine) start() (*torrent.Client, error) {
 	}
 	cfg.DownloadRateLimiter, cfg.UploadRateLimiter = e.dlim, e.ulim
 	e.set.applyClientConfig(cfg)
-	// The library's ceiling of 25 half-open dials per torrent is what a magnet sits on when the peers it found
-	// are unreachable: the log showed exactly 25 half-open and 0 connected for minutes, so no new peer was ever
-	// dialled while those hung. More slots and a shorter handshake timeout keep discovery moving.
-	if cfg.HalfOpenConnsPerTorrent < 50 {
-		cfg.HalfOpenConnsPerTorrent = 50
+	// The library doubles the wait after every failed announce, up to half an hour by default, so one burst
+	// of failures (a sleep, a dropped connection, a tracker that timed out) leaves a torrent with no announce
+	// and no peers for that long. Sail hands such a torrent the peers its own tracker checks already hold
+	// (topUpPeers); this keeps the library's own retry close behind that instead of half an hour away.
+	if cfg.FailedAnnounceMinInterval <= 0 || cfg.FailedAnnounceMinInterval > 30*time.Second {
+		cfg.FailedAnnounceMinInterval = 30 * time.Second
 	}
-	if cfg.TotalHalfOpenConns > 0 && cfg.TotalHalfOpenConns < 100 {
-		cfg.TotalHalfOpenConns = 100
+	if cfg.FailedAnnounceMaxInterval <= 0 || cfg.FailedAnnounceMaxInterval > 5*time.Minute {
+		cfg.FailedAnnounceMaxInterval = 5 * time.Minute
 	}
-	if cfg.HandshakesTimeout <= 0 || cfg.HandshakesTimeout > 8*time.Second {
-		cfg.HandshakesTimeout = 8 * time.Second
+	// Half-open dials are the ones that have not answered yet. The log showed the count sitting at the cap for
+	// minutes with nothing connected, so a swarm of unreachable peers starved every live peer of a slot. The
+	// cap has to be small enough that dead dials cannot fill it, and the handshake timeout short enough that a
+	// slot comes back quickly.
+	if cfg.HalfOpenConnsPerTorrent == 0 || cfg.HalfOpenConnsPerTorrent > maxHalfOpenPerTorrent {
+		cfg.HalfOpenConnsPerTorrent = maxHalfOpenPerTorrent
+	}
+	if cfg.TotalHalfOpenConns == 0 || cfg.TotalHalfOpenConns > maxHalfOpenTotal {
+		cfg.TotalHalfOpenConns = maxHalfOpenTotal
+	}
+	if cfg.HandshakesTimeout <= 0 || cfg.HandshakesTimeout > maxHandshakeTimeout {
+		cfg.HandshakesTimeout = maxHandshakeTimeout
 	}
 	if e.local {
 		cfg.NoDHT = true
@@ -181,9 +201,13 @@ func (e *torrentEngine) start() (*torrent.Client, error) {
 		c, err = torrent.NewClient(cfg)
 	}
 	if err != nil {
+		// A client that cannot be created leaves every add refusing. Say why in the log instead of failing quietly,
+		// and leave e.client nil so the next add tries again.
+		sailLogC("TORRENT", "the torrent engine could not start: %v", err)
 		return nil, err
 	}
 	e.client = c
+	setAnnounceIdentity(c.LocalPort(), c.PeerID())
 	e.incomingSeen, e.incomingPort = false, 0 // a new listener has not been reached yet
 	// One line at start so the log says what the engine is allowed to do, instead of leaving it to inference
 	// when a magnet later finds no peers.
@@ -218,6 +242,10 @@ func (e *torrentEngine) watchDone(stop chan struct{}) {
 	}
 }
 
+// maxRecoverPeers caps how many peers one recovery hands to a torrent, so a tracker that answers with a huge
+// swarm cannot flood the client's peer set.
+const maxRecoverPeers = 100
+
 // peerTopUpAt remembers when a torrent was last asked for peers again, so a torrent with none does not re-announce
 // on every tick.
 var peerTopUpAt = struct {
@@ -226,10 +254,21 @@ var peerTopUpAt = struct {
 }{m: map[string]time.Time{}}
 
 // topUpPeers keeps peer discovery going while a download runs. The library announces on its own schedule and
-// re-dials what it knows, but a swarm it found nothing in stays quiet for a long time; adding the torrent's own
-// trackers again asks them for peers now. Only a torrent that is still missing data, has fewer than three
-// connected peers and has not been asked in the last two minutes is touched, so this never becomes a loop of
-// announces.
+// re-dials what it knows, but a swarm it found nothing in stays quiet for a long time. Adding the torrent's own
+// trackers again does not ask them anything - the library merges the addresses it already has - so the peers
+// Sail's own tracker checks have already been told about are handed to the torrent directly, which is what
+// brings a torrent with no connections back without a manual reannounce. Only a torrent that is still missing
+// data, has fewer than three connected peers and has not been asked in the last minute is touched, so this
+// never becomes a loop.
+const (
+	// maxHalfOpenPerTorrent bounds the dials that have not answered yet, so a handful of dead peers cannot
+	// occupy every slot a live peer needs. maxHalfOpenTotal does the same across all torrents, and
+	// maxHandshakeTimeout decides how long a slot is held before the peer is treated as dead.
+	maxHalfOpenPerTorrent = 8
+	maxHalfOpenTotal      = 64
+	maxHandshakeTimeout   = 4 * time.Second
+)
+
 func (e *torrentEngine) topUpPeers() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -246,12 +285,17 @@ func (e *torrentEngine) topUpPeers() {
 		hash := t.InfoHash().HexString()
 		peerTopUpAt.Lock()
 		last := peerTopUpAt.m[hash]
-		if time.Since(last) < 2*time.Minute {
+		if time.Since(last) < time.Minute {
 			peerTopUpAt.Unlock()
 			continue
 		}
 		peerTopUpAt.m[hash] = time.Now()
 		peerTopUpAt.Unlock()
+		if peers := probePeers(t, maxRecoverPeers); len(peers) > 0 {
+			if n := t.AddPeers(peers); n > 0 {
+				sailLogC("TORRENT", "%s: %d peer(s) from its trackers handed to the torrent while it had %d connected", hash, n, t.Stats().ActivePeers)
+			}
+		}
 		var tier []string
 		for _, u := range trackerList(t) {
 			if validTrackerURL(u) {
@@ -303,13 +347,26 @@ func (e *torrentEngine) AddFile(data []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	hasV1, hasV2, err := torrentInfoShape(mi)
+	if err != nil {
+		return "", err
+	}
+	if !hasV1 {
+		sailLogC("TORRENT", "a torrent file was refused: it is v2-only (the info dictionary has no v1 pieces)")
+		return "", errors.New(v2OnlyRefusal)
+	}
+	if hasV2 {
+		sailLogC("TORRENT", "a hybrid v1+v2 torrent file was added with its v1 data")
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	c, err := e.start()
 	if err != nil {
 		return "", err
 	}
-	t, err := c.AddTorrent(mi)
+	// Added from a cleaned-up spec, so a torrent file with hundreds of trackers or a junk url-list cannot flood the
+	// announce fan-out.
+	t, _, err := c.AddTorrentSpec(specFromMeta(mi))
 	if err != nil {
 		return "", err
 	}
@@ -325,7 +382,7 @@ func (e *torrentEngine) List() []torrentInfo { return e.list(false) }
 func (e *torrentEngine) list(withPending bool) []torrentInfo {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	out := []torrentInfo{}
+	out := e.brokenLocked()
 	if e.client == nil {
 		return out
 	}
@@ -335,6 +392,10 @@ func (e *torrentEngine) list(withPending bool) []torrentInfo {
 	now := time.Now()
 	for _, t := range e.orderedLocked() {
 		h := t.InfoHash().HexString()
+		if _, isBroken := e.broken[h]; isBroken {
+			// Kept in the list as broken: it must not also show as a live torrent.
+			continue
+		}
 		if e.pending[h] && !withPending {
 			continue
 		}
@@ -557,6 +618,17 @@ func (e *torrentEngine) SetTorrentFile(hash, path string) {
 func (e *torrentEngine) Start(hash string, skip map[int]bool, dir string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.client == nil {
+		// The engine is not up. Say that, and try to start it now: an engine that never came up makes every add
+		// refuse, and "torrent not ready" would send him looking in the wrong place.
+		if _, err := e.start(); err != nil {
+			if err.Error() == "no save folder" {
+				return err
+			}
+			sailLogC("TORRENT", "add refused: the torrent engine is not running: %v", err)
+			return fmt.Errorf("the torrent engine is not running: %w", err)
+		}
+	}
 	t := e.find(hash)
 	if t == nil || t.Info() == nil {
 		return errors.New("torrent not ready")
@@ -572,7 +644,7 @@ func (e *torrentEngine) Start(hash string, skip map[int]bool, dir string) error 
 		}
 		mi := t.Metainfo()
 		spec := specFromMeta(&mi)
-		spec.Storage = storage.NewFile(dir)
+		spec.Storage = e.fileStorage(dir)
 		t.Drop()
 		nt, _, err := e.client.AddTorrentSpec(spec)
 		if err != nil {
@@ -609,22 +681,74 @@ func (e *torrentEngine) RemoveFiles(hash string, del bool) { e.RemoveWith(hash, 
 // RemoveWith drops the torrent from the list. delData also deletes the downloaded files inside the torrent's own save
 // folder; delTorrent also deletes the .torrent file Sail saved next to the download (never any other file).
 func (e *torrentEngine) RemoveWith(hash string, delData, delTorrent bool) {
+	for _, p := range e.RemoveWithReport(hash, delData, delTorrent) {
+		sailLogC("TORRENT", "a file of a removed torrent stays on disk: %s", p)
+	}
+}
+
+// removeFileWithRetry deletes one file, waiting out a handle that is still open. The torrent library releases its data
+// files a moment after the torrent is dropped, and on Windows a file that is still open cannot be deleted at all, so a
+// first refusal is retried instead of leaving the data behind.
+func removeFileWithRetry(path string) error {
+	var err error
+	for i := 0; i < 8; i++ {
+		err = os.Remove(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return err
+}
+
+// RemoveWithReport removes a torrent and reports every file it could not delete, as "path: reason", so the window can
+// say which file stayed and why instead of silently keeping the data.
+func (e *torrentEngine) RemoveWithReport(hash string, delData, delTorrent bool) []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	var left []string
+	if e.clearBrokenLocked(hash) {
+		// A record that never restored has no files of its own to delete, so removing it clears the record and the
+		// saved copy of the .torrent file, and nothing else.
+		if e.client == nil {
+			e.saveWithoutLocked(hash)
+		} else {
+			e.persistLocked()
+		}
+		sailLogC("TORRENT", "the broken torrent record %s was removed from the list", hash)
+		return left
+	}
 	if t := e.find(hash); t != nil {
 		var paths []string
 		base := e.dirOf(hash)
-		if delData && t.Info() != nil {
-			for _, f := range t.Files() {
-				if p, err := safeTorrentPath(base, f.Path()); err == nil {
-					paths = append(paths, p)
+		if delData {
+			if t.Info() == nil {
+				// No file list yet: say so rather than pretending the data was deleted.
+				sailLogC("TORRENT", "the file list of this torrent is not known yet, so its data stays on disk")
+				left = append(left, "the file list of this torrent is not known yet, so its data stays in "+base)
+			} else {
+				for _, f := range t.Files() {
+					if p, err := safeTorrentPath(base, f.Path()); err == nil {
+						paths = append(paths, p)
+					}
 				}
 			}
 		}
 		saved := e.torrentFile[hash]
 		t.Drop()
 		for _, p := range paths {
-			os.Remove(p)
+			ok := true
+			// A file that is not finished yet is on disk as name.part, so both names are removed. Deleting only the
+			// finished name is why an unfinished torrent kept all of its data.
+			for _, q := range []string{p, p + ".part"} {
+				if err := removeFileWithRetry(q); err != nil && !errors.Is(err, os.ErrNotExist) {
+					left = append(left, q+": "+err.Error())
+					ok = false
+				}
+			}
+			if !ok {
+				continue
+			}
 			// Folders the torrent made are removed when they are empty, never the save folder itself.
 			for d := filepath.Dir(p); d != base && strings.HasPrefix(d, base+string(filepath.Separator)); d = filepath.Dir(d) {
 				if os.Remove(d) != nil {
@@ -664,6 +788,7 @@ func (e *torrentEngine) RemoveWith(hash string, delData, delTorrent bool) {
 		e.client.Close()
 		e.client = nil
 	}
+	return left
 }
 
 func (e *torrentEngine) Close() {
@@ -1015,12 +1140,128 @@ func (e *torrentEngine) DirOf(h string) string {
 	return e.dirOf(h)
 }
 
-// specFromMeta builds a spec from the info and trackers only (no v2 piece layers).
+// specFromMeta builds a spec from the info and trackers only (no v2 piece layers), with the tracker and web seed lists
+// cleaned up first: an address with no announce path is repaired, an address with an unusable scheme, host or port is
+// dropped, and both lists are capped.
 func specFromMeta(mi *metainfo.MetaInfo) *torrent.TorrentSpec {
 	sp := torrent.TorrentSpecFromMetaInfo(mi)
 	sp.PieceLayers = nil
+	tiers, trackersDropped, trackersRepaired, trackersCapped := sanitizeTrackerTiers(sp.Trackers)
+	sp.Trackers = tiers
+	seeds, seedsDropped := sanitizeWebseeds(sp.Webseeds)
+	sp.Webseeds = seeds
+	if trackersDropped > 0 || trackersRepaired > 0 || trackersCapped > 0 || seedsDropped > 0 {
+		sailLogC("TORRENT", "torrent %q: tracker and web seed list cleaned up: %d trackers kept (the most %d), %d repaired to /announce, %d dropped, %d over the limit; %d web seeds kept (the most %d), %d dropped",
+			sp.DisplayName, trackerCount(tiers), maxTorrentTrackers, trackersRepaired, trackersDropped, trackersCapped, len(seeds), maxTorrentWebseeds, seedsDropped)
+	}
 	return sp
 }
+
+// maxTorrentTrackers caps the trackers one torrent may use. A torrent file can carry hundreds (one real torrent had 171
+// addresses in 86 tiers); every address is announced to on its own, and a long list of dead trackers is what makes
+// announces pile up and a torrent stall.
+const maxTorrentTrackers = 40
+
+// maxTorrentWebseeds caps the web seeds (BEP 19 "url-list") taken from a torrent file.
+const maxTorrentWebseeds = 20
+
+func trackerCount(tiers [][]string) int {
+	n := 0
+	for _, tier := range tiers {
+		n += len(tier)
+	}
+	return n
+}
+
+// sanitizeTrackerTiers keeps the usable tracker addresses, repairs the ones without an announce path, drops the rest and
+// caps the total.
+func sanitizeTrackerTiers(tiers [][]string) (out [][]string, dropped, repaired, capped int) {
+	kept := 0
+	for _, tier := range tiers {
+		var keep []string
+		for _, raw := range tier {
+			if kept >= maxTorrentTrackers {
+				capped++
+				continue
+			}
+			address, wasRepaired, ok := usableTrackerURL(raw)
+			if !ok {
+				dropped++
+				continue
+			}
+			if wasRepaired {
+				repaired++
+			}
+			keep = append(keep, address)
+			kept++
+		}
+		if len(keep) > 0 {
+			out = append(out, keep)
+		}
+	}
+	return out, dropped, repaired, capped
+}
+
+// usableTrackerURL returns the address to hand to the engine. An address with no path at all (udp://host:port) is
+// repaired to udp://host:port/announce; an address with an unusable scheme, host or port is refused.
+func usableTrackerURL(raw string) (address string, repaired bool, ok bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", false, false
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return "", false, false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "udp", "http", "https", "ws", "wss":
+	default:
+		return "", false, false
+	}
+	if u.Host == "" || u.Hostname() == "" {
+		return "", false, false
+	}
+	if p := u.Port(); p != "" {
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
+			return "", false, false
+		}
+	}
+	if u.Path == "" || u.Path == "/" {
+		u.Path = "/announce"
+		repaired = true
+	}
+	return u.String(), repaired, true
+}
+
+// sanitizeWebseeds keeps the http and https web seed addresses and caps the list.
+func sanitizeWebseeds(seeds []string) (out []string, dropped int) {
+	for _, raw := range seeds {
+		if len(out) >= maxTorrentWebseeds {
+			dropped++
+			continue
+		}
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil || (strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https") || u.Host == "" {
+			dropped++
+			continue
+		}
+		out = append(out, u.String())
+	}
+	return out, dropped
+}
+
+// torrentInfoShape says what the info dictionary holds. Sail's engine works with v1 torrents; a v2-only torrent has no v1
+// hash, so it is refused with a readable message instead of being added as an entry with no hash.
+func torrentInfoShape(mi *metainfo.MetaInfo) (hasV1, hasV2 bool, err error) {
+	info, err := mi.UnmarshalInfo()
+	if err != nil {
+		return false, false, err
+	}
+	return info.HasV1(), info.HasV2(), nil
+}
+
+// v2OnlyRefusal is what the user sees for a torrent Sail cannot download.
+const v2OnlyRefusal = "This is a BitTorrent v2-only torrent (it has no v1 pieces). Sail downloads v1 torrents, so this one cannot be added. A hybrid torrent that carries both v1 and v2 data works."
 
 // peerHostPort splits a peer's remote address into host and port. Peers that connect over uTP (and other
 // transports) do not use a TCP address type, so the text form "ip:port" is parsed as well; without it those peers

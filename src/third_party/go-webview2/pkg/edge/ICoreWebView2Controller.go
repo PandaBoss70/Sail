@@ -1,6 +1,7 @@
 package edge
 
 import (
+	"math"
 	"unsafe"
 
 	"github.com/jchv/go-webview2/internal/w32"
@@ -88,6 +89,19 @@ func (i *ICoreWebView2Controller) PutIsVisible(isVisible bool) error {
 	_, _, err = i.vtbl.PutIsVisible.Call(
 		uintptr(unsafe.Pointer(i)),
 		uintptr(boolToInt(isVisible)),
+	)
+	if err != windows.ERROR_SUCCESS {
+		return err
+	}
+	return nil
+}
+
+// PutZoomFactor sets the page zoom. 1.0 is the browser's own scale, which is what makes the page match the window.
+func (i *ICoreWebView2Controller) PutZoomFactor(z float64) error {
+	var err error
+	_, _, err = i.vtbl.PutZoomFactor.Call(
+		uintptr(unsafe.Pointer(i)),
+		uintptr(math.Float64bits(z)),
 	)
 	if err != windows.ERROR_SUCCESS {
 		return err

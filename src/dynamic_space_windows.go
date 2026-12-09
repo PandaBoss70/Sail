@@ -48,3 +48,15 @@ func sameDynamicVolume(a, b string) (bool, error) {
 	}
 	return left == right, nil
 }
+
+func freeDynamicSpace(path string) (uint64, error) {
+	p16, e := windows.UTF16PtrFromString(path)
+	if e != nil {
+		return 0, e
+	}
+	var free, total, all uint64
+	if e = windows.GetDiskFreeSpaceEx(p16, &free, &total, &all); e != nil {
+		return 0, e
+	}
+	return free, nil
+}

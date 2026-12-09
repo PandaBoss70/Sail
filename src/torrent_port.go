@@ -1,6 +1,10 @@
 package main
 
-import "github.com/anacrolix/torrent"
+import (
+	"sync/atomic"
+
+	"github.com/anacrolix/torrent"
+)
 
 // The listen port the torrent engine uses, and how Settings shows it.
 //
@@ -61,17 +65,38 @@ type torrentConnectView struct {
 //   - firewalled: a port is open but no peer has connected in yet. This is not a diagnosis: a quiet swarm, no
 //     active torrent or a port that just opened reads the same. A router that does not forward the port, or a
 //     firewall, may also be the reason, which is why the window offers it as a possibility and not a verdict.
+//
 // The online state is sticky for the session, like other clients: once a peer reached us, the port worked.
+// lastConnView is the most recent answer connectability worked out. A busy engine lock answers from it, so the
+// window can be told what is known without waiting for an engine that is starting or restoring.
+var lastConnView atomic.Pointer[torrentConnectView]
+
+// rememberConnView keeps the last measurement for the next call that finds the engine busy.
+func rememberConnView(state string, port int) {
+	v := torrentConnectView{State: state, Port: port, Local: true}
+	lastConnView.Store(&v)
+}
+
 func (e *torrentEngine) connectability() (state string, port int) {
-	e.mu.Lock()
+	// The engine lock is held while the client is created and while a saved torrent is restored, and the window asks
+	// for this on every state request. Waiting there holds up the whole page, so a busy lock answers at once from the
+	// last measurement instead of blocking behind an engine that is still coming up.
+	if !e.mu.TryLock() {
+		if v := lastConnView.Load(); v != nil {
+			return v.State, v.Port
+		}
+		return "offline", 0
+	}
 	c := e.client
 	seen := e.incomingSeen
 	e.mu.Unlock()
 	if c == nil {
+		rememberConnView("offline", 0)
 		return "offline", 0
 	}
 	port = c.LocalPort()
 	if port == 0 {
+		rememberConnView("offline", 0)
 		return "offline", 0
 	}
 	if seen && port != e.incomingPort {
@@ -101,8 +126,10 @@ func (e *torrentEngine) connectability() (state string, port int) {
 		}
 	}
 	if seen {
+		rememberConnView("online", port)
 		return "online", port
 	}
+	rememberConnView("firewalled", port)
 	return "firewalled", port
 }
 

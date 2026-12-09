@@ -191,7 +191,11 @@ func TestUpdaterAutoCheckDue(t *testing.T) {
 	if !a.updaterAutoDue() {
 		t.Fatal("on by default")
 	}
+	if a.updaterAutoDue() {
+		t.Error("one automatic check per run: a page loaded again must not check again")
+	}
 	a.mu.Lock()
+	a.updaterAutoAt = time.Time{}
 	a.state.NoAutoUpdateCheck = true
 	a.mu.Unlock()
 	if a.updaterAutoDue() {

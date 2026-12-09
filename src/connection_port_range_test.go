@@ -137,6 +137,18 @@ func TestHelloRevealsOnlyAFingerprintAndOnlyToTheExtension(t *testing.T) {
 	}
 }
 
+// The background worker must look for Sail again when the saved link is refused (the port may now belong to
+// something else), and a refused reply must never count as a live connection.
+func TestExtensionRetriesAfterARefusedLink(t *testing.T) {
+	node, e := exec.LookPath("node")
+	if e != nil {
+		t.Skip("needs node")
+	}
+	if out, e := exec.Command(node, "extension_api_test.cjs").CombinedOutput(); e != nil {
+		t.Fatal(string(out))
+	}
+}
+
 func TestExtensionRediscoveryFindsSailOnAnotherPort(t *testing.T) {
 	node, e := exec.LookPath("node")
 	if e != nil {

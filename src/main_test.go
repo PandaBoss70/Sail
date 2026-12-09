@@ -15,6 +15,10 @@ import (
 
 func testApp(t *testing.T) *App {
 	t.Helper()
+	// What one test taught Sail about 127.0.0.1 must not shape the next test.
+	learnedHosts.Lock()
+	learnedHosts.m = map[string]learnedHost{}
+	learnedHosts.Unlock()
 	a, e := newApp(t.TempDir())
 	if e != nil {
 		t.Fatal(e)

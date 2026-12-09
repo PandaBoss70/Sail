@@ -1,4 +1,9 @@
 [
+  "The connection was interrupted",
+  "The server is temporarily unavailable",
+  "The server closed the connection",
+  "No internet connection",
+  "Sail checks these addresses itself. Peers connected now: {n}.",
   ". Keep the tools folder next to Sail.exe.",
   ". Open External tools and download them.",
   "0 means unlimited. Each queue controls simultaneous files. The speed limit is shared by all active transfers. Server support is required for resume and multiple connections.",

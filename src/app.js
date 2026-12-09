@@ -172,6 +172,7 @@ function tab(id) {
   if (id === 'torrentSettings') { try { loadSubFonts(); loadSubKeyState(); loadMetaKeyState() } catch (e) {} }
   if (id === 'help') el('helpFrame').src = base + 'help';
   if (id === 'developer' && typeof loadLogView === 'function') loadLogView();
+  try { refreshPortInUse() } catch (e) {}
 }
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => tab(b.dataset.tab));
 el('newButton').onclick = () => tab('new');
@@ -208,6 +209,112 @@ function statusLabel(status) {
   };
   return labels[status] || status;
 }
+// Every table in the app sorts when a column header is clicked: the first click groups identical values
+// together in ascending order, the second reverses those groups, the third goes back to the table's own order.
+// The choice is kept per table and re-applied whenever rows change, so a redraw never loses it.
+const tableSorts = new Map();
+const SORT_SIZE = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12, kib: 1024, mib: 1048576, gib: 1073741824, tib: 1099511627776 };
+function tableSortKey(table) {
+  if (table.dataset.sailSort) return table.dataset.sailSort;
+  const labels = [...(table.rows[0]?.cells || [])].map(c => c.textContent.trim()).join('|');
+  return (table.closest('.view')?.id || '') + '#' + labels;
+}
+// Numbers sort as numbers, sizes and speeds by their real byte value, everything else as text in the
+// interface language, so "1.2 GB" lands above "900 MB" and equal statuses sit together.
+function sortableValue(cell) {
+  const raw = cell.dataset.sortValue !== undefined ? cell.dataset.sortValue : cell.textContent;
+  const text = String(raw).replace(/[\u2066\u2069]/g, '').trim().replace(/\s+/g, ' ');
+  const m = /^(-?[\d.,]+)\s*([a-z%]*)(?:\/s)?$/i.exec(text);
+  if (m) {
+    const n = Number(m[1].replace(/(\d)[,](?=\d{3}\b)/g, '$1').replace(',', '.'));
+    if (Number.isFinite(n)) {
+      const unit = (m[2] || '').toLowerCase();
+      return unit === '%' ? n : n * (SORT_SIZE[unit] || 1);
+    }
+  }
+  return text.toLowerCase();
+}
+function sortableCompare(a, b, dir) {
+  let r;
+  if (typeof a === 'number' && typeof b === 'number') r = a - b;
+  else if (typeof a === 'number') r = -1;
+  else if (typeof b === 'number') r = 1;
+  else r = a.localeCompare(b, SailLocale.language || undefined, { numeric: true, sensitivity: 'base' });
+  return dir === 'desc' ? -r : r;
+}
+function downloadSortValue(j) {
+  if (downloadSort === 'Filename') return j.Name.toLowerCase();
+  if (downloadSort === 'File size') return j.Total;
+  if (downloadSort === 'Status') return statusLabel(j.Status).toLowerCase();
+  if (downloadSort === 'Transfer speed') return j.Speed;
+  if (downloadSort === 'Time left') return eta(j);
+  if (downloadSort === 'Queue') return queueName(state.state.Queues?.find(q => q.ID === j.QueueID)).toLowerCase();
+  return j.Total > 0 ? j.Done / j.Total : -1;
+}
+function sortTableRows(table) {
+  const head = table.rows[0];
+  if (!head || !head.cells.length) return;
+  const order = tableSorts.get(tableSortKey(table));
+  const rows = [...table.rows].slice(1);
+  for (let i = 0; i < rows.length; i++) if (rows[i].dataset.sailRow === undefined) rows[i].dataset.sailRow = String(i);
+  [...head.cells].forEach((cell, i) => {
+    if (order && order.index === i) cell.setAttribute('aria-sort', order.dir === 'asc' ? 'ascending' : 'descending');
+    else cell.removeAttribute('aria-sort');
+    if (cell.tabIndex !== 0) cell.tabIndex = 0;
+  });
+  const usable = order ? rows.filter(r => r.cells.length > order.index) : rows;
+  const sorted = usable.slice().sort(order
+    ? (a, b) => sortableCompare(sortableValue(a.cells[order.index]), sortableValue(b.cells[order.index]), order.dir)
+    : (a, b) => Number(a.dataset.sailRow) - Number(b.dataset.sailRow));
+  // The header row sits in its own thead, so rows are re-ordered inside the container that holds them,
+  // walking from the last row backwards. A row that is already in place is left alone, so the observer
+  // below is not woken by this function's own work.
+  const holder = rows.length ? rows[0].parentNode : (table.tBodies[0] || head.parentNode);
+  let cursor = null;
+  for (const row of sorted.concat(rows.filter(r => !usable.includes(r))).reverse()) {
+    if (row.parentNode !== holder) continue;
+    if (row.nextSibling !== cursor) holder.insertBefore(row, cursor);
+    cursor = row;
+  }
+}
+function sortableTable(table, key) {
+  if (key) table.dataset.sailSort = key;
+  if (!table.dataset.sailSort) table.dataset.sailSort = tableSortKey(table);
+  if (!table.sailSortObserver) {
+    // Rows are added in batches by some builders (the zip preview shows 200 at a time), so the table
+    // re-sorts itself whenever its rows change instead of every builder having to remember to ask.
+    table.sailSortObserver = new MutationObserver(() => sortTableRows(table));
+    // Rows are usually rebuilt inside a tbody while the header row stays in its own thead, so the
+    // observer has to watch the whole table, not only its direct children.
+    table.sailSortObserver.observe(table, { childList: true, subtree: true });
+  }
+  sortTableRows(table);
+  return table;
+}
+function applyTableSorts(root) {
+  for (const table of (root || document).querySelectorAll('table[data-sail-sort]')) sortTableRows(table);
+}
+function cycleTableSort(cell) {
+  const table = cell.closest('table[data-sail-sort]');
+  if (!table) return false;
+  const index = [...cell.parentNode.cells].indexOf(cell);
+  if (index < 0) return false;
+  const key = tableSortKey(table), current = tableSorts.get(key);
+  if (!current || current.index !== index) tableSorts.set(key, { index, dir: 'asc' });
+  else if (current.dir === 'asc') tableSorts.set(key, { index, dir: 'desc' });
+  else tableSorts.delete(key);
+  sortTableRows(table);
+  return true;
+}
+document.addEventListener('click', e => {
+  const th = e.target instanceof Element ? e.target.closest('th') : null;
+  if (th) cycleTableSort(th);
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const th = document.activeElement;
+  if (th && th.tagName === 'TH' && th.closest('table[data-sail-sort]')) { e.preventDefault(); cycleTableSort(th) }
+});
 function button(box, label, fn, cls = '') {
   const b = text('button', cls, label);
   b.onclick = fn;
@@ -264,6 +371,23 @@ function reviewRuleNote(name, from, to) {
   }
   note.textContent = name ? st('Rule applied: {v0}', { v0: name }) + (from ? ' · ' + st('Starts only between {v0} and {v1}', { v0: from, v1: to }) : '') : '';
 }
+// The progress bar element is kept between draws so its width transition always has a before-value. A bar that
+// is built from scratch on every draw never transitions, which is what made the bars look frozen.
+const jobBars = new WeakMap();
+function jobProgressBar(box, j, percent) {
+  const running = !!j.Running && j.Status !== 'complete';
+  const cached = jobBars.get(box);
+  if (cached && cached.jobID === j.ID && cached.track) {
+    cached.fill.classList.toggle('running', running);
+    return { track: cached.track, fill: cached.fill, pending: percent };
+  }
+  const track = text('div', 'track', ''), fill = text('div', 'fill', '');
+  fill.style.width = percent + '%';
+  fill.classList.toggle('running', running);
+  track.append(fill);
+  jobBars.set(box, { jobID: j.ID, track, fill });
+  return { track, fill, pending: null };
+}
 function renderJob(j, box, aux = false) {
   const div = text('article', 'job', ''),
     head = text('div', 'row', '');
@@ -275,11 +399,9 @@ function renderJob(j, box, aux = false) {
     const hint = j.BrowserMetadata;
     div.append(text('p', 'meta', st('Browser metadata') + ': ' + (hint.MIME || st('File')) + ' · ' + (hint.TotalBytes >= 0 ? size(hint.TotalBytes) : st('Unknown size')) + ' · ' + st('Reported by browser; not verified by Sail')));
   }
-  const track = text('div', 'track', ''),
-    fill = text('div', 'fill', '');
-  fill.style.width = (j.Total > 0 ? Math.min(100, j.Done / j.Total * 100) : j.Status === 'complete' ? 100 : 0) + '%';
-  track.setAttribute('role','progressbar');track.setAttribute('aria-label',st('Download progress'));track.setAttribute('aria-valuemin','0');track.setAttribute('aria-valuemax','100');if(j.Total>0||j.Status==='complete')track.setAttribute('aria-valuenow',String(j.Status==='complete'?100:Math.min(100,j.Done/j.Total*100)));
-  track.append(fill);
+  const barPercent = j.Total > 0 ? Math.min(100, j.Done / j.Total * 100) : j.Status === 'complete' ? 100 : 0;
+  const bar = jobProgressBar(box, j, barPercent), track = bar.track, fill = bar.fill;
+  track.setAttribute('role','progressbar');track.setAttribute('aria-label',st('Download progress'));track.setAttribute('aria-valuemin','0');track.setAttribute('aria-valuemax','100');if(j.Total>0||j.Status==='complete')track.setAttribute('aria-valuenow',String(barPercent));
   div.append(track);
   if(auxKind!=='complete'){
     const summary=text('div','meta',''),source=text('span','',j.Source==='Browser handoff'?st('Browser handoff'):'Sail');
@@ -368,13 +490,13 @@ function renderJob(j, box, aux = false) {
     const controls=text('div','actions','');const save=button(controls,st('Apply'),()=>jobSettingsTransaction(j.ID,policy,async()=>{if(mode.value==='override'&&(!input.validity.valid||input.value.trim()==='')){input.reportValidity();return}const r=await action('job-speed-limit',{ExpectedSettingsToken:editToken('job-speed-limit:'+j.ID),ID:j.ID,SpeedLimitOverride:mode.value==='inherit'?null:Math.round(Number(input.value)*1024)});if(r){resetEditToken('job-speed-limit:'+j.ID);speedLimitDrafts.delete(j.ID);await refresh()}}));button(controls,st('Default'),()=>{mode.value='inherit';input.value='0';input.disabled=true;remember()});button(controls,st('Cancel'),()=>{resetEditToken('job-speed-limit:'+j.ID);const saved=latestJob(j.ID);mode.value=saved?.SpeedLimitOverride==null?'inherit':'override';input.value=String((saved?.SpeedLimitOverride||0)/1024);input.disabled=mode.value==='inherit';remember()});save.disabled=!!(j.IsVideo&&j.Running);policy.append(controls);div.append(policy);
   }
   if(!j.IsVideo&&!['complete','canceled'].includes(j.Status)){
-    const rd=retryDrafts.get(j.ID)||{max:j.RetryPolicy?.MaxRetries||0,delay:j.RetryPolicy?.DelaySeconds||30,open:false};
+    const rd=retryDrafts.get(j.ID)||{max:j.RetryPolicy?j.RetryPolicy.MaxRetries:(j.RetryOff?0:3),delay:j.RetryPolicy?.DelaySeconds||10,open:false};
     const rp=text('details','panel','');rp.open=rd.open;rp.append(text('summary','',st('Automatic retry')));
     const max=document.createElement('input');max.type='number';max.min='0';max.max='20';max.value=rd.max;max.setAttribute('aria-label',st('Maximum retries (0 disables)'));max.dataset.downloadFocus='retry-max-'+j.ID;
     const delay=document.createElement('input');delay.type='number';delay.min='5';delay.max='86400';delay.value=rd.delay;delay.setAttribute('aria-label',st('Initial retry delay, seconds'));delay.dataset.downloadFocus='retry-delay-'+j.ID;
     const rememberRetry=()=>{rd.max=max.value;rd.delay=delay.value;rd.open=rp.open;retryDrafts.set(j.ID,rd)};max.oninput=rememberRetry;delay.oninput=rememberRetry;rp.addEventListener('toggle',rememberRetry);
     rp.append(text('label','',st('Maximum retries (0 disables)')),max,text('label','',st('Initial retry delay, seconds')),delay,text('p','meta',st('Opt-in direct files only. Retries timeout, incomplete response and HTTP 502/503/504, within the same queue. No retry for sign-in, denial, changed files or disk errors. Delay doubles up to one hour.')));
-    const rr=text('div','actions','');const rs=button(rr,st('Apply'),()=>jobSettingsTransaction(j.ID,rp,async()=>{if(!max.validity.valid||!delay.validity.valid||!max.value||!delay.value){max.reportValidity();delay.reportValidity();return}const r=await action('job-retry-policy',{ExpectedSettingsToken:editToken('job-retry-policy:'+j.ID),ID:j.ID,RetryPolicy:{MaxRetries:Number(max.value),DelaySeconds:Number(delay.value)}});if(r){resetEditToken('job-retry-policy:'+j.ID);retryDrafts.delete(j.ID);await refresh()}}));button(rr,st('Default'),()=>{max.value='0';delay.value='30';rememberRetry()});button(rr,st('Cancel'),()=>{resetEditToken('job-retry-policy:'+j.ID);const saved=latestJob(j.ID);max.value=String(saved?.RetryPolicy?.MaxRetries||0);delay.value=String(saved?.RetryPolicy?.DelaySeconds||30);rememberRetry()});rs.disabled=!!j.Running;rp.append(rr);div.append(rp);
+    const rr=text('div','actions','');const rs=button(rr,st('Apply'),()=>jobSettingsTransaction(j.ID,rp,async()=>{if(!max.validity.valid||!delay.validity.valid||!max.value||!delay.value){max.reportValidity();delay.reportValidity();return}const r=await action('job-retry-policy',{ExpectedSettingsToken:editToken('job-retry-policy:'+j.ID),ID:j.ID,RetryPolicy:{MaxRetries:Number(max.value),DelaySeconds:Number(delay.value)}});if(r){resetEditToken('job-retry-policy:'+j.ID);retryDrafts.delete(j.ID);await refresh()}}));button(rr,st('Default'),()=>{max.value='3';delay.value='10';rememberRetry()});button(rr,st('Cancel'),()=>{resetEditToken('job-retry-policy:'+j.ID);const saved=latestJob(j.ID);max.value=String(saved?.RetryPolicy?saved.RetryPolicy.MaxRetries:(saved?.RetryOff?0:3));delay.value=String(saved?.RetryPolicy?.DelaySeconds||10);rememberRetry()});rs.disabled=!!j.Running;rp.append(rr);div.append(rp);
     if(j.RetryAt)div.append(text('p','notice',st('Retry waiting for queue at')+': '+new Date(j.RetryAt*1000).toLocaleString(SailLocale.language)));
   }
   renderSyncControls(div,j);
@@ -474,6 +596,12 @@ function renderJob(j, box, aux = false) {
   [...div.querySelectorAll('button')].forEach((b,i)=>b.dataset.downloadFocus='job-'+j.ID+'-'+i);
   if(jobSettingsBusy.has(j.ID))div.querySelectorAll('button,input,select,textarea').forEach(n=>n.disabled=true);
   box.append(div);
+  if (bar.pending !== null) {
+    // The bar element was carried over from the previous draw at its old width. Settle that width as the
+    // starting point, then set the new one so the transition runs instead of the bar jumping.
+    fill.getBoundingClientRect();
+    fill.style.width = bar.pending + '%';
+  }
 }
 function closeAuxiliaryView(){if(auxKind&&typeof window.sailCloseView==='function')window.sailCloseView();else if(auxKind)window.close()}
 function openReview(id) {
@@ -664,6 +792,80 @@ function downloadSelectionState(){
  el('resumeSelected').disabled=!chosen.length||chosen.some(j=>j.Running||!['paused','error'].includes(j.Status));
  el('removeSelected').disabled=!chosen.length||chosen.some(j=>j.Running||['pending','queued','scheduled'].includes(j.Status));
 }
+// The table is redrawn on every refresh (setInterval(refresh,1500)). Rows and their progress fills are kept
+// between draws and updated in place: a .fill created fresh on each draw never runs its width transition, so
+// the bar looked frozen. A row is only moved when its position really changed, because moving a node also
+// restarts its transition.
+let downloadView=null;
+function setNodeText(node,value){if(node.textContent!==value)node.textContent=value}
+function downloadColumnsKey(appearance,columns){return columns.map(c=>c.Key+':'+c.Width).join('|')+'#'+appearance.FontSize+'#'+appearance.FontFamily}
+function ensureDownloadView(box,appearance,columns){
+ const signature=downloadColumnsKey(appearance,columns);
+ if(downloadView&&downloadView.box===box&&downloadView.signature===signature&&downloadView.wrap.parentNode===box){
+  for(const node of [...box.childNodes])if(node!==downloadView.wrap&&node!==downloadView.note)box.removeChild(node);
+  return downloadView;
+ }
+ const wrap=text('div','download-table-wrap',''),table=document.createElement('table'),colgroup=document.createElement('colgroup'),thead=document.createElement('thead'),body=document.createElement('tbody');
+ table.className='download-table';table.append(colgroup,thead,body);wrap.append(table);
+ const note=text('p','muted',st('No downloads match these filters.'));note.hidden=true;
+ box.replaceChildren(wrap,note);
+ downloadView={box,signature,wrap,table,colgroup,thead,body,note,columns,rows:new Map()};
+ return downloadView;
+}
+function downloadRow(view,j){
+ const existing=view.rows.get(j.ID);if(existing)return existing;
+ const tr=document.createElement('tr');tr.dataset.jobId=j.ID;tr.tabIndex=-1;
+ const selection=document.createElement('td'),check=document.createElement('input');
+ check.type='checkbox';check.dataset.downloadFocus='select-'+j.ID;selection.append(check);tr.append(selection);
+ check.onchange=()=>{const job=row.job;if(!job)return;if(check.checked)selectedDownloads.add(job.ID);else selectedDownloads.delete(job.ID);downloadSelectionState();const allBox=document.querySelector('.download-table thead input[type=checkbox]');if(allBox){const ids=[...document.querySelectorAll('.download-table tbody tr[data-job-id]')].map(r=>r.dataset.jobId);allBox.checked=ids.length>0&&ids.every(id=>selectedDownloads.has(id));allBox.indeterminate=!allBox.checked&&ids.some(id=>selectedDownloads.has(id))}};
+ const cells=new Map();
+ for(const column of view.columns){
+  const cell=document.createElement('td');cell.style.minWidth=column.Width+'px';cell.style.maxWidth=column.Width+'px';cell.style.overflow='hidden';cell.style.textOverflow='ellipsis';
+  const slot={cell};
+  if(column.Key==='Download progress'){const track=text('div','track',''),fill=text('div','fill','');track.append(fill);slot.track=track;slot.fill=fill;slot.percent=text('span','meta','');cell.append(track,slot.percent)}
+  cells.set(column.Key,slot);tr.append(cell);
+ }
+ const actions=document.createElement('td');
+ const actionButton=button(actions,'',()=>{const job=row.job;if(!job)return;if(job.Status==='pending')openReview(job.ID);else{const r=actionButton.getBoundingClientRect();window.SailJobMenu(job.ID,document.documentElement.dir==='rtl'?r.right:r.left,r.bottom,actionButton)}});
+ actionButton.dataset.downloadFocus='actions-'+j.ID;tr.append(actions);
+ const row={tr,check,cells,actionButton,job:null,status:'',filenameSignature:null,detailTr:null,detailTd:null};
+ view.rows.set(j.ID,row);
+ return row;
+}
+function updateDownloadRow(view,row,j){
+ row.job=j;
+ row.check.checked=selectedDownloads.has(j.ID);
+ const selectLabel=st('Select download')+': '+j.Name;
+ if(row.check.getAttribute('aria-label')!==selectLabel)row.check.setAttribute('aria-label',selectLabel);
+ for(const column of view.columns){
+  const slot=row.cells.get(column.Key);if(!slot)continue;
+  const cell=slot.cell;
+  if(column.Key==='Filename'){
+   const signature=j.Name+'\u0000'+(j.RuleName||'');
+   if(slot.filenameSignature!==signature){
+    slot.filenameSignature=signature;cell.replaceChildren(fileAppearance(j).firstChild,text('span','filename',j.Name));cell.title=j.Name;
+    if(j.RuleName){cell.append(text('span','meta rule-badge',' · '+st('Rule: {v0}',{v0:j.RuleName})));cell.title=j.Name+' · '+st('Rule: {v0}',{v0:j.RuleName})}
+   }
+  }
+  else if(column.Key==='File size'){setNodeText(cell,j.Total>=0?(j.TotalEstimated?'~':'')+size(j.Total):j.VideoEstimate>0?'~'+size(j.VideoEstimate):st('Unknown size'));cell.dir='ltr'}
+  else if(column.Key==='Status')setNodeText(cell,statusLabel(j.Status));
+  else if(column.Key==='Download progress'){
+   const percent=j.Total>0?Math.min(100,j.Done/j.Total*100):j.Status==='complete'?100:0;
+   slot.fill.style.width=percent+'%';
+   slot.fill.classList.toggle('running',!!j.Running&&j.Status!=='complete');
+   setNodeText(slot.percent,(j.Total>0||j.Status==='complete')?percent.toFixed(1)+'%':size(j.Done));
+  }
+  else if(column.Key==='Transfer speed')setNodeText(cell,j.Running?((j.IsVideo||j.Dynamic)&&!j.SpeedKnown?st('Speed unavailable'):size(j.Speed)+'/s'):'−');
+  else if(column.Key==='Time left')setNodeText(cell,eta(j)>=0?st(' · Estimated time left {v0} seconds',{v0:eta(j)}).replace(/^ · /,''):'−');
+  else if(column.Key==='Queue')setNodeText(cell,queueName(state.state.Queues?.find(q=>q.ID===j.QueueID)));
+ }
+ setNodeText(row.actionButton,st(j.Status==='pending'?'Review':'Actions'));
+ if(row.status!==j.Status){
+  row.status=j.Status;
+  if(j.Status==='pending'){row.actionButton.removeAttribute('aria-haspopup');row.actionButton.removeAttribute('aria-expanded')}
+  else{row.actionButton.setAttribute('aria-haspopup','menu');row.actionButton.setAttribute('aria-expanded','false')}
+ }
+}
 function renderDownloadTable(jobs,box){if(columnDragKey)return;
  const previousScroll=box.querySelector('.download-table-wrap')?.scrollLeft||0;const focusedRow=document.activeElement?.matches?.('tr[data-job-id]')?document.activeElement.dataset.jobId:null;const focused=document.activeElement?.dataset.downloadFocus,activeIDs=new Set(jobs.map(j=>j.ID));
  for(const id of selectedDownloads)if(!activeIDs.has(id))selectedDownloads.delete(id);
@@ -672,26 +874,37 @@ function renderDownloadTable(jobs,box){if(columnDragKey)return;
  const searchValue=j=>{let host='';try{host=new URL(j.URL).hostname}catch{}const fields={filename:j.Name,description:j.Description||'',site:host,url:j.URL,referrer:j.Referrer||''};return target==='all'?[...Object.values(fields),j.Folder,queueName(state.state.Queues?.find(q=>q.ID===j.QueueID))].join(' '):(fields[target]||'')};
  const category=el('downloadCategory').value;const visible=jobs.filter(j=>(!category||(category==='__none'?!j.CategoryID:j.CategoryID===category))&&(!search||searchValue(j).toLocaleLowerCase().includes(search))&&(!status||j.Status===status)&&(!queue||(j.QueueID||'main')===queue)&&(!kind||downloadKind(j)===kind));
 
- const appearance=state.state.ListAppearance||defaultListAppearance();const wrap=text('div','download-table-wrap',''),table=document.createElement('table');table.className='download-table';table.style.fontSize=appearance.FontSize+'px';table.style.fontFamily=listFontCSS(appearance.FontFamily);table.style.tableLayout='fixed';if(downloadSort&&!appearance.Columns.some(c=>c.Visible&&c.Key===downloadSort)){downloadSort='';downloadSortDescending=false}table.style.width=(200+appearance.Columns.filter(c=>c.Visible).reduce((n,c)=>n+c.Width,0))+'px';const cols=document.createElement('colgroup');for(const width of [40,...appearance.Columns.filter(c=>c.Visible).map(c=>c.Width),160]){const col=document.createElement('col');col.style.width=width+'px';cols.append(col)}table.append(cols);
- const thead=document.createElement('thead'),head=document.createElement('tr'),selectHead=document.createElement('th'),all=document.createElement('input');
+ const appearance=state.state.ListAppearance||defaultListAppearance();
+ if(downloadSort&&!appearance.Columns.some(c=>c.Visible&&c.Key===downloadSort)){downloadSort='';downloadSortDescending=false}
+ const columns=appearance.Columns.filter(c=>c.Visible),view=ensureDownloadView(box,appearance,columns),table=view.table;
+ table.style.fontSize=appearance.FontSize+'px';table.style.fontFamily=listFontCSS(appearance.FontFamily);table.style.tableLayout='fixed';table.style.width=(200+columns.reduce((n,c)=>n+c.Width,0))+'px';
+ view.colgroup.replaceChildren();for(const width of [40,...columns.map(c=>c.Width),160]){const col=document.createElement('col');col.style.width=width+'px';view.colgroup.append(col)}
+ const head=document.createElement('tr'),selectHead=document.createElement('th'),all=document.createElement('input');
  all.type='checkbox';all.dataset.downloadFocus='all';all.setAttribute('aria-label',st('Select visible downloads'));all.checked=visible.length>0&&visible.every(j=>selectedDownloads.has(j.ID));all.indeterminate=!all.checked&&visible.some(j=>selectedDownloads.has(j.ID));all.onchange=()=>{for(const j of visible)if(all.checked)selectedDownloads.add(j.ID);else selectedDownloads.delete(j.ID);renderDownloadTable(jobs,box)};selectHead.append(all);head.append(selectHead);
- for(const k of [...appearance.Columns.filter(c=>c.Visible).map(c=>c.Key),'Actions']){const th=document.createElement('th');th.scope='col';th.style.overflow='hidden';th.style.textOverflow='ellipsis';th.title=st(k);const config=appearance.Columns.find(c=>c.Key===k);if(config){bindColumnDrag(th,k);th.style.minWidth=config.Width+'px';th.style.maxWidth=config.Width+'px'}if(k==='Actions')th.textContent=st(k);else{const b=button(th,st(k),()=>{if(downloadSort===k)downloadSortDescending=!downloadSortDescending;else{downloadSort=k;downloadSortDescending=false}renderDownloadTable(jobs,box)});b.dataset.downloadFocus='sort-'+k;th.setAttribute('aria-sort',downloadSort===k?(downloadSortDescending?'descending':'ascending'):'none')}head.append(th)}thead.append(head);table.append(thead);
- const body=document.createElement('tbody'),sorted=[...visible];
- if(downloadSort)sorted.sort((a,b)=>{const val=j=>downloadSort==='Filename'?j.Name:downloadSort==='File size'?j.Total:downloadSort==='Status'?statusLabel(j.Status):downloadSort==='Transfer speed'?j.Speed:downloadSort==='Time left'?eta(j):downloadSort==='Queue'?queueName(state.state.Queues?.find(q=>q.ID===j.QueueID)):j.Total>0?j.Done/j.Total:-1;const x=val(a),y=val(b);return (typeof x==='string'?x.localeCompare(y,SailLocale.language):x-y)*(downloadSortDescending?-1:1)});
- for(const j of sorted){const tr=document.createElement('tr');tr.dataset.jobId=j.ID;tr.tabIndex=-1;if(j.ID===lastFoundID)tr.style.outline='2px solid var(--sail-color-4)';const selection=document.createElement('td'),check=document.createElement('input');check.type='checkbox';check.checked=selectedDownloads.has(j.ID);check.dataset.downloadFocus='select-'+j.ID;check.setAttribute('aria-label',st('Select download')+': '+j.Name);check.onchange=()=>{if(check.checked)selectedDownloads.add(j.ID);else selectedDownloads.delete(j.ID);downloadSelectionState();all.checked=visible.every(j=>selectedDownloads.has(j.ID));all.indeterminate=!all.checked&&visible.some(j=>selectedDownloads.has(j.ID))};selection.append(check);tr.append(selection);
- for(const column of appearance.Columns.filter(c=>c.Visible)){const key=column.Key,cell=document.createElement('td');cell.style.minWidth=column.Width+'px';cell.style.maxWidth=column.Width+'px';cell.style.overflow='hidden';cell.style.textOverflow='ellipsis';
- if(key==='Filename'){const name=text('span','filename',j.Name);cell.append(fileAppearance(j).firstChild,name);cell.title=j.Name;if(j.RuleName){cell.append(text('span','meta rule-badge',' · '+st('Rule: {v0}',{v0:j.RuleName})));cell.title=j.Name+' · '+st('Rule: {v0}',{v0:j.RuleName})}}
- else if(key==='File size'){cell.textContent=j.Total>=0?(j.TotalEstimated?'~':'')+size(j.Total):j.VideoEstimate>0?'~'+size(j.VideoEstimate):st('Unknown size');cell.dir='ltr'}
- else if(key==='Status')cell.textContent=statusLabel(j.Status);
- else if(key==='Download progress'){const track=text('div','track',''),fill=text('div','fill','');const percent=j.Total>0?Math.min(100,j.Done/j.Total*100):j.Status==='complete'?100:0;fill.style.width=percent+'%';track.append(fill);cell.append(track,text('span','meta',(j.Total>0||j.Status==='complete')?percent.toFixed(1)+'%':size(j.Done)))}
- else if(key==='Transfer speed')cell.textContent=j.Running?((j.IsVideo||j.Dynamic)&&!j.SpeedKnown?st('Speed unavailable'):size(j.Speed)+'/s'):'−';
- else if(key==='Time left')cell.textContent=eta(j)>=0?st(' · Estimated time left {v0} seconds',{v0:eta(j)}).replace(/^ · /,''):'−';
- else if(key==='Queue')cell.textContent=queueName(state.state.Queues?.find(q=>q.ID===j.QueueID));tr.append(cell)}
- const actions=document.createElement('td');const b=button(actions,st(j.Status==='pending'?'Review':'Actions'),()=>{if(j.Status==='pending')openReview(j.ID);else{const r=b.getBoundingClientRect();window.SailJobMenu(j.ID,document.documentElement.dir==='rtl'?r.right:r.left,r.bottom,b)}});if(j.Status!=='pending'){b.setAttribute('aria-haspopup','menu');b.setAttribute('aria-expanded','false')}b.dataset.downloadFocus='actions-'+j.ID;tr.append(actions);body.append(tr);
- if(selectedJobID!==j.ID&&window.vtJobControls&&['choice-needed','unknown','flagged','not-checkable'].includes(j.VTState)){const vr=document.createElement('tr'),vc=document.createElement('td');vc.colSpan=appearance.Columns.filter(c=>c.Visible).length+2;vc.append(vtJobControls(j));vr.append(vc);body.append(vr)}
- if(selectedJobID===j.ID){const detailRow=document.createElement('tr'),detail=document.createElement('td');detail.colSpan=appearance.Columns.filter(c=>c.Visible).length+2;renderJob(j,detail,false);detailRow.append(detail);body.append(detailRow)}
+ for(const k of [...columns.map(c=>c.Key),'Actions']){const th=document.createElement('th');th.scope='col';th.style.overflow='hidden';th.style.textOverflow='ellipsis';th.title=st(k);const config=appearance.Columns.find(c=>c.Key===k);if(config){bindColumnDrag(th,k);th.style.minWidth=config.Width+'px';th.style.maxWidth=config.Width+'px'}if(k==='Actions')th.textContent=st(k);else{const b=button(th,st(k),()=>{if(downloadSort!==k){downloadSort=k;downloadSortDescending=false}else if(!downloadSortDescending){downloadSortDescending=true}else{downloadSort='';downloadSortDescending=false}renderDownloadTable(jobs,box)});b.dataset.downloadFocus='sort-'+k;th.setAttribute('aria-sort',downloadSort===k?(downloadSortDescending?'descending':'ascending'):'none')}head.append(th)}
+ view.thead.replaceChildren(head);
+ const sorted=[...visible];
+ if(downloadSort)sorted.sort((a,b)=>sortableCompare(downloadSortValue(a),downloadSortValue(b),downloadSortDescending?'desc':'asc'));
+ const nodes=[];
+ for(const j of sorted){
+  const row=downloadRow(view,j);updateDownloadRow(view,row,j);
+  const outline=j.ID===lastFoundID?'2px solid var(--sail-color-4)':'';if(row.tr.style.outline!==outline)row.tr.style.outline=outline;
+  nodes.push(row.tr);
+  if(selectedJobID!==j.ID&&window.vtJobControls&&['choice-needed','unknown','flagged','not-checkable'].includes(j.VTState)){const vr=document.createElement('tr'),vc=document.createElement('td');vc.colSpan=columns.length+2;vc.append(vtJobControls(j));vr.append(vc);nodes.push(vr)}
+  if(selectedJobID===j.ID){
+   if(!row.detailTr){row.detailTr=document.createElement('tr');row.detailTd=document.createElement('td');row.detailTr.append(row.detailTd)}
+   row.detailTd.colSpan=columns.length+2;row.detailTd.replaceChildren();renderJob(j,row.detailTd,false);nodes.push(row.detailTr);
+  }
  }
- table.append(body);wrap.append(table);box.replaceChildren(wrap);wrap.scrollLeft=previousScroll;if(!visible.length)box.append(text('p','muted',st('No downloads match these filters.')));downloadSelectionState();if(focused)box.querySelector('[data-download-focus="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true});if(focusedRow)box.querySelector('tr[data-job-id="'+CSS.escape(focusedRow)+'"]')?.focus({preventScroll:true});
+ for(const id of [...view.rows.keys()])if(!activeIDs.has(id))view.rows.delete(id);
+ let cursor=view.body.firstChild;
+ for(const node of nodes){if(node===cursor){cursor=cursor.nextSibling;continue}view.body.insertBefore(node,cursor)}
+ while(cursor){const next=cursor.nextSibling;view.body.removeChild(cursor);cursor=next}
+ view.note.hidden=visible.length>0;
+ view.wrap.scrollLeft=previousScroll;
+ downloadSelectionState();
+ if(focused)box.querySelector('[data-download-focus="'+CSS.escape(focused)+'"]')?.focus({preventScroll:true});
+ if(focusedRow)box.querySelector('tr[data-job-id="'+CSS.escape(focusedRow)+'"]')?.focus({preventScroll:true});
 }
 for(const id of ['downloadSearch','downloadSearchTarget','downloadStatus','downloadQueue','downloadType'])el(id).addEventListener(id==='downloadSearch'?'input':'change',()=>{if(state)renderDownloadTable(state.state.Jobs||[],el('jobs'))});
 let lastFoundID='';
@@ -1170,10 +1383,21 @@ el('playlistQueue').onclick=()=>plAdd(false);
 let updateLatest=null,updateTimer=0,updateReady='',updateWantInstall=false,updateWaitIdle=false,updateSkipWarn=false;
 function updateButtons(running,done){el('updateCheck').disabled=running;el('updateCancel').hidden=!running;el('updateDownload').hidden=running||done||!updateLatest||!updateLatest.newer;el('updateOpen').hidden=!done;el('updateInstall').hidden=!done||!updateReady}
 function updateShowVersion(){if(typeof state!=='undefined'&&state)el('updateVersion').textContent=state.version}
+// Sail reads the release list in the background, so the page asks for the answer instead of holding a request open.
+async function updateCheckResult(auto){
+  const start=await api('sail-update',{Action:'check',Auto:!!auto});
+  if(start.skipped)return start;
+  for(let i=0;i<200;i++){
+    const s=await api('sail-update',{Action:'check-result'});
+    if(!s.running){if(s.error)throw Error(s.error);return s.result||{}}
+    await new Promise(r=>setTimeout(r,500))
+  }
+  throw Error(st('Could not reach GitHub to check for updates. Check your internet connection and try again.'))
+}
 el('updateCheck').onclick=async()=>{
   el('updateStatus').textContent=st('Checking for updates...');updateButtons(true,false);updateShowVersion();
   try{
-    const r=await api('sail-update',{Action:'check'});
+    const r=await updateCheckResult();
     updateLatest=r.outcome==='newer'?r:null;
     const t=el('updateStatus');
     if(r.outcome==='newer')updateShowDialog(r);
@@ -1221,6 +1445,11 @@ function updateShowDialog(r){
   try{el('updateDialog').showModal()}catch(e){}
 }
 let updateDismissed='',autoUpdateDone=false;
+// The update popup belongs to this run of Sail, not to this load of the page: the page can be loaded again inside
+// one run, and a second automatic popup after the user closed the first one is the bug. sessionStorage survives a
+// reload of the window and is empty in a new one, so the next start of Sail offers the update again.
+function updatePopupOffered(){try{return sessionStorage.getItem('sailUpdatePopup')==='1'}catch(e){return false}}
+function updatePopupOffer(){try{sessionStorage.setItem('sailUpdatePopup','1')}catch(e){}}
 el('updateDialogCancel').onclick=async()=>{
   updateDismissed=updateLatest&&updateLatest.latest?updateLatest.latest.tag:'';
   const wasDownloading=updateDialogMode==='downloading';
@@ -1228,15 +1457,15 @@ el('updateDialogCancel').onclick=async()=>{
   if(wasDownloading){updateWantInstall=false;try{await api('sail-update',{Action:'cancel'})}catch(e){}}};
 el('autoUpdateCheck').onchange=async()=>{const on=el('autoUpdateCheck').checked;try{await api('auto-update-check',{NoAutoUpdateCheck:!on});if(state&&state.state)state.state.NoAutoUpdateCheck=!on}catch(e){toast(SailLocale.errorText(e.message),true);el('autoUpdateCheck').checked=!(state&&state.state&&state.state.NoAutoUpdateCheck)}};
 function updateAutoSync(){if(!state||!state.state||document.activeElement===el('autoUpdateCheck'))return;el('autoUpdateCheck').checked=!state.state.NoAutoUpdateCheck}
-// Automatic check once per window start: silent unless a newer version exists.
+// Automatic check once per run of Sail: silent unless a newer version exists.
 async function updateAutoCheck(){
-  if(autoUpdateDone||!state||!state.state||state.state.NoAutoUpdateCheck)return;autoUpdateDone=true;
+  if(autoUpdateDone||updatePopupOffered()||!state||!state.state||state.state.NoAutoUpdateCheck)return;autoUpdateDone=true;
   try{
-    const r=await api('sail-update',{Action:'check',Auto:true});
+    const r=await updateCheckResult(true);
     if(r.skipped||r.outcome!=='newer')return;
     updateLatest=r;updateShowVersion();updateButtons(false,false);
     el('updateStatus').textContent=st('A newer version is available: {latest}. This version: {version}.').replace('{latest}',r.latest.version).replace('{version}',r.current)+(r.latest.size?' ('+size(r.latest.size)+')':'');
-    if(r.latest.tag!==updateDismissed&&!document.querySelector('dialog[open]'))updateShowDialog(r);
+    if(r.latest.tag!==updateDismissed&&!document.querySelector('dialog[open]')){updatePopupOffer();updateShowDialog(r)}
   }catch(e){}
 }
 setTimeout(updateAutoCheck,6000);setInterval(updateAutoSync,1500);
@@ -1286,6 +1515,9 @@ let refreshingStarted = false;
 const startRefreshing = () => {
   if (refreshingStarted) return;
   refreshingStarted = true;
+  // The header pill starts with the word Connecting... in the HTML. Clear it before the first request, so a slow
+  // or refused reply can never leave that word sitting in the header. The failure path still sets its own text.
+  {const ed=el('edition');if(ed)ed.textContent=''}
   refresh();
   setInterval(refresh, 1500);
 };
@@ -1546,9 +1778,18 @@ function refreshPortInUse(){
   if(num){num.readOnly=mode!=='fixed';if(mode!=='fixed'&&v>0&&document.activeElement!==num)num.value=v}
   const n=el('trPortInUse');if(n)n.textContent=v>0?st('Port in use: {v0}',{v0:v}):st('The torrent engine is not running yet.');
   const d=el('trPortStatus');if(d)d.textContent=connectDetail(k);
+  // Both header pills report connection state to the user, so both belong to the Torrents tab: the port pill here
+  // and the edition pill next to it. Its text and its failure path are unchanged; only where it is shown changes.
+  const ed=el('edition');
+  if(ed)ed.classList.toggle('hidden',currentTabId!=='torrents');
   const bar=el('netBar');
   if(bar){
     bar.className='netbar '+k;
+    // The pill reports the torrent listen port. Shown on every tab it read as the browser-extension
+    // connection status, so it belongs to the torrent tabs only.
+    // The pill reports the torrent listen port, so it belongs to the torrent tab only. The separate
+    // download and progress windows have no tabs and hide the whole header, so nothing shows there.
+    bar.classList.toggle('hidden',currentTabId!=='torrents');
     const l=el('netLabel');if(l)l.textContent=connectLabel(k);
     const p=el('netPort');if(p)p.textContent=v>0?st('Port {v0}',{v0:v}):'';
     bar.title=connectDetail(k)+' '+st('Checked locally from incoming peer connections, not by an outside test.');

@@ -21,6 +21,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -172,6 +173,7 @@ type Job struct {
 	RuleName              string `json:",omitempty"`
 	RuleFrom, RuleTo      string `json:",omitempty"`
 	RetryPolicy           *DownloadRetryPolicy
+	RetryOff              bool `json:",omitempty"`
 	RetryCount            int
 	RetryAt               int64
 	BatchHeld             bool
@@ -404,6 +406,8 @@ type App struct {
 	pendingVideoURL          string
 	pendingVideoTitle        string
 	pendingVideoView         string
+	pendingVideoAt           time.Time
+	videoPendingMu           sync.Mutex
 }
 
 func randomID(n int) string {
@@ -435,11 +439,10 @@ func (a *App) save() error {
 	if e != nil {
 		return e
 	}
-	tmp := filepath.Join(a.dir, "state.tmp")
-	if e = os.WriteFile(tmp, data, 0600); e != nil {
-		return e
-	}
-	if e = replaceLicenseFile(tmp, filepath.Join(a.dir, "state.json")); e != nil {
+	// One atomic write: state.tmp is flushed to the disk and only then replaces state.json, so a crash or a power cut
+	// in the middle of a save can never leave a half-written state.json behind (that file is what stopped Sail from
+	// opening at all).
+	if e = writeStateFileBytesVia(filepath.Join(a.dir, "state.tmp"), filepath.Join(a.dir, "state.json"), data); e != nil {
 		return e
 	}
 	committed = true
@@ -458,13 +461,13 @@ func newApp(dir string) (*App, error) {
 	catalogCacheDir = dir
 	a.state.MaxConnections = 4
 	a.state.Language = "en"
-	data, e := os.ReadFile(filepath.Join(dir, "state.json"))
-	if e == nil {
-		if e = json.Unmarshal(data, &a.state); e != nil {
-			return nil, fmt.Errorf("cannot read saved downloads: %w", e)
-		}
-	} else if !os.IsNotExist(e) {
-		return nil, e
+	// The saved downloads and settings must never stop Sail from opening. A file that is empty, half written, not
+	// JSON or JSON of the wrong shape is moved aside as state.json.corrupt-<stamp> with one line in the log, and Sail
+	// starts with default state instead of refusing to open.
+	var saved State
+	if found, _ := readStateFileJSON(filepath.Join(dir, "state.json"), "STATE", "the saved downloads and settings", &saved); found {
+		a.state = saved
+		a.dropEmptyStateEntries()
 	}
 	a.seedDefaults(home)
 	a.screenSyncEvidence()
@@ -502,6 +505,48 @@ func newApp(dir string) (*App, error) {
 	notificationsHidden.Store(a.state.HideNotifications)
 	return a, nil
 }
+
+// dropEmptyStateEntries removes the entries a partly written or hand-edited state file can hold as null. A null entry in
+// the download list or the queue list would crash every screen that reads it, so it is dropped once, with a line in the
+// log, instead of being carried into the running program.
+func (a *App) dropEmptyStateEntries() {
+	dropped := 0
+	jobs := a.state.Jobs[:0]
+	for _, j := range a.state.Jobs {
+		if j == nil {
+			dropped++
+			continue
+		}
+		jobs = append(jobs, j)
+	}
+	a.state.Jobs = jobs
+	queues := a.state.Queues[:0]
+	for _, q := range a.state.Queues {
+		if q == nil {
+			dropped++
+			continue
+		}
+		queues = append(queues, q)
+	}
+	a.state.Queues = queues
+	if dropped > 0 {
+		sailLogC("STATE", "the saved state held %d empty entries; they were dropped so the list opens", dropped)
+	}
+}
+
+// safeStartup runs one part of the program that starts in the background. A panic in it is written to the log with its
+// stack, and the rest of the program keeps running. This matters most during startup: the main window is created by the
+// program's main goroutine, so a panic anywhere else used to end the process with nothing in the log at all (a window
+// build has no console to print a stack to), which is exactly the silent death that cost a night of testing.
+func safeStartup(what string, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			sailLogC("APP", "startup part %q stopped by a panic: %v\n%s", what, r, debug.Stack())
+		}
+	}()
+	fn()
+}
+
 func safeName(s string) string {
 	s = repairMojibake(s)
 	s = filepath.Base(strings.ReplaceAll(s, "\\", "/"))
@@ -536,19 +581,29 @@ func (a *App) paths(j *Job) (string, string) {
 }
 func (a *App) schedule() {
 	for {
-		a.scheduleStep()
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					sailLogC("APP", "download scheduler step stopped by a panic: %v\n%s", r, debug.Stack())
+				}
+			}()
+			a.scheduleStep()
+		}()
 		time.Sleep(250 * time.Millisecond)
 	}
 }
+
+// scheduleStep runs one scheduling step. The lock is released by a defer, so a panic inside the step leaves no lock
+// behind for every later step to wait on.
 func (a *App) scheduleStep() {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.processRecurringQueues(time.Now())
 	a.startReadyJobs()
 	a.powerStep(time.Now())
 	a.queueSoundStep()
 	a.playlistFinishStep()
 	a.doneStep(time.Now())
-	a.mu.Unlock()
 }
 
 func (a *App) download(ctx context.Context, j *Job) {
@@ -585,7 +640,7 @@ func (a *App) download(ctx context.Context, j *Job) {
 		} else if err != nil && browserRefused && !browserFallbackEligible(j) {
 			sailLogC("BROWSER", "handoff: not handed back (request %q, video %t, credential %t, decision %q); error stays", j.RequestID[:min(len(j.RequestID), 8)], j.IsVideo, j.CredentialID != "", j.Decision)
 			j.Status = "error"
-			j.Error = err.Error()
+			j.Error = friendlyDownloadError(err)
 			sailLogC("DOWNLOAD", "download failed: %s (%s) %v", j.Name, j.Source, err)
 			armDownloadRetry(j, err, time.Now())
 			a.maybePlayFailureSound(j)
@@ -599,14 +654,14 @@ func (a *App) download(ctx context.Context, j *Job) {
 			sailLogC("BROWSER", "handed back to the browser: %s (%s) %v", j.Name, j.Source, err)
 		} else if err != nil {
 			j.Status = "error"
-			j.Error = err.Error()
+			j.Error = friendlyDownloadError(err)
 			sailLogC("DOWNLOAD", "download failed: %s (%s) %v", j.Name, j.Source, err)
 			if j.PortablePublicOnly {
 				j.Error = portablePlanSafeError(err)
 			}
 			armDownloadRetry(j, err, time.Now())
 			if len(j.Mirrors) > 0 && j.RetryAt == 0 {
-				go a.tryMirrors(j.ID)
+				safeGo("the mirror retry of a job", func() { a.tryMirrors(j.ID) })
 			}
 			a.maybePlayFailureSound(j)
 		} else {
@@ -621,13 +676,13 @@ func (a *App) download(ctx context.Context, j *Job) {
 			if j.ExpectedHash != "" {
 				if p, e := a.completedPath(j); e == nil {
 					j.HashVerdict = "running"
-					go a.verifyExpectedHash(j.ID, p, j.ExpectedHash)
+					safeGo("the hash check of a finished job", func() { a.verifyExpectedHash(j.ID, p, j.ExpectedHash) })
 				}
 			}
 			if a.state.ScanEnabled && !j.IsVideo {
 				if p, e := a.completedPath(j); e == nil {
 					j.ScanResult = "running"
-					go a.runScan(j.ID, p, a.state.ScanProgram, a.state.ScanArguments)
+					safeGo("the virus scan of a finished job", func() { a.runScan(j.ID, p, a.state.ScanProgram, a.state.ScanArguments) })
 				}
 			}
 			if a.desktop && isPlaylistJob(j) {
@@ -1494,6 +1549,7 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, map[string]bool{"ok": true})
 		return
 	}
+	notePageRequest()
 	if route == "app-log" && r.Method == "GET" {
 		jsonOut(w, map[string]string{"Text": readAppLog(a.dir), "Path": filepath.Join(a.dir, appLogName)})
 		return
@@ -2428,7 +2484,7 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 			fail(e)
 			return
 		}
-		go a.torrentEngine().ApplySettings(c)
+		safeGo("applying the torrent settings", func() { a.torrentEngine().ApplySettings(c) })
 		jsonOut(w, map[string]bool{"ok": true})
 		return
 	case "torrent-capture":
@@ -2822,17 +2878,24 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if q.Action == "clear-view" {
-			if q.ID != "" && q.ID == a.pendingVideoView {
-				a.pendingVideoURL = ""
-				a.pendingVideoTitle = ""
-				a.pendingVideoView = ""
-			}
+			a.clearPendingVideoView(q.ID)
 		} else if q.Action == "clear" {
+			a.videoPendingMu.Lock()
 			if a.pendingVideoURL == q.URL {
 				a.pendingVideoURL = ""
 				a.pendingVideoTitle = ""
 			}
+			a.videoPendingMu.Unlock()
 		} else {
+			// A window that closed, crashed or never opened used to leave its candidate here for good, so every later
+			// video was refused until the app restarted. The window frees the slot when it ends (clearPendingVideoView),
+			// and a candidate nobody came back for is replaced instead of blocking the next video.
+			a.videoPendingMu.Lock()
+			defer a.videoPendingMu.Unlock()
+			if a.pendingVideoURL != "" && time.Since(a.pendingVideoAt) > 10*time.Minute {
+				sailLogC("VIDEO", "replacing a video candidate nobody opened after %.0f s: %s", time.Since(a.pendingVideoAt).Seconds(), a.pendingVideoURL)
+				a.pendingVideoURL, a.pendingVideoTitle, a.pendingVideoView = "", "", ""
+			}
 			if a.pendingVideoURL == q.URL && q.URL != "" {
 				if e := a.openAuxWindow("quality", a.pendingVideoView); e != nil {
 					fail(e)
@@ -2851,6 +2914,7 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 			}
 			a.pendingVideoView = randomID(12)
 			a.pendingVideoURL = q.URL
+			a.pendingVideoAt = time.Now()
 			titleRunes := []rune(q.Title)
 			if len(titleRunes) > 200 {
 				titleRunes = titleRunes[:200]
@@ -3036,6 +3100,15 @@ func openFolder(s string) error {
 	return nil
 }
 func main() {
+	// Nothing may end this process without a written reason. A panic anywhere in the startup path is logged with its
+	// stack and shown to the user, instead of vanishing into a window build that has no console to print it to.
+	defer func() {
+		if r := recover(); r != nil {
+			sailLogC("APP", "Sail stopped by a panic during startup: %v\n%s", r, debug.Stack())
+			desktopMessage("Sail stopped because of an unexpected error. The log in the Sail data folder says what happened. Your downloads and settings are unchanged.")
+			os.Exit(1)
+		}
+	}()
 	if len(os.Args) > 1 && os.Args[1] == "--sail-control" {
 		os.Exit(runSailCLI(os.Args[2:], os.Stdout, os.Stderr))
 	}
@@ -3068,6 +3141,7 @@ func main() {
 		base, _ := sailDataDir(executableDir())
 		procTag = "window"
 		setAppLogDir(base)
+		captureStderr(base)
 		sailLogC("WINDOW", "window process started: %s", os.Args[3])
 		if e := runDesktop(os.Args[2], base, false); e != nil {
 			sailLogC("WINDOW", "window process failed: %v", e)
@@ -3094,6 +3168,10 @@ func main() {
 		log.Fatal(e)
 	}
 	setAppLogDir(base)
+	// Anything the program writes to standard error, including a panic or a fatal runtime error that cannot be
+	// recovered, goes into the same log file. Without this a GUI build has no console and such a crash leaves no
+	// trace at all: the process simply disappears.
+	captureStderr(base)
 	sailLogC("APP", "Sail %s starting. %s/%s, data folder %s, program folder %s", fullVersion(), runtime.GOOS, runtime.GOARCH, base, executableDir())
 	a, e := newApp(base)
 	if e != nil {
@@ -3101,6 +3179,7 @@ func main() {
 		desktopMessage(e.Error())
 		log.Fatal(e)
 	}
+	sailLogC("APP", "startup: saved state loaded (%d downloads, %d queues)", len(a.state.Jobs), len(a.state.Queues))
 	ln, token, connInfo, e := listenWithSavedConnection(a.dir, func() string { return randomID(24) })
 	if e != nil {
 		log.Fatal(e)
@@ -3131,38 +3210,99 @@ func main() {
 	a.mu.Lock()
 	a.clipSync()
 	a.mu.Unlock()
-	go a.schedule()
-	go a.torrentEngine().Restore()
-	go a.torrentWatchLoop()
+	go safeStartup("the download scheduler", a.schedule)
+	// The tool versions are read once in the background, so the first status request has its answer already.
+	a.warmToolStatus()
+	// Nothing that can start the torrent engine runs before the main window exists. Starting the engine opens listen
+	// sockets, starts the DHT and announces to every tracker of every saved torrent, and his log shows the engine
+	// starting in the same instant the web view was being created in every launch that died. So the watch folder and
+	// the saved torrents both wait for the window.
+	startTorrentWork := func() {
+		go safeStartup("the torrent watch folder", a.torrentWatchLoop)
+		safeStartup("restoring the saved torrents", func() { a.torrentEngine().Restore() })
+	}
+	if a.desktop {
+		go func() {
+			deadline := time.Now().Add(30 * time.Second)
+			for mainWindow() == 0 && time.Now().Before(deadline) {
+				time.Sleep(50 * time.Millisecond)
+			}
+			startTorrentWork()
+		}()
+	} else {
+		go startTorrentWork()
+	}
 	if link != nil {
 		a.openLinkAtStart(link)
 	}
 	srv := &http.Server{Handler: http.HandlerFunc(a.loggedHandler), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 120 * time.Second}
 	if a.desktop {
-		go func() {
+		go safeStartup("the local server", func() {
 			if e := srv.Serve(ln); e != nil && e != http.ErrServerClosed {
 				log.Println(e)
 			}
-		}()
+		})
+		go pageWatchdog(30 * time.Second)
+		sailLogC("APP", "startup: opening the main window")
+		mainWindowThread.Store(currentThreadID()) // the folder picker must never run on the thread that creates the window
+		// The window close and the tray's Exit are the same exit, so neither of them can leave the process behind.
+		exit := desktopExitFunc(func() { desktopExit(a, srv) })
+		setSailExitRequest(exit)
+		defer setSailExitRequest(nil)
 		if e := runDesktop(address, base, hiddenStart); e != nil {
+			sailLogC("APP", "startup failed: the main window could not be opened: %v", e)
 			desktopMessage(e.Error())
 			log.Println(e)
 		}
-		// The window is gone, so Sail must go too. Closing the torrent engine waits for peers and the DHT to let
-		// go, and that can outlast the user's patience: the process would stay in Task Manager after Exit. A
-		// watchdog ends it a few seconds later whatever the engine does, so closing Sail always ends Sail.
-		go func() {
-			time.Sleep(6 * time.Second)
-			sailLogC("APP", "shutdown did not finish in 6 seconds; exiting anyway")
-			os.Exit(0)
-		}()
-		a.prepareDesktopClose()
-		srv.Close()
-		a.torrentEngine().Close()
-		sailLogC("APP", "shutdown complete")
-		os.Exit(0)
+		// The window is gone, so Sail must go too.
+		exit()
 	}
 	log.Fatal(srv.Serve(ln))
+}
+
+// The budgets of the desktop exit, one per step. Together they stay inside the six-second guard in main, so
+// that guard only ever fires for something that hangs outside these steps.
+const (
+	shutdownDownloadsWait = 2 * time.Second
+	shutdownServerWait    = time.Second
+	shutdownEngineWait    = 2 * time.Second
+)
+
+// shutdownStep runs one part of the exit and gives up on it after wait. It reports whether the part finished;
+// a part that had to be cut is named in the log, and the exit continues without it.
+func shutdownStep(name string, wait time.Duration, fn func()) bool {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(wait):
+		sailLogC("APP", "shutdown: %s did not finish in %d ms; leaving it and exiting", name, wait.Milliseconds())
+		return false
+	}
+}
+
+// desktopExit ends the process after the desktop is gone, whether the window closed or the tray asked for the exit.
+// A step here waits on a worker, on a request or on the torrent engine, and any of them can outlast the user's
+// patience: the process would stay in Task Manager after Exit, and the next start would be refused as already
+// running. Every step is bounded so the close finishes by itself, and the watchdog stays as the last resort for
+// anything that hangs outside these steps. A step that has to be cut is named in the log, so the next report says
+// which part held the exit open instead of ending in a silent kill.
+func desktopExit(a *App, srv *http.Server) {
+	go func() {
+		time.Sleep(6 * time.Second)
+		sailLogC("APP", "shutdown did not finish in 6 seconds; exiting anyway")
+		os.Exit(0)
+	}()
+	closedAt := time.Now()
+	shutdownStep("the running downloads", shutdownDownloadsWait, a.prepareDesktopClose)
+	shutdownStep("the local server", shutdownServerWait, func() { srv.Close() })
+	shutdownStep("the torrent engine", shutdownEngineWait, func() { a.torrentEngine().Close() })
+	sailLogC("APP", "shutdown complete in %d ms", time.Since(closedAt).Milliseconds())
+	os.Exit(0)
 }
 
 func executableDir() string { e, _ := os.Executable(); return filepath.Dir(e) }

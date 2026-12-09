@@ -109,7 +109,7 @@ func (a *App) startConvert(id, target string) error {
 			return errors.New("The file is already in that format")
 		}
 		j.ConvertResult = "running"
-		go a.runConvert(id, p, target)
+		safeGo("a conversion", func() { a.runConvert(id, p, target) })
 		return nil
 	}
 	return errors.New("download not found")

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -170,7 +171,26 @@ func validMetaService(s string) bool {
 }
 
 // metaHTTP is the one client every metadata call shares; each call also carries its own timeout.
-var metaHTTP = &http.Client{Timeout: 15 * time.Second}
+var metaHTTP = &http.Client{Timeout: 15 * time.Second, Transport: metaTransport()}
+
+// metaTransport keeps its own connection pool, so the sources never queue behind a saturated transfer, and it
+// bounds the parts of a request that can stall on their own (name lookup, connect, TLS handshake, first byte).
+// A source that stalls on one of them fails inside its own window instead of eating the others' time.
+func metaTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	t.TLSHandshakeTimeout = 5 * time.Second
+	t.ResponseHeaderTimeout = 10 * time.Second
+	t.MaxIdleConnsPerHost = 4
+	t.IdleConnTimeout = 60 * time.Second
+	return t
+}
+
+// metaSearchGrace is how long the search keeps waiting for the other sources once one of them has answered.
+// It is far below the per-source window, so the card appears with the sources that answered instead of
+// staying empty for the slowest one. With no answer yet there is nothing to show, so the search keeps
+// waiting for the per-source windows and a slow source still counts.
+const metaSearchGrace = 1500 * time.Millisecond
 
 const metaUserAgent = "Sail/" + baseVersion
 
@@ -416,6 +436,7 @@ func metaSearch(ctx context.Context, providers []metaProvider, raw, title string
 	var wg sync.WaitGroup
 	answered := 0
 	unreachable := false
+	firstAnswer := make(chan struct{}, 1)
 	for _, p := range providers {
 		wg.Add(1)
 		go func(p metaProvider) {
@@ -435,12 +456,43 @@ func metaSearch(ctx context.Context, providers []metaProvider, raw, title string
 			out = append(out, cs...)
 			answered++
 			mu.Unlock()
+			if len(cs) > 0 {
+				select {
+				case firstAnswer <- struct{}{}:
+				default:
+				}
+			}
 		}(p)
 	}
-	wg.Wait()
+	// Waiting for every source made the card stay empty for the whole of the slowest one's window. The search
+	// stops waiting a short while after the first source answered, so the picker shows the sources that did
+	// answer. The remaining goroutines finish on their own and their work is dropped.
+	allDone := make(chan struct{})
+	go func() { wg.Wait(); close(allDone) }()
+	var grace <-chan time.Time
+waiting:
+	for {
+		select {
+		case <-allDone:
+			break waiting
+		case <-ctx.Done():
+			break waiting
+		case <-firstAnswer:
+			if grace == nil {
+				grace = time.After(metaSearchGrace)
+				sailLogC("META", "search for %q: a source answered, the others get %d ms more", title, metaSearchGrace.Milliseconds())
+			}
+		case <-grace:
+			break waiting
+		}
+	}
+	mu.Lock()
+	partial := append([]metaCandidate(nil), out...)
+	got, wasUnreachable := answered, unreachable
+	mu.Unlock()
 	var scored []metaCandidate
 	seen := map[string]bool{}
-	for _, c := range out {
+	for _, c := range partial {
 		if c.Adult && !adultOK {
 			continue
 		}
@@ -459,7 +511,7 @@ func metaSearch(ctx context.Context, providers []metaProvider, raw, title string
 	if len(scored) > 12 {
 		scored = scored[:12]
 	}
-	return scored, answered, len(providers), answered == 0 && unreachable
+	return scored, got, len(providers), got == 0 && wasUnreachable
 }
 
 // metaFetch fills the merged record for one picked candidate: full meta from its own provider, then

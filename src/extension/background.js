@@ -49,6 +49,11 @@ async function write(records) {
   });
 }
 let sailConnected = null;
+// A state request answered with 404 is Sail saying that this saved link is not its link any more: a new
+// install makes a new token, so the link the extension kept is refused. Asking it again cannot succeed, so
+// the handoff poll stops until a request does succeed or the link is changed. A genuinely wrong token is
+// still refused, and nothing here guesses one: the port block is asked by fingerprint only.
+let linkRefused = false;
 // One failed request is not proof that Sail is gone: a kept-alive connection the server just closed, or a reply
 // that took longer than the probe waits for, looks exactly like a disconnection for a moment. The state only
 // changes after two real failures in a row, and a timeout never changes it at all.
@@ -60,6 +65,7 @@ function noteFailure(e) {
 }
 function noteSuccess() {
   probeFailures = 0;
+  linkRefused = false;
   setConnected(true);
 }
 function setConnected(ok) {
@@ -114,8 +120,20 @@ async function api(base, path, data, retried) {
     if (moved && typeof moved === 'string' && moved !== base) return api(moved, path, data, true);
     throw e;
   }
+  if (!r.ok) {
+    const e=Error(await r.text());e.responseReceived=true;
+    // Any 404 means this port does not know the saved link: Sail may have moved, or another program now holds the
+    // port. A magnet hand-off is a POST on the torrents path, so this must not be limited to the state probes.
+    if (r.status === 404) {
+      if (path === 'state') linkRefused = true;
+      let moved = '';
+      try { if (!retried) moved = await sailRediscover(); } catch (e2) {}
+      if (moved && typeof moved === 'string' && moved !== base) { if (path === 'state') linkRefused = false; return api(moved, path, data, true); }
+    }
+    SailLocale.report('request ' + path + ' refused (' + r.status + ')', e);
+    throw e;
+  }
   noteSuccess();
-  if (!r.ok) {const e=Error(await r.text());e.responseReceived=true;SailLocale.report('request ' + path + ' refused (' + r.status + ')', e);throw e;}
   return r.json();
 }
 async function message(text) {
@@ -307,6 +325,8 @@ async function start(item) {
   }
 }
 async function check() {
+  // A refused link is not asked again every 1.5 s: that only fills the log with 404s and can never succeed.
+  if (linkRefused) return;
   await checkDirectHandoffs();
   const records = await store();
   for (const r of Object.values(records)) {

@@ -12,6 +12,8 @@ function build(servers, startLink) {
       requests.push({url, headers: o && o.headers});
       const u = new URL(url), s = servers[u.port];
       if (!s) throw Error('connection refused');
+      // A hung app accepts the connection and never answers: the request only ends when it is aborted.
+      if (s.hang) return new Promise((_, reject) => setTimeout(() => reject(Object.assign(Error('aborted'), {name: 'AbortError'})), 5));
       if (u.pathname === '/sail-hello') return {ok: true, json: async () => ({app: s.app || 'sail', fp: s.fp})};
       if (u.pathname === '/' + s.token + '/state') return {ok: true, json: async () => ({})};
       return {ok: false, status: 404, json: async () => ({})};
@@ -45,6 +47,11 @@ function build(servers, startLink) {
     assert.equal(await vm.runInContext('sailRediscover()', f.ctx), '');
     assert.equal(f.requests.length, 0);
   }
+  // The saved port belongs to an app that hung and never answers, and Sail is running on another port of the block.
+  // The probe must still find it, which is the state after a hang or a half-dead process.
+  f = build({47720: {hang: true}, 47726: {token: TOKEN, fp: fp(TOKEN)}}, 'http://127.0.0.1:47720/' + TOKEN + '/');
+  assert.equal(await vm.runInContext('sailRediscover()', f.ctx), 'http://127.0.0.1:47726/' + TOKEN + '/');
+  assert.equal(f.data.connection, 'http://127.0.0.1:47726/' + TOKEN + '/');
   // Only ports 47720 to 47739 are asked.
   f = build({}, 'http://127.0.0.1:47720/' + TOKEN + '/');
   await vm.runInContext('sailRediscover()', f.ctx);

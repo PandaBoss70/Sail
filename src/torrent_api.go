@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -24,8 +25,10 @@ var openTorrentAddWindow = func(a *App, id string) bool {
 }
 
 // queueTorrentAdd keeps a magnet link or .torrent file for the Add window and opens it. When no separate window can
-// be opened the item goes to the main window's inbox instead (and the main window is raised).
-func (a *App) queueTorrentAdd(magnet, b64 string, mainWindowToo bool) bool {
+// be opened the item goes to the main window's inbox instead (and the main window is raised). opened reports the
+// separate window; kept reports that the item is waiting somewhere the user will see it, which is what a browser
+// hand-off must know before it tells the extension the link was taken.
+func (a *App) queueTorrentAdd(magnet, b64 string, mainWindowToo bool) (opened, kept bool) {
 	id := randomID(8)
 	a.torrentMu.Lock()
 	if a.torrentPending == nil {
@@ -36,25 +39,38 @@ func (a *App) queueTorrentAdd(magnet, b64 string, mainWindowToo bool) bool {
 			delete(a.torrentPending, k)
 		}
 	}
-	if len(a.torrentPending) >= 20 {
-		a.torrentMu.Unlock()
-		return false
+	// A window that never came back must not block the next link: the oldest waiting items are dropped instead of
+	// refusing this one, because a refused hand-off is invisible to the browser and the user sees nothing happen.
+	var dropped []string
+	for len(a.torrentPending) >= 20 {
+		oldest, oldestAt := "", time.Time{}
+		for k, v := range a.torrentPending {
+			if oldest == "" || v.At.Before(oldestAt) {
+				oldest, oldestAt = k, v.At
+			}
+		}
+		delete(a.torrentPending, oldest)
+		dropped = append(dropped, oldest)
 	}
 	a.torrentPending[id] = torrentPendingItem{Magnet: magnet, TorrentB64: b64, At: time.Now()}
 	a.torrentMu.Unlock()
+	for _, k := range dropped {
+		sailLogC("TORRENT", "torrent handoff: dropped waiting item %s to make room; it was never opened", k)
+	}
 	if openTorrentAddWindow(a, id) {
-		return true
+		return true, true
 	}
 	a.torrentMu.Lock()
 	delete(a.torrentPending, id)
 	if mainWindowToo && len(a.torrentInbox) < 20 {
 		a.torrentInbox = append(a.torrentInbox, torrentInboxItem{Magnet: magnet, TorrentB64: b64})
+		kept = true
 	}
 	a.torrentMu.Unlock()
 	if mainWindowToo {
 		go raiseMain()
 	}
-	return false
+	return false, kept
 }
 
 // rememberTorrentFolder records the folder in the same recent-folders list the Review download window uses.
@@ -66,6 +82,53 @@ func (a *App) rememberTorrentFolder(dir string) {
 	a.state.RecentFolders = recentFoldersWith(a.state.RecentFolders, dir)
 	if a.save() != nil {
 		a.state.RecentFolders, a.state.LastDownloadFolder = oldRecent, oldLast
+	}
+}
+
+// humanBytes writes a size the way the window shows it, so a refusal can name real numbers.
+func humanBytes(n int64) string {
+	if n < 0 {
+		n = 0
+	}
+	switch {
+	case n >= 1<<30:
+		return strconv.FormatFloat(float64(n)/(1<<30), 'f', 1, 64) + " GB"
+	case n >= 1<<20:
+		return strconv.FormatFloat(float64(n)/(1<<20), 'f', 1, 64) + " MB"
+	case n >= 1<<10:
+		return strconv.FormatFloat(float64(n)/(1<<10), 'f', 0, 64) + " KB"
+	}
+	return strconv.FormatInt(n, 10) + " bytes"
+}
+
+// spaceRefusalMessage says how much room the add needs and how much the folder has. A refusal with only "not enough
+// space" is not something a person can act on.
+func spaceRefusalMessage(dir string, need int64, err error) string {
+	free, ferr := freeDynamicSpace(dir)
+	if ferr != nil {
+		return "Not enough free space in " + dir + " for the files you kept (" + humanBytes(need) + " needed). Free some space or choose another folder."
+	}
+	return "Not enough free space in " + dir + ": the files you kept need " + humanBytes(need) + " and the folder has " + humanBytes(int64(free)) + " free. Free some space or choose another folder."
+}
+
+// torrentStartMessage turns an engine refusal into a sentence a person can act on. The Add window shows it and stays
+// open, so a torrent that cannot start never closes on silence with nothing in the list.
+func torrentStartMessage(err error) string {
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	switch {
+	case strings.Contains(msg, "torrent not ready"):
+		return "The torrent is not ready yet. Add it again."
+	case strings.Contains(msg, "no save folder"):
+		return "Choose a download folder before starting the torrent."
+	case strings.Contains(msg, "Not enough free"):
+		return "There is not enough free space in that folder for this torrent. Choose another folder."
+	case msg == "":
+		return "The torrent could not start."
+	default:
+		return "The torrent could not start: " + msg
 	}
 }
 
@@ -290,7 +353,13 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// The Add torrent window opens by itself on top of the browser; without a separate window the main window is raised.
-		a.queueTorrentAdd(m, q.TorrentB64, true)
+		opened, kept := a.queueTorrentAdd(m, q.TorrentB64, true)
+		sailLogC("TORRENT", "browser handoff: separate add window %t, kept for the main window %t, magnet %t, torrent file %t", opened, kept, m != "", q.TorrentB64 != "")
+		if !kept {
+			// Nothing is waiting for this link, so the browser must keep it instead of the extension dropping it.
+			http.Error(w, "Sail could not open the Add torrent window", 503)
+			return
+		}
 		jsonOut(w, map[string]bool{"ok": true})
 		return
 	case "open-link":
@@ -305,8 +374,8 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Nothing to add", 400)
 			return
 		}
-		a.queueTorrentAdd(m, q.TorrentB64, true)
-		jsonOut(w, map[string]bool{"ok": true})
+		_, kept := a.queueTorrentAdd(m, q.TorrentB64, true)
+		jsonOut(w, map[string]bool{"ok": kept})
 		return
 	case "assoc-get":
 		jsonOut(w, a.assocView())
@@ -368,11 +437,15 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Nothing to add", 400)
 			return
 		}
-		jsonOut(w, map[string]bool{"window": a.queueTorrentAdd(m, q.TorrentB64, false)})
+		opened, _ := a.queueTorrentAdd(m, q.TorrentB64, false)
+		jsonOut(w, map[string]bool{"window": opened})
 		return
 	case "pending":
+		// One item belongs to one Add window and is handed over once. It used to stay here for 30 minutes, so every
+		// hand-off leaked an entry until the 20-item cap silently stopped all further links.
 		a.torrentMu.Lock()
 		it, ok := a.torrentPending[q.Name]
+		delete(a.torrentPending, q.Name)
 		a.torrentMu.Unlock()
 		if !ok {
 			http.Error(w, "This Add window is no longer valid", 404)
@@ -407,6 +480,7 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		info, err := e.Inspect(q.Magnet, data)
 		if err != nil {
+			sailLogC("TORRENT", "the torrent could not be read for the Add window: %v", err)
 			http.Error(w, err.Error(), 400)
 			return
 		}
@@ -430,7 +504,15 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		if dir == "" {
 			dir = a.state.Folder
 		}
+		shortHash := q.Hash
+		if len(shortHash) > 8 {
+			shortHash = shortHash[:8]
+		}
+		// Every step of a confirm is logged, so an add that goes wrong leaves a line in the log even when the window
+		// cannot show the reason: the confirm itself, the folder, the space check, the engine call and the result.
+		sailLogC("TORRENT", "add confirmed: torrent %s, %d files, %d bytes, folder %q", shortHash, len(q.Files), need, dir)
 		if !filepath.IsAbs(dir) {
+			sailLogC("TORRENT", "add refused: the folder is not a full path: %q", dir)
 			http.Error(w, "Choose a full folder path", 400)
 			return
 		}
@@ -441,15 +523,24 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			http.Error(w, "Cannot use this folder", 400)
+			sailLogC("TORRENT", "add refused: the folder cannot be created: %v", err)
+			http.Error(w, "Cannot use this folder: "+err.Error(), 400)
 			return
 		}
-		if ensureDynamicSpace(dir, uint64(need)+uint64(need/50)+(16<<20)) != nil {
-			http.Error(w, "Not enough free disk space for this torrent", 400)
+		// The space check measures the folder he picked, against the size of the files he kept, and it names both
+		// numbers when it refuses, so a nearly full disk shows a reason instead of doing nothing.
+		want := uint64(need) + uint64(need/50) + (16 << 20)
+		if err := ensureDynamicSpace(dir, want); err != nil {
+			sailLogC("TORRENT", "add refused: %v (the add needs %s)", err, humanBytes(int64(want)))
+			http.Error(w, spaceRefusalMessage(dir, int64(want), err), 400)
 			return
 		}
+		sailLogC("TORRENT", "add: space check passed for %s in %q", humanBytes(int64(want)), dir)
 		if err := e.Start(q.Hash, skip, dir); err != nil {
-			http.Error(w, err.Error(), 400)
+			// A torrent that cannot start has to say why, in the log and in the window: it used to be a silent refusal
+			// that closed the Add window with nothing in the list and nothing on screen.
+			sailLogC("TORRENT", "the torrent could not start in %s: %v", dir, err)
+			http.Error(w, torrentStartMessage(err), 400)
 			return
 		}
 		a.rememberTorrentFolder(strings.TrimSpace(q.Dir))
@@ -484,6 +575,7 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 				e.ScheduleStart(q.Hash, wait)
 			}
 		}
+		sailLogC("TORRENT", "add done: torrent %s started in %q", shortHash, dir)
 		jsonOut(w, map[string]bool{"ok": true})
 	case "stop", "start":
 		e.SetPaused(q.Hash, q.Action == "stop")
@@ -518,6 +610,9 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
+		jsonOut(w, map[string]bool{"ok": true})
+	case "trackers-refresh":
+		e.ResetTrackerProbes(q.Hash)
 		jsonOut(w, map[string]bool{"ok": true})
 	case "add-trackers":
 		if err := e.AddTrackers(q.Hash, q.Trackers); err != nil {
@@ -589,7 +684,12 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, map[string]bool{"ok": true})
 			return
 		}
-		e.RemoveWith(q.Hash, q.Delete, q.DeleteTorrent)
+		if left := e.RemoveWithReport(q.Hash, q.Delete, q.DeleteTorrent); len(left) > 0 {
+			// The entry is gone but the data is not: say which file stayed and why instead of leaving it silently.
+			sailLogC("TORRENT", "%d file(s) of the removed torrent stay on disk, first: %s", len(left), left[0])
+			jsonOut(w, map[string]interface{}{"ok": true, "notDeleted": left})
+			return
+		}
 		jsonOut(w, map[string]bool{"ok": true})
 	default:
 		http.Error(w, "Unknown action", 400)

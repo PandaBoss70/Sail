@@ -5,6 +5,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 VERSION="${VERSION:?set VERSION, e.g. VERSION=0.8.0}"
+# A package cannot be built while the UI rules check fails. BUILD is the build number, for example BUILD=3.7.
+BUILD="${BUILD:?set BUILD to the build number, e.g. BUILD=3.7}"
+bash ../scripts/check-ui-rules.sh "$BUILD" || { echo "make-portable.sh: refusing to pack, the UI rules check failed" >&2; exit 1; }
 for dir in x64 x86; do
   [ -f "dist/$dir/Sail.exe" ] || { echo "missing dist/$dir/Sail.exe (run build.sh)" >&2; exit 1; }
   stage="dist/portable-$dir"; rm -rf "$stage"; mkdir -p "$stage/Sail"

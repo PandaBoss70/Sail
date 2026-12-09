@@ -64,6 +64,32 @@ func fitWindow(kind string, left, top, workWidth, workHeight, dpi int) windowBou
 	return windowBounds{left + (workWidth-width)/2, top + (workHeight-height)/2, width, height, minW, minH}
 }
 
+// clampSavedWindow places a remembered window inside the work area it belongs to. It reports false when the remembered
+// window cannot be made to fit: a window wider or taller than the whole work area is not restored at all, so the fitted
+// window is used instead. A window that fits keeps its size, and its place when that place is inside the work area.
+func clampSavedWindow(s savedWindow, workLeft, workTop, workWidth, workHeight int) (windowBounds, bool) {
+	if workWidth <= 0 || workHeight <= 0 || s.Width <= 0 || s.Height <= 0 {
+		return windowBounds{}, false
+	}
+	if s.Width > workWidth || s.Height > workHeight {
+		return windowBounds{}, false
+	}
+	x, y := s.X, s.Y
+	if maxX := workLeft + workWidth - s.Width; x > maxX {
+		x = maxX
+	}
+	if x < workLeft {
+		x = workLeft
+	}
+	if maxY := workTop + workHeight - s.Height; y > maxY {
+		y = maxY
+	}
+	if y < workTop {
+		y = workTop
+	}
+	return windowBounds{X: x, Y: y, Width: s.Width, Height: s.Height}, true
+}
+
 // playerNativeFrame decides how the player window is dressed. False: Sail draws the whole player, so the native
 // title bar is stripped and the skin carries close, minimise and drag. True: the normal Windows title bar stays and
 // the skin draws no window buttons. It is one line on purpose: Ziad has not confirmed which he wants.

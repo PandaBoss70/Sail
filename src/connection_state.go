@@ -3,9 +3,8 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"errors"
 	"net"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -26,23 +25,22 @@ func connectionFile(dir string) string { return filepath.Join(dir, "connection.j
 
 func loadSavedConnection(dir string) savedConnection {
 	var c savedConnection
-	b, e := os.ReadFile(connectionFile(dir))
-	if e != nil || json.Unmarshal(b, &c) != nil || !connectionTokenPattern.MatchString(c.Token) || c.Port < 1024 || c.Port > 65535 {
+	found, _ := readStateFileJSON(connectionFile(dir), "PORT", "the saved browser connection", &c)
+	if !found {
+		return savedConnection{}
+	}
+	if !connectionTokenPattern.MatchString(c.Token) || c.Port < 1024 || c.Port > 65535 {
+		// The file parsed but holds no usable link. It is moved aside so the next save starts from a clean file, and
+		// Sail opens on a fresh port and token instead of failing to start.
+		quarantineStateFile(connectionFile(dir), "PORT", "the saved browser connection", errors.New("the saved port or private link is not usable"))
 		return savedConnection{}
 	}
 	return c
 }
 
 func saveConnection(dir string, c savedConnection) {
-	b, e := json.Marshal(c)
-	if e != nil {
-		return
-	}
-	tmp := connectionFile(dir) + ".tmp"
-	if os.WriteFile(tmp, b, 0600) == nil {
-		if os.Rename(tmp, connectionFile(dir)) != nil {
-			os.Remove(tmp)
-		}
+	if e := writeStateFileJSON(connectionFile(dir), c, ""); e != nil {
+		sailLogC("PORT", "the browser connection could not be saved: %v", e)
 	}
 }
 

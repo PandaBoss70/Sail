@@ -33,7 +33,7 @@ func (a *App) startPack(id string) error {
 			return errors.New("The finished file was not found")
 		}
 		j.PackResult = "running"
-		go a.runPack(id, p)
+		safeGo("packing a download", func() { a.runPack(id, p) })
 		return nil
 	}
 	return errors.New("download not found")

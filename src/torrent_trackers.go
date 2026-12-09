@@ -19,8 +19,62 @@ type trackerProbe struct {
 	ok       bool
 	seeds    int
 	leechers int
+	peers    []torrent.PeerInfo // what the tracker answered with, for a torrent that has no peer at all
 	msg      string
 	detail   string
+}
+
+// defaultAnnouncePeerID is what a check announces as before the torrent client is running.
+var defaultAnnouncePeerID = func() (id [20]byte) {
+	copy(id[:], "-SL0001-announce0000")
+	return
+}()
+
+// announceIdentity is what Sail's own tracker check announces as: the client's real peer id and listen
+// port, set when the client starts. A check that announces a made-up peer id on port 6881 is a peer the
+// tracker has never seen, and a tracker that does not keep it answers it with nothing - which is how a
+// working download and a wall of red rows can be true at the same time.
+var announceIdentity = struct {
+	sync.RWMutex
+	port   uint16
+	peerID [20]byte
+}{port: 6881, peerID: defaultAnnouncePeerID}
+
+// setAnnounceIdentity records the client's own peer id and listen port for Sail's tracker checks.
+func setAnnounceIdentity(port int, id [20]byte) {
+	announceIdentity.Lock()
+	defer announceIdentity.Unlock()
+	if port > 0 && port <= 65535 {
+		announceIdentity.port = uint16(port)
+	}
+	if id != ([20]byte{}) {
+		announceIdentity.peerID = id
+	}
+}
+
+func announcePort() uint16 {
+	announceIdentity.RLock()
+	defer announceIdentity.RUnlock()
+	return announceIdentity.port
+}
+
+func announcePeerID() [20]byte {
+	announceIdentity.RLock()
+	defer announceIdentity.RUnlock()
+	return announceIdentity.peerID
+}
+
+// probeEvery is how long one tracker's last check stands before it is asked again. A tracker that
+// answered is checked again a minute later; one that failed is left alone for ten minutes, so a list
+// full of dead addresses is not dialled and logged every minute for nothing. While the torrent has no
+// peer connection at all that trade is the wrong way round: a failure from before the connection came
+// back would keep the whole tab red and hide a torrent that is downloading, so it is retried like a
+// working one.
+func probeEvery(p *trackerProbe, noPeers bool) time.Duration {
+	if p == nil || p.ok || noPeers {
+		return time.Minute
+	}
+	return 10 * time.Minute
 }
 
 var trackerProbes = struct {
@@ -34,7 +88,18 @@ func validTrackerURL(u string) bool {
 		return false
 	}
 	p, err := url.Parse(strings.TrimSpace(u))
-	return err == nil && p.Host != ""
+	if err != nil || p.Host == "" {
+		return false
+	}
+	return !unreachableTracker(p.Hostname())
+}
+
+// unreachableTracker reports an address that cannot answer on the ordinary internet: the I2P and Tor
+// namespaces only resolve inside those networks, so announcing to them wastes a probe slot and fills
+// the tab with a failure that says nothing about the user's connection.
+func unreachableTracker(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	return strings.HasSuffix(h, ".onion") || strings.HasSuffix(h, ".i2p") || strings.HasSuffix(h, ".i2p.rocks")
 }
 
 // trackerList returns every tracker address of a torrent in a flat list.
@@ -61,6 +126,7 @@ func torrentIsPrivate(t *torrent.Torrent) bool {
 func (e *torrentEngine) trackerInfos(t *torrent.Torrent) []torrentTrackerInfo {
 	out := []torrentTrackerInfo{}
 	priv := torrentIsPrivate(t)
+	noPeers := t.Stats().ActivePeers == 0
 	for _, u := range trackerList(t) {
 		k := t.InfoHash().HexString() + " " + u
 		ti := torrentTrackerInfo{URL: u, Seeds: -1, Leechers: -1, Peers: -1, Message: ""}
@@ -72,12 +138,7 @@ func (e *torrentEngine) trackerInfos(t *torrent.Torrent) []torrentTrackerInfo {
 		}
 		trackerProbes.Lock()
 		p := trackerProbes.m[k]
-		// A tracker that answered is checked again a minute later; one that failed is left alone for ten minutes,
-		// so a list full of dead addresses does not get dialled and logged every minute for nothing.
-		every := time.Minute
-		if p != nil && !p.ok {
-			every = 10 * time.Minute
-		}
+		every := probeEvery(p, noPeers)
 		start := p == nil || (!p.busy && time.Since(p.at) > every)
 		if start {
 			p = &trackerProbe{busy: true, at: time.Now()}
@@ -92,7 +153,7 @@ func (e *torrentEngine) trackerInfos(t *torrent.Torrent) []torrentTrackerInfo {
 		}
 		trackerProbes.Unlock()
 		if start {
-			go probeTracker(k, u, t.InfoHash(), t.Length()-t.BytesCompleted(), e.localMode())
+			go probeTracker(k, u, t.InfoHash(), t.Length()-t.BytesCompleted(), e.localMode(), announcePort(), announcePeerID())
 		}
 		out = append(out, ti)
 	}
@@ -101,16 +162,23 @@ func (e *torrentEngine) trackerInfos(t *torrent.Torrent) []torrentTrackerInfo {
 
 func (e *torrentEngine) localMode() bool { return e.local }
 
-func probeTracker(key, u string, ih [20]byte, left int64, local bool) {
+// probeSlots caps how many tracker checks run at once. One torrent can carry a hundred addresses once the
+// public list is applied, and asking all of them in the same instant is a burst of sockets and name lookups
+// that the rest of the app has to share.
+var probeSlots = make(chan struct{}, 8)
+
+func probeTracker(key, u string, ih [20]byte, left int64, local bool, port uint16, peerID [20]byte) {
+	probeSlots <- struct{}{}
+	defer func() { <-probeSlots }()
 	res := &trackerProbe{at: time.Now()}
 	if local {
 		res.msg = "Disabled"
 	} else {
-		seeds, leechers, _, err := announceOnce(u, ih, left, 6881)
+		seeds, leechers, peers, _, err := announceOnce(u, ih, left, port, peerID)
 		if err != nil {
 			res.msg, res.detail = friendlyTrackerErr(err), shortErr(err)
 		} else {
-			res.ok, res.seeds, res.leechers = true, seeds, leechers
+			res.ok, res.seeds, res.leechers, res.peers = true, seeds, leechers, peers
 		}
 	}
 	trackerProbes.Lock()
@@ -143,7 +211,13 @@ func friendlyTrackerErr(err error) string {
 		return "No response"
 	case has("redirect", "status code 301", "status code 302", "status code 307", "status code 308", " 301", " 302", " 307", " 308"):
 		return "Redirect not followed"
-	case has("no such host", "lookup ", "dns"):
+	// A name that does not exist and a machine that cannot look names up both arrive as "lookup ...".
+	// They are different problems for the reader, so the network one is caught first.
+	case has("network is unreachable", "temporary failure in name resolution", "server misbehaving", "network is down", "no route to host"):
+		return "No internet connection"
+	case has("no such host", "nodename nor servname", "name or service not known"):
+		return "Address not found"
+	case has("lookup ", "dns"):
 		return "Address not found"
 	case has("refused"):
 		return "Connection refused"
@@ -157,6 +231,51 @@ func friendlyTrackerErr(err error) string {
 		return "Could not connect"
 	}
 	return "Tracker refused the request"
+}
+
+// ResetTrackerProbes forgets the last check of one torrent's trackers, or of every torrent when hash is
+// empty, so the next look at the Trackers tab asks them again now instead of showing a failure from up to
+// ten minutes ago as if it were the current state.
+func (e *torrentEngine) ResetTrackerProbes(hash string) {
+	trackerProbes.Lock()
+	defer trackerProbes.Unlock()
+	for k := range trackerProbes.m {
+		if hash == "" || strings.HasPrefix(k, hash+" ") {
+			delete(trackerProbes.m, k)
+		}
+	}
+}
+
+// probePeers is what the last successful check of this torrent's trackers reported, ready to hand to the
+// torrent. A torrent with no connections has no other way to learn a peer: the library's own announce
+// retry backs off to half an hour, and re-adding the tracker addresses it already has changes nothing.
+func probePeers(t *torrent.Torrent, max int) []torrent.PeerInfo {
+	if t == nil || t.Info() == nil || max <= 0 {
+		return nil
+	}
+	ih := t.InfoHash().HexString()
+	seen := map[string]bool{}
+	var out []torrent.PeerInfo
+	trackerProbes.Lock()
+	defer trackerProbes.Unlock()
+	for _, u := range trackerList(t) {
+		p := trackerProbes.m[ih+" "+u]
+		if p == nil || p.busy || !p.ok {
+			continue
+		}
+		for _, pi := range p.peers {
+			k := pi.Addr.String()
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			out = append(out, pi)
+			if len(out) >= max {
+				return out
+			}
+		}
+	}
+	return out
 }
 
 // defaultTrackerListURL is the public tracker list Sail starts with: the ngosang trackers_best list, which is

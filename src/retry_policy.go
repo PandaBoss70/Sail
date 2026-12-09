@@ -32,14 +32,15 @@ func retryableTransferError(err error) bool {
 	if errors.As(err, &h) {
 		return true
 	}
-	if errors.Is(err, io.ErrUnexpectedEOF) {
+	if errors.Is(err, io.ErrUnexpectedEOF) || isConnectionReset(err) {
 		return true
 	}
 	var n net.Error
 	return errors.As(err, &n) && n.Timeout()
 }
 
-// Caller holds mu. Defaults never retry. Credentials, denied requests, local
+// Caller holds mu. A direct file retries a few times by default (defaultRetryAttempts); a download can switch
+// that off with zero retries. Credentials, denied requests, local
 // filesystem failures, changed resources and cancellations are not retried.
 func (a *App) setJobRetry(id string, p *DownloadRetryPolicy) error {
 	if p != nil && (p.MaxRetries < 0 || p.MaxRetries > 20 || p.DelaySeconds < 5 || p.DelaySeconds > 86400) {
@@ -52,6 +53,7 @@ func (a *App) setJobRetry(id string, p *DownloadRetryPolicy) error {
 			}
 			rollback := a.stateRollback()
 			j.RetryPolicy = nil
+			j.RetryOff = p != nil && p.MaxRetries == 0
 			if p != nil && p.MaxRetries > 0 {
 				v := *p
 				j.RetryPolicy = &v
@@ -67,13 +69,30 @@ func (a *App) setJobRetry(id string, p *DownloadRetryPolicy) error {
 	}
 	return errors.New("Download not found")
 }
+
+// effectiveRetryPolicy is the policy a download runs under: its own, the default, or none when switched off.
+func effectiveRetryPolicy(j *Job) *DownloadRetryPolicy {
+	if j.RetryPolicy != nil {
+		return j.RetryPolicy
+	}
+	// A dynamic download keeps its own explicit-only retry rule; the default is for ordinary direct files.
+	if j.RetryOff || j.Dynamic != nil {
+		return nil
+	}
+	return &DownloadRetryPolicy{MaxRetries: defaultRetryAttempts, DelaySeconds: defaultRetryDelay}
+}
+
 func armDownloadRetry(j *Job, err error, now time.Time) {
 	j.RetryAt = 0
-	if j.IsVideo || j.RetryPolicy == nil || j.RetryCount >= j.RetryPolicy.MaxRetries || !retryableTransferError(err) {
+	policy := effectiveRetryPolicy(j)
+	if policy == nil {
 		return
 	}
-	delay := j.RetryPolicy.DelaySeconds
-	if delay < 5 || delay > 86400 || j.RetryPolicy.MaxRetries < 1 || j.RetryPolicy.MaxRetries > 20 {
+	if j.IsVideo || j.RetryCount >= policy.MaxRetries || !retryableTransferError(err) {
+		return
+	}
+	delay := policy.DelaySeconds
+	if delay < 5 || delay > 86400 || policy.MaxRetries < 1 || policy.MaxRetries > 20 {
 		return
 	}
 	if delay > 3600 {

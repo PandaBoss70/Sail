@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 // fakeProvider answers from canned data; it records whether it was asked.
@@ -17,6 +18,7 @@ type fakeProvider struct {
 	searchErr error
 	meta      func(c metaCandidate, m *mediaMeta) error
 	enrich    func(m *mediaMeta) error
+	delay     time.Duration
 	asked     bool
 }
 
@@ -24,6 +26,13 @@ func (f *fakeProvider) Name() string   { return f.name }
 func (f *fakeProvider) NeedsKey() bool { return f.needsKey }
 func (f *fakeProvider) Search(ctx context.Context, title string, year int) ([]metaCandidate, error) {
 	f.asked = true
+	if f.delay > 0 {
+		select {
+		case <-time.After(f.delay):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	return f.cands, f.searchErr
 }
 func (f *fakeProvider) Meta(ctx context.Context, c metaCandidate, m *mediaMeta) error {
@@ -173,5 +182,23 @@ func TestMetaKeysRoundTrip(t *testing.T) {
 	back := loadMetaKeys(dir)
 	if back.TMDB != "abc" || back.OMDb != "def" || back.TVDB != "" {
 		t.Fatalf("round trip: %+v", back)
+	}
+}
+
+// One source that never answers used to hold the card empty for its whole window. The search now returns
+// what did answer, shortly after the first answer, so the picker is not left blank.
+func TestMetaSearchShowsWhatAnsweredWithoutWaitingForASlowSource(t *testing.T) {
+	fast := &fakeProvider{name: "fast", cands: []metaCandidate{{Source: "fast", ID: "1", Kind: "movie", Title: "Dune", Year: "2021"}}}
+	slow := &fakeProvider{name: "slow", delay: 30 * time.Second, cands: []metaCandidate{{Source: "slow", ID: "9", Kind: "movie", Title: "Dune", Year: "2021"}}}
+	started := time.Now()
+	got, answered, asked, unreachable := metaSearch(context.Background(), []metaProvider{slow, fast}, "", "Dune", 2021, false)
+	if took := time.Since(started); took > metaSearchGrace+3*time.Second {
+		t.Fatalf("the search waited %v for a source that never answers", took)
+	}
+	if answered != 1 || asked != 2 || unreachable {
+		t.Fatalf("answered %d of %d, unreachable %v", answered, asked, unreachable)
+	}
+	if len(got) != 1 || got[0].Source != "fast" {
+		t.Fatalf("the card must show the source that answered, got %+v", got)
 	}
 }

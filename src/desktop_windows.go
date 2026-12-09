@@ -30,7 +30,7 @@ func desktopMessage(s string) {
 	title, _ := syscall.UTF16PtrFromString("Sail Desktop")
 	syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(title)), 0x10)
 }
-func runDesktop(address, dir string, hidden bool) error {
+func runDesktop(address, dir string, hidden bool) (err error) {
 	openedAt := time.Now()
 	if strings.Contains(address, "#") {
 		release, owned := ownAuxiliaryView(address)
@@ -98,17 +98,23 @@ func runDesktop(address, dir string, hidden bool) error {
 	// process is what left the second window of a kind blank, and a profile left behind by a failed window kept
 	// every later window of that kind blank, in this build and in the next one. Separate folders per kind mean
 	// one kind can never take another down.
-	dataPath := filepath.Join(dir, "desktop-webview")
-	startMarker := filepath.Join(dir, "webview-starting")
-	if kind != "main" {
-		dataPath = filepath.Join(dir, "desktop-webview-aux-"+kind)
-		startMarker = filepath.Join(dir, "webview-starting-aux-"+kind)
+	dataPath, startMarker := webViewProfilePaths(dir, kind)
+	if kind == "main" {
+		sweepWebViewProfileLeftovers(dir)
 	}
 	// The marker exists while the web view is being created. If it is still there at the next start, the last
-	// creation crashed or hung, so that profile folder is replaced by a fresh one and the window opens anyway.
+	// creation crashed or hung, so that profile folder is retired and the window opens on a clean one. The folder is
+	// not simply deleted again under the same name: the old web view processes are given time to let go, and when the
+	// folder cannot be moved at all the window opens on a new folder name, because repeating the same name is what
+	// kept the window from opening run after run.
 	if _, e := os.Stat(startMarker); e == nil {
-		sailLogC("WINDOW", "%s window: the last web view creation did not finish; replacing its web view profile folder with a fresh one", kind)
-		os.RemoveAll(dataPath)
+		sailLogC("WINDOW", "%s window: the last web view creation did not finish; replacing its web view profile folder", kind)
+		if !retireWebViewProfile(dataPath, "WINDOW", kind+" window profile", webViewProfileWait) {
+			old := dataPath
+			dataPath = freshWebViewProfilePath(old)
+			deleteWebViewProfileLater(old)
+			sailLogC("WINDOW", "%s window: the old profile folder could not be moved yet; the window opens on a new profile folder %s", kind, filepath.Base(dataPath))
+		}
 		os.Remove(startMarker)
 	}
 	if e := os.WriteFile(startMarker, []byte(time.Now().Format(time.RFC3339)), 0600); e != nil {
@@ -125,7 +131,9 @@ func runDesktop(address, dir string, hidden bool) error {
 				os.RemoveAll(dataPath)
 				sailLogC("WINDOW", "%s window: the window failed; its profile folder was replaced so the next one starts clean", kind)
 			} else {
-				panic(r)
+				// Returned instead of re-panicking: a panic in this goroutine used to end the process with nothing in
+				// the log, because a window build has no console to print a stack to. The caller logs the reason.
+				err = fmt.Errorf("the window failed: %v", r)
 			}
 		}
 	}()
@@ -134,27 +142,35 @@ func runDesktop(address, dir string, hidden bool) error {
 		if atomic.LoadInt32(&created) == 0 {
 			sailLogC("WINDOW", "%s window: creating the web view did not finish in 20 seconds", kind)
 			if kind == "main" {
+				sailLogC("WINDOW", "%s window: exiting with the creation marker left in place, so the next start replaces the profile folder", kind)
 				os.Exit(3)
 			}
 		}
 	}()
-	opts := webview2.WebViewOptions{Debug: false, AutoFocus: true, DataPath: dataPath, WindowOptions: webview2.WindowOptions{Title: title, IconId: 1, Width: uint(bounds.Width), Height: uint(bounds.Height), Center: false, Hidden: kind != "main"}}
-	w := webview2.NewWithOptions(opts)
-	if w == nil && kind != "main" {
-		// A profile left behind by a failed creation stops every later window of this kind, so it is thrown away
-		// and the window is created once more on a clean folder. This is what heals a machine without the user
-		// having to delete anything.
+	newWindow := func(path string) webview2.WebView {
+		return webview2.NewWithOptions(webview2.WebViewOptions{Debug: false, AutoFocus: true, DataPath: path, WindowOptions: webview2.WindowOptions{Title: title, IconId: 1, Width: uint(bounds.Width), Height: uint(bounds.Height), Center: false, Hidden: kind != "main"}})
+	}
+	w := newWindow(dataPath)
+	if w == nil {
+		// A profile left behind by a failed creation stops every later window, so the folder is retired and the window
+		// is created once more on a clean one - for the main window too, because a main window that never opens is the
+		// worst outcome there is. This is what heals a machine without the user having to delete anything.
 		sailLogC("WINDOW", "%s window: web view creation failed; replacing its profile folder and trying once more", kind)
-		os.RemoveAll(dataPath)
-		w = webview2.NewWithOptions(opts)
+		if !retireWebViewProfile(dataPath, "WINDOW", kind+" window profile", webViewProfileWait) {
+			old := dataPath
+			dataPath = freshWebViewProfilePath(old)
+			deleteWebViewProfileLater(old)
+			sailLogC("WINDOW", "%s window: the old profile folder could not be moved yet; the second attempt uses %s", kind, filepath.Base(dataPath))
+		}
+		w = newWindow(dataPath)
 	}
 	atomic.StoreInt32(&created, 1)
 	if w != nil {
 		os.Remove(startMarker)
+		sailLogC("WINDOW", "%s window: web view created (%d ms after the request)", kind, time.Since(openedAt).Milliseconds())
 	}
-	sailLogC("WINDOW", "%s window: web view created (%d ms after the request)", kind, time.Since(openedAt).Milliseconds())
 	if w == nil {
-		sailLogC("WINDOW", "%s window: WebView2 creation FAILED (no window object)", kind)
+		sailLogC("WINDOW", "%s window: WebView2 creation FAILED (no window object) even on a clean profile folder", kind)
 		if kind != "main" {
 			// Say it in the log and leave the profile clean for the next attempt instead of opening a browser.
 			os.RemoveAll(dataPath)
@@ -169,6 +185,7 @@ func runDesktop(address, dir string, hidden bool) error {
 		webview2.SetBackground(w, 0x0e, 0x18, 0x20)
 		sailLogC("WINDOW", "%s window: %s", kind, webview2.ControllerState(w))
 	}
+	webview2.PinZoom(w)
 	w.SetSize(bounds.MinWidth, bounds.MinHeight, webview2.HintMin)
 	hwnd := uintptr(w.Window())
 	if kind == "main" {
@@ -275,6 +292,7 @@ func runDesktop(address, dir string, hidden bool) error {
 	}
 	sailLogC("WINDOW", "%s window: created (handle %d), navigating (%d ms after the request)", kind, hwnd, time.Since(openedAt).Milliseconds())
 	w.Navigate(address)
+	webview2.PinZoom(w)
 	logWindowState(kind, "after navigate call", hwnd)
 	if kind != "main" {
 		watchWindowLoad(w, address, dir, kind, hwnd, showAux)
@@ -479,11 +497,11 @@ func watchWindowLoad(w webview2.WebView, address, dir, kind string, hwnd uintptr
 			case retries == 0 && elapsed > 3*time.Second:
 				retries++
 				appendWindowLog(dir, kind+" window: page not confirmed after 3s, requesting it again (page requests so far "+fmt.Sprint(served)+")")
-				w.Dispatch(func() { w.Navigate(address) })
+				w.Dispatch(func() { w.Navigate(address); webview2.PinZoom(w) })
 			case retries == 1 && elapsed > 7*time.Second:
 				retries++
 				appendWindowLog(dir, kind+" window: page not confirmed after 7s, requesting it again (page requests so far "+fmt.Sprint(served)+")")
-				w.Dispatch(func() { w.Navigate(address) })
+				w.Dispatch(func() { w.Navigate(address); webview2.PinZoom(w) })
 			case retries == 2 && elapsed > 12*time.Second:
 				appendWindowLog(dir, kind+" window: page never loaded in 12s (page requests so far "+fmt.Sprint(served)+"); showing the error in the window instead of opening a browser")
 				title := nativeText(dir, "This window could not load")

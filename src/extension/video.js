@@ -87,15 +87,25 @@
           e.preventDefault();
           e.stopPropagation();
           button.textContent = st('Preparing');
+          // Never leave the button on "Preparing": a request that never answers says so, and a refusal keeps its
+          // reason on the button long enough to read.
+          var answered = false, back = function (text, ms) {
+            button.textContent = text;
+            setTimeout(function () { button.textContent = st("↓ Sail"); }, ms);
+          };
+          setTimeout(function () {
+            if (answered) return;
+            answered = true;
+            button.title = st("Sail did not answer. Check that Sail is running, then try again.");
+            back(st("Connection failed"), 8000);
+          }, 25000);
           chrome.runtime.sendMessage({
             type: 'video-page',
             url: location.href
           }, function (r) {
-            button.textContent = r && r.ok ? st("Choose quality in Sail") : r && r.error ? st("Open Sail extension") : st("Connection failed");
+            answered = true;
             button.title = r && r.error || '';
-            setTimeout(function () {
-              button.textContent = st("↓ Sail");
-            }, 4000);
+            back(r && r.ok ? st("Choose quality in Sail") : r && r.error ? st("Open Sail extension") : st("Connection failed"), 8000);
           });
         });
         document.documentElement.appendChild(button);

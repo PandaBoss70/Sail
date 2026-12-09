@@ -3,10 +3,8 @@
 package main
 
 import (
-	"os"
 	"sync/atomic"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
@@ -106,13 +104,17 @@ func attachTray(hwnd uintptr, kind string, dir string, customIcon uintptr) (func
 					}
 				}
 				if choice == 2 {
-					// Exit from the tray: the window close starts the shutdown, and the watchdog guarantees the
-					// process is gone even if a window or the torrent engine holds on.
+					// Exit from the tray. It is the same exit as closing the window: the bounded shutdown in the app,
+					// which always ends in os.Exit. Leaving it to a window message is not enough, because a window that
+					// never closes keeps the process in Task Manager and the next start is refused as already running.
+					if mainWindow {
+						if exit := sailExitRequest(); exit != nil {
+							show.Call(h, 0) // the window goes first, so the exit looks like a close
+							go exit()
+							return 0
+						}
+					}
 					callProc.Call(old, h, 0x10, 0, 0)
-					go func() {
-						time.Sleep(8 * time.Second)
-						os.Exit(0)
-					}()
 				}
 				return 0
 			}

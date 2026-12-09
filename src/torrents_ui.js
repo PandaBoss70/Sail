@@ -27,9 +27,9 @@ function renderList(){const body=el('trRows');body.replaceChildren();
  for(const t of list.filter(x=>match(x,filter))){const r=h('tr',t.hash===sel?'on':'');const[i,l]=STATUS[t.status]||STATUS.paused;
   const c=(v,cls)=>{const d=h('td',cls||'',v);r.append(d);return d};
   const n=h('td','tr-name');const w=h('div','tr-nm');w.append(ic(i,16),h('span','',t.name));n.append(w);n.title=t.name;r.append(n);
-  c(fmt(t.size),'num');
+  c(fmt(t.size),'num').dataset.sortValue=String(t.size);
   const p=h('td','tr-prog');const bar=h('div','tr-bar');const shown=t.status==='checking'?(t.checkProgress||0):t.progress;const fill=h('i');fill.style.width=Math.round(shown*100)+'%';bar.append(fill);p.append(bar,h('span','',Math.round(shown*100)+'%'));r.append(p);
-  c(T(l)+(t.stream==='temp'?' · '+T('Streaming'):'')+(t.noUpload&&t.status!=='paused'?' · '+T('Upload off'):''));c(rate(t.downSpeed),'num');c(rate(t.upSpeed),'num');c(eta(t.eta),'num');c(t.seeds+' / '+t.peers,'num');
+  c(T(l)+(t.stream==='temp'?' · '+T('Streaming'):'')+(t.noUpload&&t.status!=='paused'?' · '+T('Upload off'):''));c(rate(t.downSpeed),'num').dataset.sortValue=String(t.downSpeed||0);c(rate(t.upSpeed),'num').dataset.sortValue=String(t.upSpeed||0);c(eta(t.eta),'num').dataset.sortValue=String(t.eta>0?t.eta:Number.MAX_SAFE_INTEGER);c(t.seeds+' / '+t.peers,'num').dataset.sortValue=String(t.seeds*100000+t.peers);
   r.onclick=()=>{sel=t.hash;render()};r.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();sel=t.hash;render();menu(e.clientX,e.clientY,t)};body.append(r)}
  if(!body.children.length){const r=h('tr');const d=h('td','tr-empty',T('No torrents here yet. Paste a magnet link above or press Add torrent.'));d.colSpan=8;r.append(d);body.append(r)}}
 const ACT={'Force start':'force-start','Force stop':'force-stop','Stop seeding':'seeding-off','Start seeding':'seeding-on','Open folder':'open-folder','Recheck':'recheck','Start':'start','Stop':'stop','Remove...':'remove'};
@@ -64,6 +64,10 @@ function menu(x,y,t){const m=el('trMenu');m.replaceChildren(menuList(MENU,t,true
  m.style.left=Math.min(x,innerWidth-240)+'px';m.style.top=Math.max(8,Math.min(y,innerHeight-m.offsetHeight-8))+'px';
  m.classList.toggle('flip',x>innerWidth-520)}
 const kv=(a,b)=>{const r=h('div','tr-kv');r.append(h('span','',T(a)),h('b','',b));return r};
+// The Trackers tab lists Sail's own checks of each address, which are separate from the torrent's own
+// announces. The line under the table states the live connection, so the tab can never read as "nothing
+// works" while the download is running.
+function trackerNote(t){const n=(t&&t.peers)||0;return T('Sail checks these addresses itself. Peers connected now: {n}.').replace('{n}',String(n))}
 // The piece map's written percentage: one decimal below 1%, whole numbers above it.
 const fmtPct=p=>{const v=p*100;return (v>0&&v<1?v.toFixed(1):Math.round(v))+'%'};
 // Tables live in the same scrolling box as the torrent list, so a long path or client name can never paint outside
@@ -72,7 +76,7 @@ const wrapTbl=tb=>{const w=h('div','download-table-wrap');w.append(tb);return w}
 const flag=c=>{const f=h('span','tr-flag');let nm=c;if(c){try{nm=new Intl.DisplayNames([document.documentElement.lang||'en'],{type:'region'}).of(c)}catch{}}f.title=c?nm:'';if(c&&/^[A-Za-z]{2}$/.test(c)&&!window.SAIL_TORRENT_SAMPLE){const i=document.createElement('img');i.src='flag?c='+c.toLowerCase();i.alt=c;i.width=20;i.height=15;i.onerror=()=>{i.remove();f.textContent=c};f.append(i)}else if(c)f.textContent=c;else f.append(ic('globe',13));return f};
 
 function renderDetails(){const d=el('trDetails');d.replaceChildren();const t=list.find(x=>x.hash===sel);
- const tabs=h('div','tr-tabs');for(const[k,l]of[['general','General'],['files','Files'],['peers','Peers'],['trackers','Trackers'],['speed','Speed']]){const b=h('button',k===pane?'on':'',T(l));b.onclick=()=>{pane=k;renderDetails()};tabs.append(b)}d.append(tabs);
+ const tabs=h('div','tr-tabs');for(const[k,l]of[['general','General'],['files','Files'],['peers','Peers'],['trackers','Trackers'],['speed','Speed']]){const b=h('button',k===pane?'on':'',T(l));b.onclick=()=>{pane=k;renderDetails();if(k==='trackers'&&t)call('trackers-refresh',{Hash:t.hash}).then(refresh).catch(()=>{})};tabs.append(b)}d.append(tabs);
  if(!t){d.append(h('p','meta',T('Select a torrent to see its details.')));return}
  const box=h('div','tr-pane');
  if(pane==='general'){
@@ -84,25 +88,30 @@ function renderDetails(){const d=el('trDetails');d.replaceChildren();const t=lis
   // One grid of four columns, label value label value, so both halves share a row and their rule lines line up. A
   // label never wraps and a long value truncates with an ellipsis, the whole value in its tooltip.
   const rows=[['Downloaded',fmt(t.size*t.progress)],['Uploaded',fmt(t.uploaded)],['Ratio',(t.uploaded/Math.max(1,t.size*t.progress)).toFixed(2)],['Availability',t.availability.toFixed(2)],['Time remaining',eta(t.eta)],['Active time',eta(t.active)],['Save folder',t.dir],['Info hash',t.hash],['Pieces',t.pieces],['Created by',t.creator||'-'],['Comment',t.comment||'-']];
+  // A record that could not be restored says why, so it is clear what to do with it.
+  if(t.broken)rows.unshift(['Problem',t.broken]);
   const g=h('div','tr-grid');
   const cell=p=>{const k=h('div','tr-k',T(p[0])),v=h('div','tr-v',String(p[1]));v.title=String(p[1]);return[k,v]};
   for(let i=0;i<rows.length;i+=2){const[k1,v1]=cell(rows[i]);g.append(k1,v1);const p2=rows[i+1];if(p2){const[k2,v2]=cell(p2);g.append(k2,v2)}else{g.append(h('div','tr-k'),h('div','tr-v'))}}
   box.append(g)}
- if(pane==='files'){const tb=h('table','tr-t');const hd=h('tr');for(const x of['Name','Size','Progress','Priority','Status'])hd.append(h('th','',T(x)));tb.append(hd);
+ if(pane==='files'){const tb=sortableTable(h('table','tr-t'),'torrent-files');const hd=h('tr');for(const x of['Name','Size','Progress','Priority','Status'])hd.append(h('th','',T(x)));tb.append(hd);
   for(const f of t.files){const r=h('tr');const n=h('td','tr-name');const w=h('div','tr-nm');w.append(ic(/\.(mkv|mp4|avi|webm)$/i.test(f.path)?'video':'file'),h('span','',f.path));n.title=f.path;n.append(w);r.append(n,h('td','num',fmt(f.size)),h('td','num',Math.round(f.progress*100)+'%'),h('td','',T(f.priority==='skip'?'Skip':f.priority==='high'?'High':'Normal')));const sc=h('td','tr-filechk');if(t.status==='checking'){const pct=Math.round((f.check||0)*100);const bar=h('div','tr-bar');const fi=h('i');fi.style.width=pct+'%';bar.append(fi);sc.append(h('span','',T('Checking files')),h('div','tr-chkrow'));sc.lastChild.append(bar,h('span','',pct+'%'))}r.append(sc);tb.append(r)}box.append(wrapTbl(tb))}
- if(pane==='peers'){const tb=h('table','tr-t');const hd=h('tr');for(const x of['Country','IP','Client','Progress','Down','Up'])hd.append(h('th','',T(x)));tb.append(hd);
+ if(pane==='peers'){const tb=sortableTable(h('table','tr-t'),'torrent-peers');const hd=h('tr');for(const x of['Country','IP','Client','Progress','Down','Up'])hd.append(h('th','',T(x)));tb.append(hd);
   for(const p of t.peerList){const r=h('tr');const c=h('td');c.append(flag(p.cc));r.append(c);const ip=h('td','code',p.ip+':'+p.port);ip.dir='ltr';r.append(ip,h('td','',p.client),h('td','num',Math.round(p.progress*100)+'%'),h('td','num',rate(p.down)),h('td','num',rate(p.up)));tb.append(r)}box.append(wrapTbl(tb));
   box.append(h('p','meta',T('Peers see your IP address. A VPN can help if you want to hide it.')))}
- if(pane==='trackers'){const tb=h('table','tr-t tr-trk-table');const hd=h('tr');for(const x of['Tracker','Status','Seeds','Peers','Leechers','Message'])hd.append(h('th','',T(x)));tb.append(hd);
+ if(pane==='trackers'){const tb=sortableTable(h('table','tr-t tr-trk-table'),'torrent-trackers');const hd=h('tr');for(const x of['Tracker','Status','Seeds','Peers','Leechers','Message'])hd.append(h('th','',T(x)));tb.append(hd);
   for(const k of t.trackers){const r=h('tr');const u=h('td','code tr-trk-url',k.url);u.dir='ltr';u.title=k.url;const sc=h('td','tr-st '+(k.ok?'ok':'bad'));sc.append(ic(k.message==='Checking'?'clock':k.ok?'check':'alert',15),h('span','',T(k.message==='Checking'?'Checking':k.ok?'Working':'Not working')));
-   r.append(u,sc,h('td','num',k.seeds<0?'-':String(k.seeds)),h('td','num',k.peers<0?'-':String(k.peers)),h('td','num',k.leechers<0?'-':String(k.leechers)),(()=>{const m=h('td','tr-trk-msg',k.message?T(k.message):'-');if(k.detail)m.title=k.detail;return m})());tb.append(r)}box.append(wrapTbl(tb))}
+   r.append(u,sc,h('td','num',k.seeds<0?'-':String(k.seeds)),h('td','num',k.peers<0?'-':String(k.peers)),h('td','num',k.leechers<0?'-':String(k.leechers)),(()=>{const m=h('td','tr-trk-msg',k.message?T(k.message):'-');if(k.detail)m.title=k.detail;return m})());tb.append(r)}box.append(wrapTbl(tb));box.append(h('p','meta',trackerNote(t)))}
  if(pane==='speed'){const H=hist[t.hash]||[];const W=720,Ht=150;const mx=Math.max(1,...H.map(p=>Math.max(p[0],p[1])));
   const pts=i=>H.map((p,j)=>(j*W/Math.max(1,H.length-1)).toFixed(1)+','+(Ht-4-(Ht-12)*p[i]/mx).toFixed(1)).join(' ');
   const g=h('div','tr-graph');g.innerHTML='<svg viewBox="0 0 '+W+' '+Ht+'" preserveAspectRatio="none" width="100%" height="'+Ht+'"><line x1="0" x2="'+W+'" y1="'+(Ht/2)+'" y2="'+(Ht/2)+'" class="gl"/><polyline points="'+pts(0)+'" class="gd"/><polyline points="'+pts(1)+'" class="gu"/></svg>';
   const lg=h('div','tr-legend');const d1=h('span','tr-lg d',T('Download')+' '+rate(t.downSpeed)),d2=h('span','tr-lg u',T('Upload')+' '+rate(t.upSpeed)),d3=h('span','meta',T('Peak')+' '+rate(mx));lg.append(d1,d2,d3);box.append(g,lg)}
  d.append(box)}
 function render(){renderSide();renderList();renderDetails()}
-async function refresh(){try{const r=await call('list');const all=r.torrents||[];const q=all.find(t=>t.stream==='temp'&&t.streamClosed);list=all;for(const t of list){const H=hist[t.hash]||(hist[t.hash]=[]);if(!t.sampleHistory){H.push([t.downSpeed,t.upSpeed]);if(H.length>120)H.shift()}}if(sel&&!list.some(t=>t.hash===sel))sel=null;render();if(q&&!AUX())askStream(q)}catch(e){}}
+// The list is polled while the tab is open. A reply that is identical to the one before it would rebuild the same
+// rows, so the page keeps the drawing it already has and re-renders only when something actually changed.
+let lastList='';
+async function refresh(){try{const r=await call('list');const all=r.torrents||[];const q=all.find(t=>t.stream==='temp'&&t.streamClosed);const sig=JSON.stringify(all);list=all;if(sig===lastList&&!q){if(sel&&!list.some(t=>t.hash===sel))sel=null;return}lastList=sig;for(const t of list){const H=hist[t.hash]||(hist[t.hash]=[]);if(!t.sampleHistory){H.push([t.downSpeed,t.upSpeed]);if(H.length>120)H.shift()}}if(sel&&!list.some(t=>t.hash===sel))sel=null;render();if(q&&!AUX())askStream(q)}catch(e){}}
 // Metadata card: poster, title, ratings and plot for the torrent being added, plus per-episode rows
 // in the file list. Resolved by the meta-lookup action; images come through the local meta-img proxy.
 const metaImg=u=>u?'meta-img?u='+encodeURIComponent(u):'';
@@ -225,7 +234,7 @@ function askRemove(t,withData){const d=el('trLocDialog');const b=el('trLocBody')
  const row=(txt,on)=>{const l=h('label','check-setting');const c=document.createElement('input');c.type='checkbox';c.checked=on;l.append(c,h('span','',T(txt)));b.append(l);return c};
  const data=row('Also delete the downloaded data',!!withData);const tf=t.hasTorrentFile?row('Also delete the saved .torrent file',false):null;
  const a=h('div','actions');const go=h('button','primary',T('Remove'));const x=h('button','',T('Cancel'));x.onclick=()=>d.close();
- go.onclick=async()=>{d.close();try{await call('remove',{Hash:t.hash,Delete:data.checked,DeleteTorrent:!!(tf&&tf.checked)})}catch(e){toast(SailLocale.errorText(e.message),true)}refresh()};
+ go.onclick=async()=>{d.close();try{const r=await call('remove',{Hash:t.hash,Delete:data.checked,DeleteTorrent:!!(tf&&tf.checked)});if(r&&r.notDeleted&&r.notDeleted.length)toast(T('Removed from the list, but {v0} file(s) could not be deleted: {v1}',{v0:r.notDeleted.length,v1:r.notDeleted[0]}),true)}catch(e){toast(SailLocale.errorText(e.message),true)}refresh()};
  a.append(go,x);b.append(a);d.showModal()}
 function openLocation(t){const d=el('trLocDialog');const b=el('trLocBody');b.replaceChildren();b.append(h('h2','',T('Set location')),h('p','meta',T('Move this torrent to folder')));
  const fp=folderPicker(t.dir);b.append(fp.wrap);const a=h('div','actions');const go=h('button','primary',T('Set location'));const x=h('button','',T('Cancel'));x.onclick=()=>d.close();
@@ -260,7 +269,7 @@ window.torrentsOpenAdd=function(info){add=info;let d=el('trAddDialog');let b=el(
  const cell=(...n)=>{const c=h('div','tr-cell');c.append(...n);return c};const cc=cell(lc,ci,dl);cc.classList.add('wide');const sc=cell(ls,si);sc.classList.add('wide');adv.append(cc,cell(ld,di),cell(lu,ui),sc);b.append(adv);
 
  const a=h('div','actions');const go=h('button','primary',T('Download'));const vi=bigVideo(info.files);const w=h('button','',T('Watch now'));w.disabled=vi<0;const so=h('button','',T('Stream only (not saved)'));so.disabled=vi<0;const x=h('button','',T('Cancel'));x.onclick=()=>d.close();
- let ok=false;d.addEventListener('close',()=>{if(!ok)call('remove',{Hash:info.hash}).catch(()=>{})},{once:true});go.onclick=()=>{ok=true;d.close();call('add-confirm',{Hash:info.hash,Files:info.files,Dir:inp.value,Name:info.name,Sub:chk['Create a subfolder'].checked,Paused:sm.value==='paused',Force:sm.value==='force',Seq:chk['Download in order (good for watching)'].checked,Keep:chk['Keep the .torrent file'].checked,Cat:ci.value.trim(),Down:Math.max(0,parseInt(di.value)||0),Up:Math.max(0,parseInt(ui.value)||0),At:si.value?Math.floor(new Date(si.value).getTime()/1000):0}).then(refresh).catch(()=>{})};const conf=()=>call('add-confirm',{Hash:info.hash,Files:info.files,Dir:inp.value,Name:info.name,Sub:chk['Create a subfolder'].checked,Paused:false,Seq:true,Keep:chk['Keep the .torrent file'].checked,Cat:ci.value.trim(),Down:Math.max(0,parseInt(di.value)||0),Up:Math.max(0,parseInt(ui.value)||0),At:0});
+ let ok=false;d.addEventListener('close',()=>{if(!ok)call('remove',{Hash:info.hash}).catch(()=>{})},{once:true});go.onclick=async()=>{go.disabled=w.disabled=so.disabled=true;try{await call('add-confirm',{Hash:info.hash,Files:info.files,Dir:inp.value,Name:info.name,Sub:chk['Create a subfolder'].checked,Paused:sm.value==='paused',Force:sm.value==='force',Seq:chk['Download in order (good for watching)'].checked,Keep:chk['Keep the .torrent file'].checked,Cat:ci.value.trim(),Down:Math.max(0,parseInt(di.value)||0),Up:Math.max(0,parseInt(ui.value)||0),At:si.value?Math.floor(new Date(si.value).getTime()/1000):0});ok=true;d.close();refresh()}catch(e){go.disabled=w.disabled=so.disabled=false;toast(SailLocale.errorText(e.message),true);refresh()}};const conf=()=>call('add-confirm',{Hash:info.hash,Files:info.files,Dir:inp.value,Name:info.name,Sub:chk['Create a subfolder'].checked,Paused:false,Seq:true,Keep:chk['Keep the .torrent file'].checked,Cat:ci.value.trim(),Down:Math.max(0,parseInt(di.value)||0),Up:Math.max(0,parseInt(ui.value)||0),At:0});
  w.onclick=async()=>{w.disabled=so.disabled=go.disabled=true;try{ok=true;await conf();await playerDownloadNote();await watchInWindow(info.hash,vi,info.name,b,async()=>{await call('watch',{Hash:info.hash,File:vi,Temp:false,Name:info.name,...await subPart()})});d.close();refresh()}catch(e){ok=true;toast(SailLocale.errorText(e.message),true);d.close();refresh()}};
  so.onclick=async()=>{w.disabled=so.disabled=go.disabled=true;try{await playerDownloadNote();await watchInWindow(info.hash,vi,info.name,b,async()=>{await call('watch',{Hash:info.hash,File:vi,Temp:true,Name:info.name,...await subPart()})});ok=true;d.close();refresh()}catch(e){toast(SailLocale.errorText(e.message),true);w.disabled=so.disabled=go.disabled=false}};
  a.append(go,w,so,x);b.append(a);
@@ -336,7 +345,8 @@ function init(){
 const wait=h('p','muted',T('Getting torrent info...'));box.replaceChildren(h('h2','',T('Add torrent')),wait);
 const t0=Date.now();const tick=setInterval(()=>{const n=Math.max(1,Math.round((Date.now()-t0)/1000));wait.textContent=T('Getting torrent info...')+' ('+n+'s)'},1000);
 try{for(let i=0;i<50&&!(typeof state!=='undefined'&&state);i++)await new Promise(r=>setTimeout(r,100));try{await refresh()}catch(e){}const p=await call('pending',{Name:auxID});const info=await call('inspect',p);clearInterval(tick);window.torrentsOpenAdd(info)}catch(e){clearInterval(tick);box.replaceChildren(h('h2','',T('Add torrent')),h('p','muted',SailLocale.errorText(e.message)))}})();return}
- if(!window.SAIL_TORRENT_SAMPLE)setInterval(async()=>{try{const r=await call('inbox');if(r&&r.items&&r.items.length){tab('torrents');r.items.forEach(inspect)}}catch(e){}},700);
+ // A dropped .torrent file can wait two seconds; this used to run every 0.7 seconds for the whole session.
+ if(!window.SAIL_TORRENT_SAMPLE)setInterval(async()=>{try{const r=await call('inbox');if(r&&r.items&&r.items.length){tab('torrents');r.items.forEach(inspect)}}catch(e){}},2000);
  const addFile=async f=>{if(f.size>10485760){toast(T('Torrent file is too large'),true);return}const buf=new Uint8Array(await f.arrayBuffer());let bin='';for(let i=0;i<buf.length;i+=8192)bin+=String.fromCharCode.apply(null,buf.subarray(i,i+8192));inspect({TorrentB64:btoa(bin)})};
  const onTab=()=>el('torrents').classList.contains('active');const zone=el('trDrop');let depth=0;
  const hasData=e=>e.dataTransfer&&[...e.dataTransfer.types].some(x=>x==='Files'||x==='text/plain'||x==='text/uri-list');
@@ -353,6 +363,9 @@ try{for(let i=0;i<50&&!(typeof state!=='undefined'&&state);i++)await new Promise
  let tick=0;setInterval(()=>{if(window.SAIL_TORRENT_SAMPLE||AUX())return;tick++;if(el('torrents').classList.contains('active')||tick%2===0)refresh()},2000);
  document.addEventListener('click',()=>{el('trMenu').hidden=true});
  for(const b of document.querySelectorAll('[data-tab="torrents"]'))b.addEventListener('click',refresh);
+ // The torrent list is a table in the page itself, so it is marked once here; its rows are replaced on
+ // every refresh and the sorter re-applies itself when they change.
+ if(el('trRows')&&el('trRows').closest('table'))sortableTable(el('trRows').closest('table'),'torrent-list');
  if(window.SAIL_TORRENT_SAMPLE)refresh();
 }
 window.torrentsInternals={hist,refresh,render,get list(){return list}};

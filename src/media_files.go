@@ -79,6 +79,18 @@ func metaImageHostOK(raw string) bool {
 	return metaImageHosts[host]
 }
 
+// metaImageHost names the host of an artwork address for the log, without the rest of the link.
+func metaImageHost(raw string) string {
+	if !strings.HasPrefix(raw, "https://") {
+		return "unknown host"
+	}
+	rest := raw[len("https://"):]
+	if i := strings.Index(rest, "/"); i > 0 {
+		return rest[:i]
+	}
+	return rest
+}
+
 // serveMetaImage proxies one provider artwork URL (GET /api/meta-img?u=...) so the page never loads
 // a remote image itself (the content policy is 'self'). Results are cached on disk.
 func (a *App) serveMetaImage(w http.ResponseWriter, r *http.Request) {
@@ -105,9 +117,17 @@ func (a *App) serveMetaImage(w http.ResponseWriter, r *http.Request) {
 		w.Write(b)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	// A card that closes takes its artwork requests with it. That is not a broken image, so it is not answered
+	// as one, and a real failure names its host and its reason in the log: a missing poster can then be
+	// checked instead of guessed at.
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	if err := metaImageFetch(ctx, a.dir, raw); err != nil {
+		if r.Context().Err() != nil {
+			sailLogC("META", "artwork %s: the page stopped waiting before the image arrived", metaImageHost(raw))
+		} else {
+			sailLogC("META", "artwork %s: %v", metaImageHost(raw), err)
+		}
 		http.Error(w, "image not available", 502)
 		return
 	}
@@ -214,8 +234,11 @@ func metaImageFetch(ctx context.Context, dir, raw string) error {
 		return nil
 	}
 	b, code, err := metaGet(ctx, raw, nil, 8<<20)
-	if err != nil || code != 200 || len(b) < 32 {
-		return fmt.Errorf("image not available")
+	if err != nil {
+		return fmt.Errorf("image not available: %v", err)
+	}
+	if code != 200 || len(b) < 32 {
+		return fmt.Errorf("image not available: the server answered %d with %d byte(s)", code, len(b))
 	}
 	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		return err

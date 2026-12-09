@@ -664,7 +664,8 @@ var startTorrentPlayer = func(url, title string, x playerExtra) (<-chan struct{}
 	go func() {
 		err := cmd.Wait()
 		played := playerRunning.Load()
-		playerRunning.Store(false)
+		// playerRunning is cleared by whoever reads this exit below, not here: the card logic runs on
+		// another goroutine and has to see the same answer the log line just wrote.
 		sailLogC("PLAYER", "the player exited after %.1f s (%v), playback had started: %v", time.Since(launchedAt).Seconds(), err, played)
 		close(ch)
 	}()
@@ -739,7 +740,8 @@ func (a *App) watchTorrentWithSub(hash string, idx int, temp bool, title, localS
 		<-done
 		// The card belongs to a playback that started. A player that ended before it ever read a byte never
 		// showed anything, so the card stays up with its own message instead of flashing away with no trace.
-		if playerRunning.Load() {
+		if played := playerRunning.Load(); played {
+			playerRunning.Store(false)
 			closeAuxViewsOfKind("watch")
 		} else {
 			sailLogC("PLAYER", "the player ended before playback started; the card was left open")

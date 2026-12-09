@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/anacrolix/torrent"
-	"github.com/anacrolix/torrent/storage"
 	"golang.org/x/time/rate"
 )
 
@@ -184,7 +183,7 @@ func (e *torrentEngine) Relocate(hash, newDir string, move bool) error {
 		}
 	}
 	spec := specFromMeta(&mi)
-	spec.Storage = storage.NewFile(newDir)
+	spec.Storage = e.fileStorage(newDir)
 	nt, _, err := e.client.AddTorrentSpec(spec)
 	if err != nil {
 		return err

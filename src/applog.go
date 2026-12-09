@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -79,6 +80,43 @@ func maskSecrets(s string) string {
 	return s
 }
 
+// appLogMem keeps the newest lines in memory next to the file. A log file that cannot be written (a full or failing
+// disk, a folder the program may not write to) used to make every log line disappear without a trace, so the log view
+// in the window showed nothing at all and a failure left no evidence anywhere. The lines are kept per data folder and
+// the log view falls back to them when the file has not kept up.
+const appLogMemLines = 600
+
+var appLogMem struct {
+	sync.Mutex
+	entries []appLogEntry
+}
+
+type appLogEntry struct {
+	dir, line string
+}
+
+func appLogMemAdd(dir, line string) {
+	appLogMem.Lock()
+	defer appLogMem.Unlock()
+	appLogMem.entries = append(appLogMem.entries, appLogEntry{dir: dir, line: line})
+	if n := len(appLogMem.entries) - appLogMemLines; n > 0 {
+		appLogMem.entries = append([]appLogEntry(nil), appLogMem.entries[n:]...)
+	}
+}
+
+// appLogMemFor returns the remembered lines for one data folder, oldest first.
+func appLogMemFor(dir string) []string {
+	appLogMem.Lock()
+	defer appLogMem.Unlock()
+	var out []string
+	for _, e := range appLogMem.entries {
+		if e.dir == dir {
+			out = append(out, e.line)
+		}
+	}
+	return out
+}
+
 func writeAppLog(dir, line string) {
 	if dir == "" {
 		return
@@ -87,6 +125,8 @@ func writeAppLog(dir, line string) {
 	if len(line) > 1500 {
 		line = line[:1500] + "..."
 	}
+	full := time.Now().Format("2006-01-02 15:04:05.000") + " [" + procTag + "] " + line
+	appLogMemAdd(dir, full)
 	appLogMu.Lock()
 	defer appLogMu.Unlock()
 	path := filepath.Join(dir, appLogName)
@@ -96,10 +136,28 @@ func writeAppLog(dir, line string) {
 	}
 	f, e := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
 	if e != nil {
+		appLogMemAdd(dir, time.Now().Format("2006-01-02 15:04:05.000")+" ["+procTag+"] [APP] the log file could not be written: "+e.Error())
 		return
 	}
 	defer f.Close()
-	f.WriteString(time.Now().Format("2006-01-02 15:04:05.000") + " [" + procTag + "] " + line + "\n")
+	if _, e := f.WriteString(full + "\n"); e != nil {
+		appLogMemAdd(dir, time.Now().Format("2006-01-02 15:04:05.000")+" ["+procTag+"] [APP] the log file could not be written: "+e.Error())
+	}
+}
+
+// captureStderr points standard error at the application log, so a panic or a fatal runtime error that no recover can
+// catch is still written down. A GUI build has no console: without this, such a crash is completely silent.
+func captureStderr(dir string) {
+	if dir == "" {
+		return
+	}
+	f, err := os.OpenFile(filepath.Join(dir, appLogName), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return
+	}
+	os.Stderr = f
+	log.SetOutput(f)
+	setStderrHandle(f)
 }
 
 // procTag tells the main program apart from separate window processes in the shared file.
@@ -126,7 +184,19 @@ func readAppLog(dir string) string {
 			out.Write(b)
 		}
 	}
-	return out.String()
+	text := out.String()
+	mem := appLogMemFor(dir)
+	if len(mem) == 0 {
+		return text
+	}
+	newest := mem[len(mem)-1]
+	if strings.Contains(text, newest) {
+		return text
+	}
+	if text == "" {
+		return "The log file is empty, so this session's lines are shown from memory:\n" + strings.Join(mem, "\n") + "\n"
+	}
+	return text + "\n(the log file did not keep up; this session's lines follow)\n" + strings.Join(mem, "\n") + "\n"
 }
 
 type statusWriter struct {

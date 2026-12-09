@@ -48,7 +48,7 @@ func TestLivePeerDiscovery(t *testing.T) {
 	t.Logf("trackers: answered %d failed %d seeds %d", answered, failed, seeds)
 	time.Sleep(8 * time.Second)
 	t.Logf("dht: %s", e.dhtStatus())
-	if s, l, took, err := announceOnce("udp://127.0.0.1:1/announce", tt.InfoHash(), 0, 6881); err != nil {
+	if s, l, _, took, err := announceOnce("udp://127.0.0.1:1/announce", tt.InfoHash(), 0, 6881, announcePeerID()); err != nil {
 		t.Logf("dead tracker: no answer in %d ms: %v", took.Milliseconds(), err)
 	} else {
 		t.Logf("dead tracker: seeds %d leechers %d in %d ms", s, l, took.Milliseconds())

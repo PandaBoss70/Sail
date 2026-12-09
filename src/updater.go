@@ -531,14 +531,12 @@ func updaterHelperMain(args []string) bool {
 var _ = strconv.Itoa
 
 // updaterAutoDue: the automatic check runs once at every start of Sail unless the user switched it off, and never
-// again for six hours. The page asks on every load, so "at start" has to mean the program's start, not the page's.
+// again in the same run. The page asks on every load, so "at start" has to mean the program's start, not the page's:
+// a page loaded again inside one run must not check again, and so cannot offer the update popup a second time.
 func (a *App) updaterAutoDue() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.state.NoAutoUpdateCheck {
-		return false
-	}
-	if !a.updaterAutoAt.IsZero() && time.Since(a.updaterAutoAt) < 6*time.Hour {
+	if a.state.NoAutoUpdateCheck || !a.updaterAutoAt.IsZero() {
 		return false
 	}
 	a.updaterAutoAt = time.Now()

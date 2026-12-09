@@ -253,12 +253,71 @@ type SailUpdateStatus struct {
 	cancel  context.CancelFunc
 }
 
+// sailCheckState is what the update check has found, and whether it is still reading the release list.
+type sailCheckState struct {
+	Running bool                   `json:"running"`
+	Result  map[string]interface{} `json:"result,omitempty"`
+	Error   string                 `json:"error,omitempty"`
+}
+
 var sailUpdate = struct {
 	sync.Mutex
 	Checked   SailRelease
 	CheckedAt time.Time
 	Status    SailUpdateStatus
+	Check     sailCheckState
 }{}
+
+// sailCheckFetch is the network read behind the update check; tests replace it.
+var sailCheckFetch = fetchSailReleases
+
+// sailCheckRun reads the public release list and records what the check found. The check action starts it in the
+// background and the page reads the answer with check-result.
+func sailCheckRun(auto bool) {
+	result, errText := sailCheckAnswer()
+	if auto {
+		// An automatic check never reports a failure: the page stays as it was.
+		if errText != "" {
+			sailLogC("UPDATER", "automatic check failed quietly: %s", errText)
+			result, errText = map[string]interface{}{"skipped": true}, ""
+		} else {
+			sailLogC("UPDATER", "automatic check at start finished")
+		}
+	}
+	sailUpdate.Lock()
+	sailUpdate.Check = sailCheckState{Result: result, Error: errText}
+	sailUpdate.Unlock()
+}
+
+// sailCheckAnswer does the check itself: read the release list, pick the newest package that can be verified, and
+// describe the outcome.
+func sailCheckAnswer() (map[string]interface{}, string) {
+	raw, e := sailCheckFetch(context.Background())
+	if e != nil {
+		return nil, e.Error()
+	}
+	rel, newer, ok := selectSailRelease(raw)
+	newestTag, newestNewer, anyRelease := newestPublishedSailTag(raw)
+	if !ok {
+		// Nothing to download. Say which of the two cases it is.
+		outcome := "none"
+		if anyRelease {
+			outcome = "nopackage"
+		}
+		return map[string]interface{}{"current": fullVersion(), "newer": false, "outcome": outcome, "pendingVersion": strings.TrimPrefix(newestTag, "v"), "pendingNewer": newestNewer}, ""
+	}
+	sailUpdate.Lock()
+	sailUpdate.Checked, sailUpdate.CheckedAt = rel, time.Now()
+	sailUpdate.Unlock()
+	outcome := "current"
+	if newer {
+		outcome = "newer"
+	} else if newestNewer && newestTag != rel.Tag {
+		// A newer release exists, but its package is missing or cannot be verified yet.
+		outcome = "pending"
+	}
+	return map[string]interface{}{"current": fullVersion(), "latest": rel, "newer": newer, "outcome": outcome, "pendingVersion": strings.TrimPrefix(newestTag, "v")}, ""
+}
 
 func (a *App) sailUpdateAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("X-Sail") != "1" {
@@ -283,41 +342,23 @@ func (a *App) sailUpdateAPI(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, map[string]interface{}{"skipped": true})
 			return
 		}
-		raw, e := fetchSailReleases(r.Context())
-		if q.Auto {
-			if e != nil {
-				sailLogC("UPDATER", "automatic check failed quietly: %v", e)
-				jsonOut(w, map[string]interface{}{"skipped": true})
-				return
-			}
-			sailLogC("UPDATER", "automatic check at start finished")
-		}
-		if e != nil {
-			http.Error(w, e.Error(), 400)
-			return
-		}
-		rel, newer, ok := selectSailRelease(raw)
-		newestTag, newestNewer, anyRelease := newestPublishedSailTag(raw)
-		if !ok {
-			// Nothing to download. Say which of the two cases it is.
-			outcome := "none"
-			if anyRelease {
-				outcome = "nopackage"
-			}
-			jsonOut(w, map[string]interface{}{"current": fullVersion(), "newer": false, "outcome": outcome, "pendingVersion": strings.TrimPrefix(newestTag, "v"), "pendingNewer": newestNewer})
-			return
-		}
+		// Reading the public release list can take half a minute on a slow connection, so it runs in the
+		// background: this request and the page never wait for it. The page reads the answer with check-result.
 		sailUpdate.Lock()
-		sailUpdate.Checked, sailUpdate.CheckedAt = rel, time.Now()
-		sailUpdate.Unlock()
-		outcome := "current"
-		if newer {
-			outcome = "newer"
-		} else if newestNewer && newestTag != rel.Tag {
-			// A newer release exists, but its package is missing or cannot be verified yet.
-			outcome = "pending"
+		running := sailUpdate.Check.Running
+		if !running {
+			sailUpdate.Check = sailCheckState{Running: true}
 		}
-		jsonOut(w, map[string]interface{}{"current": fullVersion(), "latest": rel, "newer": newer, "outcome": outcome, "pendingVersion": strings.TrimPrefix(newestTag, "v")})
+		sailUpdate.Unlock()
+		if !running {
+			go sailCheckRun(q.Auto)
+		}
+		jsonOut(w, map[string]interface{}{"started": true})
+	case "check-result":
+		sailUpdate.Lock()
+		c := sailUpdate.Check
+		sailUpdate.Unlock()
+		jsonOut(w, c)
 	case "download":
 		sailUpdate.Lock()
 		rel := sailUpdate.Checked
