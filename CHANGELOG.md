@@ -6,9 +6,6 @@ Version numbers only.
 
 🔧 Bug fixes and stability improvements.
 
-### ✅ Checked
-- Beta, tested on Windows, still waiting for feedback.
-
 ## 0.10.0 Beta build 3 🎉
 
 🔧 Fixes, and the torrent port in your hands! ✨
