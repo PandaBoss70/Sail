@@ -2,6 +2,31 @@
 
 Version numbers only.
 
+## 0.10.0 Beta build 5 🎉
+
+🗂️ Your download list, arranged your way, plus a batch of fixes! ✨
+
+### 📋 Download list
+- ↔️ Every table's columns are yours to arrange: drag a column's edge to set its width, drag a header to move the column.
+- ✅ Right-click a header for one menu that shows or hides any column, with Select all.
+- 🖱️ Long names scroll under the pointer instead of being cut off.
+- 📐 Wide rows now wrap inside their table, so a detail panel no longer pushes the table out of its box.
+
+### 🎬 Player
+- ⏭️ The episode arrows actually switch to the next or previous episode, and grey out at the ends.
+- 🖼️ Hovering an arrow shows that episode's name, description and still.
+- 💬 Online subtitles reach the player again, one row per language, each showing the result's own name.
+- 🛑 Subtitles are no longer downloaded automatically, so a pick stays a pick.
+
+### ⬇️ Downloads
+- 🔁 A file that already exists asks whether to overwrite it or save it under another name.
+
+### 🎞️ Metadata
+- 🔍 Automatic matching asks every configured source, and a source that fails is retried instead of being remembered as "no match" for good.
+
+### 🧲 Torrents
+- 📦 A stream-only torrent with several files skips a file that never writes, instead of stalling the stream.
+
 ## 0.10.0 Beta build 4 🎉
 
 🔧 Bug fixes and stability improvements.

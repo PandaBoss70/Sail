@@ -29,6 +29,8 @@ type torrentStreamState struct {
 	File   int
 	Temp   bool
 	Closed bool // the player has closed; the user has to choose Keep or Delete
+	Probed bool // this file has already been given its window for a first byte
+	NoData bool // no video file of this torrent delivered a byte: the card says so instead of waiting forever
 }
 
 func (e *torrentEngine) streamRoot() string { return filepath.Join(e.stateDir, "stream-cache") }
@@ -133,6 +135,182 @@ func (e *torrentEngine) videoNames(hash string) []string {
 	return out
 }
 
+// playerSubExtra is what the subtitle panel needs from the settings and the torrent: the user's languages as
+// the panel names them, and the subtitle files the torrent already carries.
+func (a *App) playerSubExtra(hash string, cur int) (langs []string, files []mpvSubFile) {
+	a.mu.Lock()
+	langs = subLangsFromCfg(a.state.TorrentCfg)
+	a.mu.Unlock()
+	e := a.torrentEngine()
+	names := e.videoNames(hash)
+	if cur < 0 || cur >= len(names) {
+		return langs, e.subFiles(hash)
+	}
+	return langs, subFilesForVideo(names, names[cur])
+}
+
+// subFilesForVideo keeps the subtitle files that belong to the video being played, so a pack offers the episode
+// on screen its own rows instead of every episode's files at once. A file belongs to the video when the two
+// share a base name (Show.S03E02.en.srt with Show.S03E02.mkv, or a season-wide Show.S03.srt) or carry the same
+// episode mark (Show.3x02.srt with Show.S03E02.mkv).
+func subFilesForVideo(names []string, cur string) []mpvSubFile {
+	all := subFilesFrom(names)
+	if cur == "" {
+		return all
+	}
+	stem := func(n string) string {
+		return strings.ToLower(strings.TrimSuffix(filepath.Base(n), filepath.Ext(n)))
+	}
+	curStem := stem(cur)
+	curS, curE, curOK := episodeMarker(filepath.Base(cur))
+	out := make([]mpvSubFile, 0, len(all))
+	for _, f := range all {
+		s := stem(f.Name)
+		if strings.HasPrefix(s, curStem) || strings.HasPrefix(curStem, s) {
+			out = append(out, f)
+			continue
+		}
+		// A subtitle that names no episode (Show.S03.en.srt, Movie.en.srt) belongs to the video whose name it
+		// starts: trailing tokens are dropped one at a time, and the drop stops before the episode mark, so
+		// Show.S03E01.ar.srt can never fall through to Show.S03 and match Show.S03E02.
+		if fs, fe, ok := episodeMarker(filepath.Base(f.Name)); ok {
+			if curOK && fs == curS && fe == curE {
+				out = append(out, f)
+			}
+			continue
+		}
+		for base := s; ; {
+			if strings.HasPrefix(curStem, base) {
+				out = append(out, f)
+				break
+			}
+			i := strings.LastIndexAny(base, "._- ")
+			if i <= 0 {
+				break
+			}
+			base = base[:i]
+		}
+	}
+	return out
+}
+
+// subSearchNote is what the panel says about the online search before it has an answer. The search runs after
+// the player starts, and an empty column reads as "there is no online subtitle" instead of "still looking".
+func (a *App) subSearchNote() string {
+	a.mu.Lock()
+	cfg := a.state.TorrentCfg
+	a.mu.Unlock()
+	if cfg.NoSubAuto || loadSubKeys(a.dir) == (subKeys{}) {
+		return ""
+	}
+	return "searching"
+}
+
+// refreshSubPanelLive puts the subtitle panel on the episode the stream is on now: that episode's own rows and
+// its own search. A hop used to leave the previous episode's files and results in the panel, and the results
+// belong to the video they were found for.
+func (a *App) refreshSubPanelLive(hash string, cur int) {
+	names := a.torrentEngine().videoNames(hash)
+	if cur < 0 || cur >= len(names) {
+		return
+	}
+	file := names[cur]
+	langs, files := a.playerSubExtra(hash, cur)
+	setSubSession(hash, &subSession{File: file, Lang: findSubLang(a.subLangSetting()).Code})
+	_ = writeMpvSubsFileNote(mpvPlayerDir(), langs, files, nil, a.subSearchNote())
+	playerCommandFn("script-message", "sail-subs")
+	go a.streamSubtitlesLive(hash, file, langs, files)
+}
+
+// subFiles lists the subtitle files inside the torrent: the panel's "From the torrent" row and each
+// language's own row read this list.
+func (e *torrentEngine) subFiles(hash string) []mpvSubFile {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := e.find(hash)
+	if t == nil || t.Info() == nil {
+		return nil
+	}
+	var names []string
+	for _, f := range t.Files() {
+		names = append(names, f.DisplayPath())
+	}
+	return subFilesFrom(names)
+}
+
+// subFilesFrom picks the subtitle files out of a torrent's file list. Idx is the file's place in that list,
+// which is the index the stream routes take.
+func subFilesFrom(names []string) []mpvSubFile {
+	var out []mpvSubFile
+	for i, n := range names {
+		ext := strings.ToLower(filepath.Ext(n))
+		if !subtitleExts[ext] {
+			continue
+		}
+		out = append(out, mpvSubFile{Name: n, Lang: guessSubDisplay(n), Fmt: strings.ToUpper(strings.TrimPrefix(ext, ".")), Idx: i})
+	}
+	return out
+}
+
+// StreamTo moves a running stream to one particular video file of the same torrent. StreamNext and StreamPrev
+// are this same move with the neighbour worked out first; the player's own address for a neighbour calls it
+// directly. A request for the file the stream is already on is a no-op, which is what keeps the player's
+// repeated requests for one address from moving anything.
+func (e *torrentEngine) StreamTo(hash string, idx int) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	st := e.streams[hash]
+	if st == nil {
+		return errors.New("not streaming")
+	}
+	if st.File == idx {
+		return nil
+	}
+	t := e.find(hash)
+	if t == nil || t.Info() == nil {
+		return errors.New("torrent not ready")
+	}
+	files := t.Files()
+	if idx < 0 || idx >= len(files) {
+		return errors.New("file not found")
+	}
+	if st.Temp && files[idx].Length() > int64(e.set.cacheGB())<<30 {
+		return errors.New("That file is larger than the streaming cache size in Settings.")
+	}
+	if st.Temp {
+		files[st.File].SetPriority(torrent.PiecePriorityNone)
+	}
+	files[idx].SetPriority(torrent.PiecePriorityNormal)
+	st.File = idx
+	return nil
+}
+
+// resetStreamProbe makes the next request for this torrent probe its file again, so a file reached by a hop is
+// checked for data the same way the first one was.
+func (e *torrentEngine) resetStreamProbe(hash string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if st := e.streams[hash]; st != nil {
+		st.Probed = false
+		st.NoData = false
+	}
+}
+
+// fileLength is the size of one file in a torrent, or 0 when it is not known.
+func (e *torrentEngine) fileLength(hash string, idx int) int64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	t := e.find(hash)
+	if t == nil || t.Info() == nil {
+		return 0
+	}
+	files := t.Files()
+	if idx < 0 || idx >= len(files) {
+		return 0
+	}
+	return files[idx].Length()
+}
+
 // StreamNext moves a running stream to the next video file of the same torrent and returns its index.
 func (e *torrentEngine) StreamNext(hash string) (int, error) {
 	names := e.videoNames(hash)
@@ -146,31 +324,22 @@ func (e *torrentEngine) StreamNext(hash string) (int, error) {
 	if next < 0 {
 		return -1, errors.New("no next video")
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	t := e.find(hash)
-	if t == nil || t.Info() == nil {
-		return -1, errors.New("torrent not ready")
+	if err := e.StreamTo(hash, next); err != nil {
+		return -1, err
 	}
-	files := t.Files()
-	if st.Temp {
-		if files[next].Length() > int64(e.set.cacheGB())<<30 {
-			return -1, errors.New("The next file is larger than the streaming cache size in Settings.")
-		}
-		files[st.File].SetPriority(torrent.PiecePriorityNone)
-	}
-	files[next].SetPriority(torrent.PiecePriorityNormal)
-	st.File = next
 	return next, nil
 }
 
 // StreamReleased is called when the player has closed.
-func (e *torrentEngine) StreamReleased(hash string) {
+// StreamReleased ends a stream. played says whether the player ever started playing: a "Stream only" torrent is
+// only marked closed when it did, because that flag is what raises the Keep or delete question in the window. A
+// player that exited without showing anything must not ask him what to do with a download that never played.
+func (e *torrentEngine) StreamReleased(hash string, played bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if st := e.streams[hash]; st != nil {
 		if st.Temp {
-			st.Closed = true
+			st.Closed = played
 		} else {
 			delete(e.streams, hash)
 		}
@@ -222,6 +391,121 @@ func (e *torrentEngine) streamInfo(hash string) (state string, closed bool) {
 		return "temp", st.Closed
 	}
 	return "watch", false
+}
+
+// streamProbeWait is how long the first request for a file in a multi-video torrent waits for a byte before Sail
+// moves to the next video. A file the swarm does not seed never answers, and the player used to die with nothing on
+// screen while the card still said the video was getting ready.
+const streamProbeWait = 6 * time.Second
+
+// nextPlayableVideo returns the next video file after idx in the torrent's own order.
+func nextPlayableVideo(names []string, idx int) (int, bool) {
+	for i := idx + 1; i < len(names); i++ {
+		if isVideoName(names[i]) {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// probeStreamFile reports whether file idx delivers a byte within wait. The reader is closed either way, so a file
+// nobody is seeding does not keep a request open.
+func (e *torrentEngine) probeStreamFile(hash string, idx int, wait time.Duration) bool {
+	rd, _, err := e.streamReader(hash, idx)
+	if err != nil {
+		return false
+	}
+	ok := make(chan bool, 1)
+	go func() {
+		buf := make([]byte, 4096)
+		n, err := io.ReadFull(rd, buf)
+		ok <- n > 0 && (err == nil || err == io.ErrUnexpectedEOF || err == io.EOF)
+	}()
+	select {
+	case v := <-ok:
+		rd.Close()
+		return v
+	case <-time.After(wait):
+		rd.Close()
+		return false
+	}
+}
+
+// nextSeededVideo gives the chosen file a short window for its first byte and, when nothing comes and the torrent
+// holds another video, selects that next video and gives it the same window. It returns the index to serve: the
+// chosen one when it answers, the next video when the chosen one is dead in the swarm. When no video answers it
+// marks the stream so the card can say the file is not being seeded, and the chosen index is kept.
+func (e *torrentEngine) nextSeededVideo(hash string, idx int, wait time.Duration) int {
+	e.mu.Lock()
+	t := e.find(hash)
+	var names []string
+	if t != nil && t.Info() != nil {
+		for _, f := range t.Files() {
+			names = append(names, f.DisplayPath())
+		}
+	}
+	st := e.streams[hash]
+	e.mu.Unlock()
+	next, hasNext := nextPlayableVideo(names, idx)
+	if !hasNext {
+		// One video: nothing to fall back to, and no window to wait out. A single-file torrent behaves as before.
+		return idx
+	}
+	if e.probeStreamFile(hash, idx, wait) {
+		return idx
+	}
+	e.mu.Lock()
+	if t != nil && t.Info() != nil {
+		files := t.Files()
+		if next < len(files) {
+			files[next].SetPriority(torrent.PiecePriorityNormal)
+		}
+		if idx >= 0 && idx < len(files) {
+			files[idx].SetPriority(torrent.PiecePriorityNone)
+		}
+	}
+	if st != nil {
+		st.File = next
+		st.NoData = false
+	}
+	e.mu.Unlock()
+	if e.probeStreamFile(hash, next, wait) {
+		return next
+	}
+	e.mu.Lock()
+	if st != nil {
+		st.NoData = true
+	}
+	e.mu.Unlock()
+	return idx
+}
+
+// probeStreamOnce runs the first-byte window once per file: a player opens several requests for the same file and
+// each of them must not wait the window out again.
+func (e *torrentEngine) probeStreamOnce(hash string, idx int, wait time.Duration) int {
+	e.mu.Lock()
+	st := e.streams[hash]
+	if st == nil {
+		e.mu.Unlock()
+		return idx
+	}
+	if st.Probed {
+		cur := st.File
+		e.mu.Unlock()
+		return cur
+	}
+	st.Probed = true
+	e.mu.Unlock()
+	return e.nextSeededVideo(hash, idx, wait)
+}
+
+// streamNote is the one line the watch card shows when no video of the torrent delivered a byte: the file is not
+// being seeded, so waiting longer cannot help and the player has nothing to play. The caller holds e.mu.
+func (e *torrentEngine) streamNote(hash string) string {
+	if st := e.streams[hash]; st != nil && st.NoData {
+		return "This file is not being seeded. Try another episode or another torrent."
+	}
+	return ""
 }
 
 // streamReader opens the file for the local player.
@@ -329,6 +613,7 @@ func (a *App) torrentStreamNextHTTP(w http.ResponseWriter, r *http.Request, rout
 		return
 	}
 	a.refreshPnJSON(hash, idx)
+	a.refreshSubPanelLive(hash, idx)
 	go a.capturePnThumbs(hash, idx)
 	http.Redirect(w, r, fmt.Sprintf("/%s/torrent-stream/%s/%d", a.token, hash, idx), http.StatusFound)
 }
@@ -347,6 +632,7 @@ func (a *App) torrentStreamPrevHTTP(w http.ResponseWriter, r *http.Request, rout
 		return
 	}
 	a.refreshPnJSON(hash, idx)
+	a.refreshSubPanelLive(hash, idx)
 	go a.capturePnThumbs(hash, idx)
 	http.Redirect(w, r, fmt.Sprintf("/%s/torrent-stream/%s/%d", a.token, hash, idx), http.StatusFound)
 }
@@ -385,6 +671,31 @@ func (a *App) torrentSubFileHTTP(w http.ResponseWriter, r *http.Request, route s
 	io.Copy(w, rd)
 }
 
+// hopStream moves the running stream of a torrent to another video file of it. The player asks for a
+// neighbour by that file's own address, so the request itself is what starts and prioritises that file: the
+// download begins before the player is given a byte, and the arrows, the hover cards and the subtitle panel
+// are rewritten for the episode now on screen. Only a video file of this torrent is a hop; anything else is a
+// request for something this route does not serve.
+func (a *App) hopStream(hash string, idx int) error {
+	e := a.torrentEngine()
+	names := e.videoNames(hash)
+	if idx < 0 || idx >= len(names) || !isVideoName(names[idx]) {
+		return errors.New("not a video file of this torrent")
+	}
+	if err := e.StreamTo(hash, idx); err != nil {
+		return err
+	}
+	// The new file gets the same "does this one deliver?" check the first playback had. Without it the probe
+	// answered from the state of the episode before, so a hop to a file the swarm does not seed sat at 0 KB for
+	// ever with the old episode's last frame on screen, which looks exactly like "the arrow did nothing".
+	e.resetStreamProbe(hash)
+	sailLogC("TORRENT", "hop %s: the player asked for file %d (%s), the stream moved to it", hash, idx, filepath.Base(names[idx]))
+	a.refreshPnJSON(hash, idx)
+	a.refreshSubPanelLive(hash, idx)
+	go a.capturePnThumbs(hash, idx)
+	return nil
+}
+
 // torrentStreamHTTP serves route "torrent-stream/<hash>/<file index>" with Range support, for the local player.
 func (a *App) torrentStreamHTTP(w http.ResponseWriter, r *http.Request, route string) {
 	parts := strings.Split(strings.TrimPrefix(route, "torrent-stream/"), "/")
@@ -401,9 +712,42 @@ func (a *App) torrentStreamHTTP(w http.ResponseWriter, r *http.Request, route st
 	e.mu.Lock()
 	st := e.streams[parts[0]]
 	e.mu.Unlock()
-	if st == nil || st.File != idx {
+	if st == nil {
 		http.NotFound(w, r)
 		return
+	}
+	if st.File != idx {
+		// The player is asking for a video file this torrent is not streaming: that is the hop to the
+		// neighbour, which loads that file's own address. Move the stream there before the first byte is
+		// served, so the arrow's request is what starts the download and prioritises it, and let the arrows,
+		// the cards and the panel follow the new episode. Asking again for the file the stream is already on
+		// changes nothing, so the player's second request for the same address cannot walk the pack.
+		if err := a.hopStream(parts[0], idx); err != nil {
+			sailLogC("TORRENT", "stream %s: file %d is not this torrent's to play: %v", parts[0], idx, err)
+			http.NotFound(w, r)
+			return
+		}
+	}
+	// A range that starts past the end of this file belongs to a different file (the player carried the offset
+	// over from the episode it was on). Saying so with a Content-Range is a real answer the player can act on;
+	// the reader's own "invalid range: failed to overlap" error is not, and it killed the player.
+	if from := rangeStart(r); from > 0 {
+		if n := e.fileLength(parts[0], idx); n > 0 && from >= n {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes */%d", n))
+			http.Error(w, "range not satisfiable", http.StatusRequestedRangeNotSatisfiable)
+			sailLogC("TORRENT", "stream %s: a request from %d MB is past the end of file %d (%d MB); asked the player to start over", parts[0], from>>20, idx, n>>20)
+			return
+		}
+	}
+	// A pack's file can be one the swarm does not seed. Before serving the first request for it, give it a short
+	// window; when it delivers nothing and the torrent holds another video, select that one and send the player
+	// there instead of hanging until it dies with nothing on screen.
+	if rangeStart(r) == 0 {
+		if n := e.probeStreamOnce(parts[0], idx, streamProbeWait); n != idx {
+			sailLogC("TORRENT", "stream %s: file %d delivered nothing in %s, moving the player to file %d", parts[0], idx, streamProbeWait, n)
+			http.Redirect(w, r, fmt.Sprintf("/%s/torrent-stream/%s/%d", a.token, parts[0], n), http.StatusFound)
+			return
+		}
 	}
 	rd, name, err := e.streamReader(parts[0], idx)
 	if err != nil {
@@ -630,6 +974,17 @@ var startTorrentPlayer = func(url, title string, x playerExtra) (<-chan struct{}
 		}
 	}
 	writeMpvSubList(mpvPlayerDir(), x.SubCands, x.AutoSubs)
+	// The panel's language rows are known before anything is asked of a provider (the settings are already
+	// loaded), so they are in the player's subtitle file before the player starts: the rows are there from the
+	// first frame, and streamSubtitlesLive rewrites the same file when the search finishes. This also covers a
+	// playback opened with a subtitle file already chosen, where no search runs at all.
+	if err := writeMpvSubsFileNote(mpvPlayerDir(), x.SubLangs, x.SubFiles, nil, x.SubNote); err != nil {
+		sailLogC("SUBS", "the panel's first write failed: %v", err)
+	}
+	// The skin reads sail-pn.json once, when its script loads, so the neighbours must be in it before the player
+	// starts. It used to be written only after the first stream request, so the previous/next arrows and their
+	// hover cards never appeared for the first playback.
+	_ = writeMpvPnFile(mpvPlayerDir(), x, url)
 	// This launch gets its own command pipe: a fixed name is one slot for the whole machine, and a player left
 	// open holds it, which makes the next player fail to bind and exit the instant it starts.
 	newPlayerPipeName()
@@ -693,19 +1048,41 @@ func (a *App) watchTorrentWithSub(hash string, idx int, temp bool, title, localS
 		return err
 	}
 	url := fmt.Sprintf("http://%s/%s/torrent-stream/%s/%d", a.host, a.token, hash, idx)
-	nextURL := ""
-	if nextVideoIndex(e.videoNames(hash), idx) >= 0 {
-		nextURL = fmt.Sprintf("http://%s/%s/torrent-stream-next/%s", a.host, a.token, hash)
-	}
 	a.mu.Lock()
 	style := subStyleArgs(a.state.TorrentCfg)
 	a.mu.Unlock()
-	x := playerExtra{NextURL: nextURL, Style: style, Hash: hash}
+	// The panel's LANGUAGES column lists these names, and a language row is the only way to that language's
+	// online results: with none the panel shows only Off, Embedded, Loaded and From the torrent, and an
+	// online subtitle can never be picked.
+	subLangs, subFiles := a.playerSubExtra(hash, idx)
+	subNote := a.subSearchNote()
+	x := playerExtra{Style: style, Hash: hash, SubLangs: subLangs, SubFiles: subFiles, SubNote: subNote}
+	// The arrows and their hover cards need this video's neighbours, and the skin reads them from sail-pn.json
+	// when it loads. Filling them here, before the write below and before the player starts, is what puts them
+	// on screen; a file written with only the address said "single" and both arrows were missing until a hop.
+	a.pnOrder(&x, hash, idx)
+	// The arrows and the P/N keys open the neighbour's OWN address, never torrent-stream-next. That route moves
+	// the stream one file further on every request, and the player asks for the address it was given more than
+	// once for a single load (the open, then the range request for the position it resumed at). So one click
+	// walked the pack: file 1, file 2, file 3, file 4. Each step applied the previous file's range to a
+	// different file, the third request came back 416 "invalid range: failed to overlap", the stream then served
+	// 0 KB for 22 s and the player exited with nothing on screen. A file's own address always means that file.
+	if x.NextDirect != "" {
+		x.NextURL = x.NextDirect
+	}
+	if x.PrevDirect != "" {
+		x.PrevURL = x.PrevDirect
+	}
 	watchName := ""
 	if localSub != "" {
 		x.SubFile = localSub
 	} else if names := e.videoNames(hash); idx >= 0 && idx < len(names) {
 		watchName = names[idx]
+		// A pack's player title is the episode's own name: the pack name says nothing about which episode is on
+		// screen, and it was what the player showed.
+		if len(videoOrder(names)) > 1 {
+			title = strings.TrimSuffix(filepath.Base(watchName), filepath.Ext(watchName))
+		}
 		if loadSubKeys(a.dir) != (subKeys{}) {
 			// Keys exist: the player opens at once and the search runs in the background, then
 			// the results are pushed to the running player (see streamSubtitlesLive). The U key
@@ -740,14 +1117,17 @@ func (a *App) watchTorrentWithSub(hash string, idx int, temp bool, title, localS
 		<-done
 		// The card belongs to a playback that started. A player that ended before it ever read a byte never
 		// showed anything, so the card stays up with its own message instead of flashing away with no trace.
-		if played := playerRunning.Load(); played {
+		played := playerRunning.Load()
+		if played {
 			playerRunning.Store(false)
 			closeAuxViewsOfKind("watch")
 		} else {
-			sailLogC("PLAYER", "the player ended before playback started; the card was left open")
+			sailLogC("PLAYER", "the player ended before playback started; the card was left open and the torrent is not marked closed")
 		}
-		e.StreamReleased(hash)
-		if temp {
+		e.StreamReleased(hash, played)
+		// The Keep or delete question belongs to a playback that happened. Nothing played, so nothing is asked:
+		// the torrent stays in the list, where he can try it again or remove it himself.
+		if temp && played {
 			// The Keep or Delete question lives in the main window's torrents view, so the page is told to show
 			// that view and to refresh, and the window is raised: the question must be in front of him, not
 			// waiting behind the window for him to find the right tab.
@@ -811,22 +1191,41 @@ var pnThumbMu sync.Mutex
 // refreshPnJSON rewrites sail-pn.json for the video the stream is on now, so the player's arrows and its
 // position memory follow every hop between episodes.
 func (a *App) refreshPnJSON(hash string, cur int) {
-	e := a.torrentEngine()
-	names := e.videoNames(hash)
-	vids := videoOrder(names)
-	x := playerExtra{VidCount: len(vids)}
+	x := playerExtra{}
+	a.pnOrder(&x, hash, cur)
+	// The title's own artwork, once it has been fetched for this player session; a hop keeps it.
+	x.ArtBG, x.ArtLogo = a.playerArtCached(hash)
+	pnThumbMu.Lock()
+	err := writeMpvPnFile(mpvPlayerDir(), x, fmt.Sprintf("http://%s/%s/torrent-stream/%s/%d", a.host, a.token, hash, cur))
+	pnThumbMu.Unlock()
+	if err != nil {
+		return
+	}
+	// The skin takes the file once when it loads, so a rewrite after that (a hop, the artwork, the hover-card
+	// frames) is only seen when the player is told to read it again.
+	playerCommandFn("script-message", "sail-pn")
+}
+
+// pnOrder fills x with the torrent's episode order and this video's own neighbours. The launch-time write and
+// every later rewrite run this same computation, so the arrows cannot be missing from one and present in the
+// other. NextURL is left alone when the caller already set it: the legacy controls script loads that address.
+func (a *App) pnOrder(x *playerExtra, hash string, cur int) {
+	vids := videoOrder(a.torrentEngine().videoNames(hash))
+	x.VidCount = len(vids)
 	for k, v := range vids {
 		if v.i != cur {
 			continue
 		}
 		if k+1 < len(vids) {
-			x.NextURL = "yes"
+			if x.NextURL == "" {
+				x.NextURL = "yes"
+			}
 			x.NextName = vids[k+1].n
 			x.NextPos = k + 2
 			x.NextDirect = fmt.Sprintf("http://%s/%s/torrent-stream/%s/%d", a.host, a.token, hash, vids[k+1].i)
 			x.NextThumb = a.siblingThumb(hash, vids[k+1].i)
 			x.NextEp = episodeLabel(vids[k+1].n)
-			_, x.NextPlot = a.metaEpisodeFields(hash, vids[k+1].n)
+			x.NextTitle, x.NextPlot = a.cardMeta(hash, vids[k+1].n, x.NextEp)
 		}
 		if k > 0 {
 			x.PrevURL = "yes"
@@ -835,15 +1234,10 @@ func (a *App) refreshPnJSON(hash string, cur int) {
 			x.PrevDirect = fmt.Sprintf("http://%s/%s/torrent-stream/%s/%d", a.host, a.token, hash, vids[k-1].i)
 			x.PrevThumb = a.siblingThumb(hash, vids[k-1].i)
 			x.PrevEp = episodeLabel(vids[k-1].n)
-			_, x.PrevPlot = a.metaEpisodeFields(hash, vids[k-1].n)
+			x.PrevTitle, x.PrevPlot = a.cardMeta(hash, vids[k-1].n, x.PrevEp)
 		}
 		break
 	}
-	// The title's own artwork, once it has been fetched for this player session; a hop keeps it.
-	x.ArtBG, x.ArtLogo = a.playerArtCached(hash)
-	pnThumbMu.Lock()
-	defer pnThumbMu.Unlock()
-	_ = writeMpvPnFile(mpvPlayerDir(), x, fmt.Sprintf("http://%s/%s/torrent-stream/%s/%d", a.host, a.token, hash, cur))
 }
 
 // siblingVideoOnDisk is the path of one video file of a torrent when that file is already complete on this
@@ -890,20 +1284,8 @@ func (e *torrentEngine) StreamPrev(hash string) (int, error) {
 	if prev < 0 {
 		return -1, errors.New("no previous video")
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	t := e.find(hash)
-	if t == nil || t.Info() == nil {
-		return -1, errors.New("torrent not ready")
+	if err := e.StreamTo(hash, prev); err != nil {
+		return -1, err
 	}
-	files := t.Files()
-	if st.Temp {
-		if files[prev].Length() > int64(e.set.cacheGB())<<30 {
-			return -1, errors.New("The previous file is larger than the streaming cache size in Settings.")
-		}
-		files[st.File].SetPriority(torrent.PiecePriorityNone)
-	}
-	files[prev].SetPriority(torrent.PiecePriorityNormal)
-	st.File = prev
 	return prev, nil
 }

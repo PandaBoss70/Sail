@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -199,7 +201,7 @@ func subGet(ctx context.Context, u string, hdr map[string]string, limit int64) (
 	}
 	resp, err := subHTTP.Do(req)
 	if err != nil {
-		return nil, 0, errors.New("The subtitle service could not be reached.")
+		return nil, 0, errSubUnreachable
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
@@ -466,7 +468,9 @@ func searchOpenSubtitles(ctx context.Context, key string, q subQuery, lang subLa
 
 // searchSubtitles asks every service that has a key. A service that fails is skipped; its message is returned only
 // when no service gave anything, so one bad key does not hide good results from the others.
-func searchSubtitles(ctx context.Context, keys subKeys, file, langCode string) ([]subCand, error) {
+// searchSubtitles asks the providers for this video in one language. It is a variable so a test can answer
+// instead of the network.
+var searchSubtitles = func(ctx context.Context, keys subKeys, file, langCode string) ([]subCand, error) {
 	q := parseSubQuery(file)
 	if q.Title == "" {
 		return nil, errors.New("Sail could not tell the title from the file name.")
@@ -595,7 +599,7 @@ func downloadSubtitle(ctx context.Context, keys subKeys, c subCand, file string)
 		req.Header.Set("Accept", "application/json")
 		resp, err := subHTTP.Do(req)
 		if err != nil {
-			return "", nil, errors.New("The subtitle service could not be reached.")
+			return "", nil, errSubUnreachable
 		}
 		rb, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
@@ -667,17 +671,24 @@ func clearOldSubtitleFiles(dir string) {
 // subtitleDir is where downloaded subtitles are kept for the player.
 func (a *App) subtitleDir() string { return filepath.Join(a.dir, "subtitles") }
 
-// fetchSubtitleFile downloads candidate k of the session to disk and returns its path.
+// fetchSubtitleFile returns the file for candidate k of the session. A subtitle downloaded before is served
+// from the cache, so picking it again costs nothing and still works with no connection; only the first pick of a
+// result asks the provider.
 func (a *App) fetchSubtitleFile(ctx context.Context, hash string, k int) (string, error) {
 	s := getSubSession(hash)
 	if s == nil || k < 0 || k >= len(s.Cands) {
 		return "", errors.New("no more subtitles")
 	}
-	name, data, err := downloadSubtitle(ctx, loadSubKeys(a.dir), s.Cands[k], s.File)
+	c := s.Cands[k]
+	dir := a.subtitleDir()
+	base := safeHashPart(hash) + "-" + subFileKey(s.File) + "-" + subCandKey(c)
+	if p := cachedSubtitle(dir, base); p != "" {
+		return p, nil
+	}
+	name, data, err := downloadSubtitle(ctx, loadSubKeys(a.dir), c, s.File)
 	if err != nil {
 		return "", err
 	}
-	dir := a.subtitleDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -686,11 +697,37 @@ func (a *App) fetchSubtitleFile(ctx context.Context, hash string, k int) (string
 	if !subtitleExts[ext] {
 		ext = ".srt"
 	}
-	p := filepath.Join(dir, fmt.Sprintf("%s-%d-%s%s", safeHashPart(hash), k, s.Cands[k].Lang, ext))
+	p := filepath.Join(dir, base+ext)
 	if err := os.WriteFile(p, data, 0o600); err != nil {
 		return "", err
 	}
 	return p, nil
+}
+
+// subCandKey names one result in the subtitle cache. It is built from the provider, the language and the
+// result's own name, so the same subtitle found again by a later search is the same cache entry.
+func subCandKey(c subCand) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(c.Service) + "|" + strings.ToLower(c.Lang) + "|" +
+		strings.ToLower(strings.TrimSpace(c.Name))))
+	return hex.EncodeToString(sum[:8])
+}
+
+// subFileKey separates one episode's cached subtitle from another's: the same result name found for two
+// episodes of a pack is two different files, and one episode must never play the other's subtitle.
+func subFileKey(file string) string {
+	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(file))))
+	return hex.EncodeToString(sum[:4])
+}
+
+// cachedSubtitle returns the cached file for base, or "" when it is not there.
+func cachedSubtitle(dir, base string) string {
+	for ext := range subtitleExts {
+		p := filepath.Join(dir, base+ext)
+		if st, err := os.Stat(p); err == nil && st.Size() > 0 {
+			return p
+		}
+	}
+	return ""
 }
 
 func safeHashPart(h string) string {
@@ -735,34 +772,24 @@ func (a *App) torrentSubtitleHTTP(w http.ResponseWriter, r *http.Request, route 
 	io.Copy(w, f)
 }
 
-// autoSubtitle looks for subtitles when the player starts and returns the path of the best one, or "".
-func (a *App) autoSubtitle(hash, file string) (path string, count int) {
-	p, n, _ := a.autoSubtitleNote(hash, file)
-	return p, n
-}
+// errSubUnreachable is the providers' transport failure: nothing answered, so nothing is known about whether a
+// subtitle exists. The panel says that plainly instead of leaving the column empty.
+var errSubUnreachable = errors.New("The subtitle service could not be reached.")
 
 // autoSub is one subtitle file Sail downloaded for the player.
 type autoSub struct{ Path, Lang, Service string }
 
-// autoSubtitleNote is autoSubtitle plus a short code the player shows at the start when something went wrong:
-// "none" (the services answered but had nothing) or "error" (a search or download failed). "" means nothing to say.
-func (a *App) autoSubtitleNote(hash, file string) (path string, count int, note string) {
-	subs, n, note := a.autoSubtitles(hash, file)
-	if len(subs) > 0 {
-		return subs[0].Path, n, note
-	}
-	return "", n, note
-}
-
-// autoSubtitles searches the chosen language (best 3) and the optional second language (best 2), downloads them and
-// returns the files in that order. Every failure is logged and reported with a note code.
-func (a *App) autoSubtitles(hash, file string) (subs []autoSub, count int, note string) {
+// subtitleCandidates asks every configured provider for this video in each of the user's languages and returns
+// what they list. It downloads nothing: the panel lists these results and a file is fetched only when the user
+// picks that row (see fetchSubtitleFile), so a search never spends a provider's download allowance. The note is
+// "" (nothing to say), "none" (the services answered with nothing) or "error" (a search failed).
+func (a *App) subtitleCandidates(hash, file string) (cands []subCand, note string) {
 	a.mu.Lock()
 	cfg := a.state.TorrentCfg
 	a.mu.Unlock()
 	keys := loadSubKeys(a.dir)
 	if cfg.NoSubAuto || (keys == subKeys{}) {
-		return nil, 0, ""
+		return nil, ""
 	}
 	lang := cfg.SubLang
 	if !validSubLang(lang) {
@@ -785,67 +812,85 @@ func (a *App) autoSubtitles(hash, file string) (subs []autoSub, count int, note 
 	for _, l := range langs {
 		c, err := searchSubtitles(ctx, keys, file, l)
 		if err != nil {
-			sailLogC("SUBS", "automatic subtitle search failed (language %s): %v", l, err)
+			sailLogC("SUBS", "subtitle search failed (language %s): %v", l, err)
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
 		}
-		// Every result is kept, so the U key and the T menu can list them all; only the first
-		// subPreloadPerSite of each language are downloaded up front.
 		all = append(all, c...)
 	}
+	all = dedupeSubCands(all)
 	if len(all) == 0 {
 		if firstErr != nil {
-			return nil, 0, "error"
+			// A service that could not be reached is not the same answer as a service that found nothing, and
+			// the panel says which one happened.
+			if errors.Is(firstErr, errSubUnreachable) || strings.Contains(firstErr.Error(), "could not be reached") {
+				sailLogC("SUBS", "the subtitle service could not be reached (languages %v)", langs)
+				return nil, "unreachable"
+			}
+			return nil, "error"
 		}
-		sailLogC("SUBS", "automatic subtitle search found nothing (languages %v)", langs)
-		return nil, 0, "none"
+		sailLogC("SUBS", "the subtitle search found nothing (languages %v)", langs)
+		return nil, "none"
 	}
 	setSubSession(hash, &subSession{File: file, Lang: lang, Cands: all})
-	failed := false
-	perLang := map[string]int{}
-	for k := range all {
-		if perLang[all[k].Lang] >= subPreloadPerSite {
-			continue
-		}
-		perLang[all[k].Lang]++
-		p, err := a.fetchSubtitleFile(ctx, hash, k)
-		if err != nil {
-			sailLogC("SUBS", "a subtitle could not be downloaded: %v", err)
-			failed = true
-			continue
-		}
-		subs = append(subs, autoSub{Path: p, Lang: all[k].Lang, Service: all[k].Service})
-	}
-	if len(subs) == 0 || failed && len(subs) == 0 {
-		return nil, len(all), "error"
-	}
-	sailLogC("SUBS", "automatic subtitle search found %d options, %d loaded", len(all), len(subs))
-	return subs, len(all), ""
+	sailLogC("SUBS", "the subtitle search listed %d result(s) for %v; nothing downloaded", len(all), langs)
+	return all, ""
 }
 
-// autoSub is one subtitle file Sail downloaded for the player.
-const (
-	subPreloadPerSite = 2
-	subListPerSite    = 1000
-)
+// dedupeSubCands drops results Sail cannot name and repeats of one subtitle (same provider, same language, same
+// name), so the panel shows one row per real result. The order is kept: full subtitles before hearing-impaired
+// ones, best match first.
+func dedupeSubCands(in []subCand) []subCand {
+	out := make([]subCand, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, c := range in {
+		name := strings.TrimSpace(c.Name)
+		if name == "" {
+			continue
+		}
+		c.Name = name
+		k := subCandIdentity(c)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, c)
+	}
+	return out
+}
 
+// subCandIdentity is what makes two results the same subtitle: the provider, the language and the result's name.
+func subCandIdentity(c subCand) string {
+	return strings.ToLower(c.Service) + "|" + strings.ToLower(c.Lang) + "|" + strings.ToLower(strings.TrimSpace(c.Name))
+}
 
+// subListPerSite is how many results one search asks a provider for; the panel scrolls through all of them.
+const subListPerSite = 1000
 
+// subLangsFromCfg lists the subtitle languages the user picked, as the player's subtitle panel shows them.
+// The names must be display names ("Arabic"): the skin matches them against the track names it reads from
+// mpv and against the online results, which are grouped by the same names.
 func subLangsFromCfg(cfg TorrentSettings) []string {
 	lang := cfg.SubLang
 	if !validSubLang(lang) {
 		lang = "en"
 	}
-	langs := []string{lang}
+	codes := []string{lang}
 	for _, l := range []string{cfg.SubLang2, cfg.SubLang3} {
 		dup := false
-		for _, have := range langs {
+		for _, have := range codes {
 			dup = dup || have == l
 		}
 		if l != "" && validSubLang(l) && !dup {
-			langs = append(langs, l)
+			codes = append(codes, l)
+		}
+	}
+	langs := make([]string, 0, len(codes))
+	for _, c := range codes {
+		if d := subLangDisplay[c]; d != "" {
+			langs = append(langs, d)
 		}
 	}
 	return langs
@@ -873,13 +918,14 @@ func (a *App) refreshSubtitleList(hash, file string, langs []string) int {
 	defer subSessions.Unlock()
 	have := map[string]bool{}
 	for _, x := range ss.Cands {
-		have[x.Service+"|"+x.Lang+"|"+x.ID] = true
+		have[subCandIdentity(x)] = true
 	}
 	n := 0
-	for _, x := range fresh {
-		if !have[x.Service+"|"+x.Lang+"|"+x.ID] {
+	for _, x := range dedupeSubCands(fresh) {
+		k := subCandIdentity(x)
+		if !have[k] {
 			ss.Cands = append(ss.Cands, x)
-			have[x.Service+"|"+x.Lang+"|"+x.ID] = true
+			have[k] = true
 			n++
 		}
 	}
@@ -897,6 +943,11 @@ func subOnlineFromSession(ss *subSession) map[string][]mpvSubOnline {
 		if c.HI {
 			note += " · Hearing impaired"
 		}
+		// A result whose name carries no episode is for the whole season. It stays in the list, but it says so,
+		// and Sail never applies one of those by itself.
+		if _, _, ok := episodeMarker(path.Base(c.Name)); !ok {
+			note += " · Season pack, not this episode"
+		}
 		fmtExt := strings.ToUpper(strings.TrimPrefix(strings.ToLower(path.Ext(c.Name)), "."))
 		if fmtExt == "" {
 			fmtExt = "SRT"
@@ -908,14 +959,15 @@ func subOnlineFromSession(ss *subSession) map[string][]mpvSubOnline {
 
 // streamSubtitlesLive keeps the player's subtitle files current while a stream is open.
 func (a *App) streamSubtitlesLive(hash, file string, langs []string, files []mpvSubFile) {
-	subs, _, note := a.autoSubtitles(hash, file)
+	cands, note := a.subtitleCandidates(hash, file)
 	var online map[string][]mpvSubOnline
-	var cands []subCand
 	if ss := getSubSession(hash); ss != nil {
 		online = subOnlineFromSession(ss)
 		cands = ss.Cands
 	}
 	dir := mpvPlayerDir()
 	_ = writeMpvSubsFileNote(dir, langs, files, online, note)
-	writeMpvSubList(dir, cands, subs)
+	writeMpvSubList(dir, cands, nil)
+	// The skin read the panel once when it loaded; the results arrive after that, so it is told to read again.
+	playerCommandFn("script-message", "sail-subs")
 }

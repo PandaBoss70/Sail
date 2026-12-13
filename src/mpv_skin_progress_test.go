@@ -63,9 +63,18 @@ func TestControlsHideOnDeadlineNotOnNotifications(t *testing.T) {
 	if !strings.Contains(skin, `mp.get_time() - (state.last_show or 0) < state.hide_after`) {
 		t.Fatal("the deadline is not re-checked on its own")
 	}
-	// A pointer resting on a control holds the layout up only while it is actually moving.
-	if !strings.Contains(skin, `if state.hover_id and (mp.get_time() - (state.last_move or 0)) < state.hide_after then return end`) {
-		t.Fatal("a still pointer over a control can keep the layout up for ever")
+	// A pointer resting anywhere on the layout holds it up, however long it rests: the hover preview is what he
+	// is looking at, and the layout used to fade out from under it. It may only fade when the pointer rests over
+	// the middle of the video or near an edge away from the layout, where no control is under it.
+	if !strings.Contains(skin, `if state.hover_id then return end`) {
+		t.Fatal("a pointer resting on the layout can still lose it")
+	}
+	if strings.Contains(skin, `if state.hover_id and (mp.get_time() - (state.last_move or 0))`) {
+		t.Fatal("a still pointer over a control still only holds the layout while it moves")
+	}
+	// The pointer itself goes with the layout.
+	if !strings.Contains(skin, `mp.set_property("cursor-autohide", shown and "no" or "always")`) {
+		t.Fatal("the cursor is not hidden with the layout")
 	}
 	if !strings.Contains(skin, `if moved then`) {
 		t.Fatal("the mouse handler does not gate show and arm on a real move")

@@ -1,5 +1,5 @@
 'use strict';
-function defaultListAppearance(){return {FontSize:13,FontFamily:'system',Columns:[['Filename',210],['File size',110],['Status',130],['Download progress',175],['Transfer speed',140],['Time left',120],['Queue',150]].map(([Key,Width])=>({Key,Width,Visible:true}))}}
+function defaultListAppearance(){return {FontSize:13,FontFamily:'system',Columns:[['Filename',340],['File size',140],['Status',100],['Download progress',110],['Transfer speed',100],['Time left',90],['Queue',125]].map(([Key,Width])=>({Key,Width,Visible:true}))}}
 let appearanceDraft=null,appearanceBusy=false,appearanceLoaded='';
 function loadListAppearance(){appearanceDraft=structuredClone(state.state.ListAppearance||defaultListAppearance());appearanceLoaded=JSON.stringify(appearanceDraft);resetEditToken('list-appearance');renderListAppearance()}
 function refreshListAppearance(){if(!appearanceDraft||!appearanceBusy&&JSON.stringify(appearanceDraft)===appearanceLoaded&&editToken('list-appearance')!==state.settingsTokens['list-appearance'])loadListAppearance()}
@@ -13,4 +13,19 @@ function listFontCSS(family){return {system:"'Segoe UI',Arial,sans-serif",serif:
 let columnDragKey='',columnDragBusy=false,columnDragToken='',columnDragAppearance=null,columnDragTimeout;
 function clearColumnDrag(){columnDragKey='';columnDragAppearance=null;clearTimeout(columnDragTimeout)}
 window.addEventListener('blur',clearColumnDrag);document.addEventListener('visibilitychange',()=>{if(document.hidden)clearColumnDrag()});
+// A width dragged on a header, or a column put away from the header menu, is saved the same way a dragged
+// column order is: against the settings token the panel was drawn with, so a stale panel cannot overwrite a
+// newer change.
+async function saveAppearanceColumns(mutate){
+  if(columnDragBusy)return false;
+  columnDragBusy=true;
+  try{
+    const p=structuredClone(state.state.ListAppearance||defaultListAppearance());
+    mutate(p);
+    await api('list-appearance',{ListAppearance:p,ExpectedSettingsToken:state.settingsTokens['list-appearance']});
+    await refresh();
+    return true;
+  }catch(e){toast(SailLocale.errorText(e.message),true);return false}
+  finally{columnDragBusy=false}
+}
 function bindColumnDrag(th,key){th.draggable=true;th.ondragstart=e=>{if(columnDragBusy){e.preventDefault();return}clearColumnDrag();columnDragTimeout=setTimeout(clearColumnDrag,30000);columnDragKey=key;columnDragToken=state.settingsTokens['list-appearance'];columnDragAppearance=structuredClone(state.state.ListAppearance||defaultListAppearance());e.dataTransfer.setData('application/x-sail-column',key);e.dataTransfer.effectAllowed='move'};th.ondragend=clearColumnDrag;th.ondragover=e=>{if(columnDragKey&&columnDragKey!==key)e.preventDefault()};th.ondrop=async e=>{e.preventDefault();const from=columnDragKey,snapshot=columnDragAppearance,token=columnDragToken;clearColumnDrag();if(!from||from===key||columnDragBusy)return;const p=structuredClone(snapshot),source=p.Columns.findIndex(c=>c.Key===from),target=p.Columns.findIndex(c=>c.Key===key);if(source<0||target<0)return;p.Columns.splice(target,0,p.Columns.splice(source,1)[0]);columnDragBusy=true;try{await api('list-appearance',{ListAppearance:p,ExpectedSettingsToken:token});await refresh()}catch(err){toast(SailLocale.errorText(err.message),true)}finally{columnDragBusy=false}}}

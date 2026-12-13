@@ -202,3 +202,30 @@ func TestMetaSearchShowsWhatAnsweredWithoutWaitingForASlowSource(t *testing.T) {
 		t.Fatalf("the card must show the source that answered, got %+v", got)
 	}
 }
+
+// A source slower than the grace still decides the card when nothing that is this title has arrived yet:
+// the search keeps waiting for it instead of stopping on a candidate that only shares a word.
+func TestMetaSearchWaitsForASlowSourceWhenNothingMatchedYet(t *testing.T) {
+	near := &fakeProvider{name: "near", cands: []metaCandidate{{Source: "near", ID: "1", Kind: "movie", Title: "The Reacher Chronicles"}}}
+	right := &fakeProvider{name: "right", delay: metaSearchGrace + 700*time.Millisecond,
+		cands: []metaCandidate{{Source: "right", ID: "2", Kind: "series", Title: "Reacher", Year: "2022"}}}
+	got, answered, asked, _ := metaSearch(context.Background(), []metaProvider{near, right}, "", "Reacher", 0, false)
+	if answered != 2 || asked != 2 {
+		t.Fatalf("answered %d of %d, want both", answered, asked)
+	}
+	if len(got) == 0 || got[0].Source != "right" {
+		t.Fatalf("the slow source that has the title must win, got %+v", got)
+	}
+}
+
+// metaHaveMatch is what decides between stopping at the grace and waiting: only a candidate that is the
+// title (or starts with it) counts, a word-sharing candidate does not.
+func TestMetaHaveMatchNeedsTheTitle(t *testing.T) {
+	near := []metaCandidate{{Source: "s", Title: "The Reacher Chronicles"}}
+	if metaHaveMatch(near, "Reacher", 0, false) {
+		t.Fatal("a candidate that only shares a word must not stop the wait")
+	}
+	if !metaHaveMatch([]metaCandidate{{Source: "s", Title: "Reacher"}}, "Reacher", 0, false) {
+		t.Fatal("the title itself must stop the wait")
+	}
+}

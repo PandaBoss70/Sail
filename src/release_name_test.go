@@ -53,7 +53,7 @@ func TestParseReleaseNameFields(t *testing.T) {
 // The search asks for the title and nothing else: no season, no episode, no quality, no group.
 func TestParseReleaseNameSearchQuery(t *testing.T) {
 	cases := map[string]string{
-		"Reacher.S04E04.720p.x264-FENIX":                     "Reacher",
+		"Reacher.S04E04.720p.x264-FENIX":                              "Reacher",
 		"Clayface.2026.1080p.WEBRip.AAC5.1.HEVC.10bit-MRWHISKERS.mkv": "Clayface",
 		"House.of.the.Dragon.S02E01.1080p.MAX.WEB-DL.H.264-FLUX":      "House of the Dragon",
 	}
@@ -88,5 +88,54 @@ func TestParseReleaseNameAdult(t *testing.T) {
 	}
 	if plain := parseReleaseName("Reacher.S04E04.720p.x264-FENIX"); plain.Adult {
 		t.Error("a series release was read as adult")
+	}
+}
+
+// A tracker's own name in front of a release is not part of the title. The user's case was a torrent
+// named "TORRENTGALAXY Reacher S04E04", which used to be searched for as "TORRENTGALAXY Reacher" and
+// matched nothing. A title word that merely looks like a site name stays.
+func TestParseReleaseNameDropsLeadingSiteWord(t *testing.T) {
+	for in, want := range map[string]string{
+		"TORRENTGALAXY Reacher S04E04.720p.WEB.h264-GROUP": "Reacher",
+		"1337x Reacher S01E01 1080p":                       "Reacher",
+		"TorrentGalaxy Reacher S04E04":                     "Reacher",
+		"[TGX] Reacher S04E04 1080p":                       "Reacher",
+		"EZTv Reacher S04E04 HDTV":                         "Reacher",
+		"INTERSTELLAR 2014 1080p BluRay x264-SPARKS":       "INTERSTELLAR",
+		"YIFY": "YIFY",
+	} {
+		if got := parseReleaseName(in).Query(); got != want {
+			t.Errorf("%q: title %q, want %q", in, got, want)
+		}
+	}
+	r := parseReleaseName("TORRENTGALAXY Reacher S04E04.720p.WEB.h264-GROUP")
+	if r.Season != 4 || r.Episode != 4 || r.Quality != "720p" {
+		t.Fatalf("fields after the site word: %+v", r)
+	}
+}
+
+// A season pack names its season with no episode ("...S03.Complete.720p..."). That S03 is the season and must not
+// stay in the title: "Fear the Walking Dead S03" is a title no provider knows, and the automatic match dead-ended
+// on it with "No match found".
+func TestParseReleaseNameDropsASeasonPackMarker(t *testing.T) {
+	cases := []struct {
+		name, title string
+		season      int
+	}{
+		{"Fear.the.Walking.Dead.S03.Complete.720p.HDTV.x264[L.c]", "Fear the Walking Dead", 3},
+		{"Reacher.S04.Complete.1080p.WEBRip.10bit.DDPS.1.x265-NeoNoir", "Reacher", 4},
+		{"Reacher.S04E04.720p.x264-FENiX", "Reacher", 4},
+	}
+	for _, c := range cases {
+		r := parseReleaseName(c.name)
+		if r.Title != c.title || r.Season != c.season {
+			t.Fatalf("%q parsed to title %q season %d, want %q season %d", c.name, r.Title, r.Season, c.title, c.season)
+		}
+		if r.Query() != c.title {
+			t.Fatalf("%q asks for %q", c.name, r.Query())
+		}
+	}
+	if r := parseReleaseName("Reacher.S04E04.720p.x264-FENiX"); r.Episode != 4 {
+		t.Fatalf("an episode name must keep its episode, got %d", r.Episode)
 	}
 }

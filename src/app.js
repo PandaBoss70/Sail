@@ -221,9 +221,25 @@ function tableSortKey(table) {
 }
 // Numbers sort as numbers, sizes and speeds by their real byte value, everything else as text in the
 // interface language, so "1.2 GB" lands above "900 MB" and equal statuses sit together.
+// A status column sorts in the order a download moves through its states, not alphabetically, so Queued sits
+// above Downloading and Complete sits above Failed however the interface language spells them.
+let statusRanks = null;
+function statusRank(text) {
+  if (!statusRanks) {
+    const order = ['queued', 'waiting', 'scheduled', 'pending', 'connecting', 'downloading', 'finalizing', 'paused', 'stopped', 'complete', 'error', 'canceled'];
+    statusRanks = new Map();
+    order.forEach((key, i) => {
+      const label = String(statusLabel(key)).toLowerCase();
+      if (!statusRanks.has(label)) statusRanks.set(label, i + 1);
+    });
+  }
+  return statusRanks.get(text);
+}
 function sortableValue(cell) {
   const raw = cell.dataset.sortValue !== undefined ? cell.dataset.sortValue : cell.textContent;
   const text = String(raw).replace(/[\u2066\u2069]/g, '').trim().replace(/\s+/g, ' ');
+  const rank = statusRank(text.toLowerCase());
+  if (rank !== undefined) return rank;
   const m = /^(-?[\d.,]+)\s*([a-z%]*)(?:\/s)?$/i.exec(text);
   if (m) {
     const n = Number(m[1].replace(/(\d)[,](?=\d{3}\b)/g, '$1').replace(',', '.'));
@@ -289,10 +305,12 @@ function sortableTable(table, key) {
     table.sailSortObserver.observe(table, { childList: true, subtree: true });
   }
   sortTableRows(table);
+  applyTableLayout(table);
   return table;
 }
 function applyTableSorts(root) {
-  for (const table of (root || document).querySelectorAll('table[data-sail-sort]')) sortTableRows(table);
+  for (const table of (root || document).querySelectorAll('table[data-sail-sort]')) { sortTableRows(table); applyTableLayout(table) }
+  for (const table of (root || document).querySelectorAll('table:not([data-sail-sort])')) applyTableLayout(table);
 }
 function cycleTableSort(cell) {
   const table = cell.closest('table[data-sail-sort]');
@@ -315,6 +333,209 @@ document.addEventListener('keydown', e => {
   const th = document.activeElement;
   if (th && th.tagName === 'TH' && th.closest('table[data-sail-sort]')) { e.preventDefault(); cycleTableSort(th) }
 });
+
+// ---- every table keeps its own layout -------------------------------------------------------------
+// Widths, column order and hidden columns are the user's, not the builder's: each table remembers them by
+// the same key that remembers its sort, so a redraw, a restart or a language change keeps the shape the
+// user gave it. Nothing here touches the download list, which keeps its own appearance settings.
+const TABLE_LAYOUTS = 'sail.tableLayout.v1';
+const tableLayouts = (() => {
+  try { return JSON.parse(localStorage.getItem(TABLE_LAYOUTS) || '{}') || {} } catch (e) { return {} }
+})();
+function tableLayoutSave() {
+  try { localStorage.setItem(TABLE_LAYOUTS, JSON.stringify(tableLayouts)) } catch (e) { /* a private window has no storage; the layout still works for this session */ }
+}
+function tableLayoutOf(table) {
+  const key = tableSortKey(table);
+  const layout = tableLayouts[key] || (tableLayouts[key] = { w: {}, order: [], hidden: [] });
+  layout.w = layout.w || {}; layout.order = layout.order || []; layout.hidden = layout.hidden || [];
+  return layout;
+}
+function columnKeys(table) {
+  const head = table.rows[0];
+  if (!head) return [];
+  return [...head.cells].map((cell, i) => cell.dataset.col || (cell.dataset.col = (cell.textContent.trim() || 'column-' + i)));
+}
+// The column that names the row gets the most room the first time a table is laid out.
+function isNameColumn(key) { return /^(name|filename|file name|tracker|url|message|title|country|description)$/i.test(String(key).trim()) }
+function defaultColumnWidth(key) { return isNameColumn(key) ? 320 : 130 }
+// The order the columns are drawn in: the remembered order first, any column added since at the end.
+function columnOrder(table) {
+  const keys = columnKeys(table);
+  const layout = tableLayoutOf(table);
+  const remembered = layout.order.filter(k => keys.includes(k));
+  const rest = keys.filter(k => !remembered.includes(k));
+  return remembered.concat(rest);
+}
+function applyTableLayout(table) {
+  const head = table.rows[0];
+  if (!head || head.cells.length < 2 || table.dataset.sailLayout === 'off') return;
+  const keys = columnKeys(table);
+  const layout = tableLayoutOf(table);
+  // Column order: move the cells of every row into the remembered order. The header row is the reference.
+  const order = columnOrder(table);
+  const wanted = order.map(k => keys.indexOf(k)).filter(i => i >= 0);
+  const isIdentity = wanted.every((v, i) => v === i);
+  if (!isIdentity) {
+    for (const row of [...table.rows]) {
+      const cells = [...row.cells];
+      if (cells.length !== keys.length) continue;
+      for (const i of wanted) row.append(cells[i]);
+    }
+  }
+  // Widths and hidden columns, applied to the header and to every row under it.
+  const hidden = layout.hidden;
+  const cells = [...table.rows[0].cells];
+  const drawn = [...table.rows[0].cells].map((_, i) => i);
+  drawn.forEach((original, position) => {
+    const key = order[position];
+    const shown = !hidden.includes(key);
+    const width = layout.w[key] || defaultColumnWidth(key);
+    for (const row of [...table.rows]) {
+      const cell = row.cells[position];
+      if (!cell) continue;
+      cell.style.display = shown ? '' : 'none';
+      if (row === table.rows[0]) {
+        cell.style.width = width + 'px';
+        cell.style.minWidth = width + 'px';
+        cell.style.maxWidth = width + 'px';
+      }
+    }
+  });
+  table.style.tableLayout = 'fixed';
+  if (!table.style.width) table.style.width = '100%';
+  for (const cell of cells) addColumnGrip(cell);
+  bindColumnReorder(cell_of(table));
+}
+function cell_of(table) { return table.rows[0] || null }
+function addColumnGrip(th) {
+  if (th.querySelector(':scope > .col-grip')) return;
+  const grip = document.createElement('span');
+  grip.className = 'col-grip';
+  grip.setAttribute('aria-hidden', 'true');
+  grip.addEventListener('mousedown', e => startColumnResize(e, th));
+  th.append(grip);
+}
+function startColumnResize(e, th) {
+  e.preventDefault(); e.stopPropagation();
+  const table = th.closest('table');
+  if (!table) return;
+  const key = th.dataset.col;
+  const startX = e.clientX, startWidth = th.getBoundingClientRect().width;
+  const move = ev => {
+    const width = Math.max(60, Math.round(startWidth + ev.clientX - startX));
+    const layout = tableLayoutOf(table);
+    layout.w[key] = width;
+    for (const row of [...table.rows]) { const cell = row.cells[[...th.parentNode.cells].indexOf(th)]; if (cell && row === th.parentNode) cell.style.width = width + 'px' }
+    th.style.width = width + 'px'; th.style.minWidth = width + 'px'; th.style.maxWidth = width + 'px';
+  };
+  const up = () => {
+    document.removeEventListener('mousemove', move); document.removeEventListener('mouseup', up);
+    tableLayoutSave();
+    document.body.style.cursor = '';
+  };
+  document.addEventListener('mousemove', move); document.addEventListener('mouseup', up);
+  document.body.style.cursor = 'col-resize';
+}
+function bindColumnReorder(th) {
+  if (!th || th.ondragstart) return;
+  th.draggable = true;
+  th.ondragstart = e => {
+    tableDragKey = th.dataset.col;
+    if (e.dataTransfer) { e.dataTransfer.setData('text/plain', tableDragKey); e.dataTransfer.effectAllowed = 'move' }
+  };
+  th.ondragover = e => { if (tableDragKey && tableDragKey !== th.dataset.col) e.preventDefault() };
+  th.ondrop = e => {
+    e.preventDefault();
+    const table = th.closest('table'), from = tableDragKey;
+    tableDragKey = '';
+    if (!table || !from || from === th.dataset.col) return;
+    const layout = tableLayoutOf(table);
+    const order = columnOrder(table);
+    const target = order.indexOf(th.dataset.col);
+    if (target < 0) return;
+    const next = order.filter(k => k !== from);
+    next.splice(target, 0, from);
+    layout.order = next;
+    tableLayoutSave();
+    applyTableLayout(table);
+  };
+  th.ondragend = () => { tableDragKey = '' };
+}
+let tableDragKey = '';
+// Right-clicking any table header lists its columns, so one can be put away or brought back.
+function closeColumnMenu() { const m = document.getElementById('tableColumnMenu'); if (m) m.remove() }
+function openColumnMenu(table, x, y) {
+  closeColumnMenu();
+  const menu = document.createElement('div');
+  menu.id = 'tableColumnMenu';
+  menu.className = 'table-cols-menu';
+  menu.setAttribute('role', 'menu');
+  const layout = tableLayoutOf(table);
+  for (const key of columnOrder(table)) {
+    const row = document.createElement('label');
+    row.className = 'table-cols-item';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = !layout.hidden.includes(key);
+    box.onchange = () => {
+      const visible = columnOrder(table).filter(k => !layout.hidden.includes(k));
+      if (box.checked) layout.hidden = layout.hidden.filter(k => k !== key);
+      else if (visible.length <= 1) { box.checked = true; return }
+      else layout.hidden = layout.hidden.concat([key]);
+      tableLayoutSave();
+      applyTableLayout(table);
+    };
+    row.append(box, document.createTextNode(key));
+    menu.append(row);
+  }
+  menu.style.left = Math.min(x, window.innerWidth - 220) + 'px';
+  menu.style.top = Math.min(y, window.innerHeight - 40 - 26 * columnOrder(table).length) + 'px';
+  document.body.append(menu);
+  setTimeout(() => document.addEventListener('mousedown', closeOnOutside, { once: true }), 0);
+}
+function closeOnOutside(e) { if (!(e.target instanceof Element) || !e.target.closest('#tableColumnMenu')) closeColumnMenu() }
+// The right-click menu on a download column header shows and hides that column, saved the same way the
+// appearance panel saves it so both views agree.
+async function setDownloadColumnVisible(key, visible) {
+  if (key === 'Filename') return;
+  const look = structuredClone((state && state.state && state.state.ListAppearance) || defaultListAppearance());
+  const col = look.Columns.find(c => c.Key === key);
+  if (!col || (col.Visible !== false) === !!visible) return;
+  col.Visible = !!visible;
+  await api('list-appearance', { ListAppearance: look, ExpectedSettingsToken: editToken('list-appearance') });
+  await refresh();
+}
+document.addEventListener('contextmenu', e => {
+  const th = e.target instanceof Element ? e.target.closest('th') : null;
+  const table = th && th.closest('table');
+  if (!table || table.dataset.sailLayout === 'off' || table.rows[0].cells.length < 2) return;
+  e.preventDefault();
+  openColumnMenu(table, e.clientX, e.clientY);
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeColumnMenu() });
+// Right-clicking a download column header opens the list's own menu: Select all, the appearance panel, and one
+// checkbox per column to show or hide it. It is the only menu that opens for these headers.
+document.addEventListener('contextmenu', e => {
+  const th = e.target instanceof Element ? e.target.closest('#downloads .download-table th') : null;
+  if (!th) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  const look = structuredClone((state && state.state && state.state.ListAppearance) || defaultListAppearance());
+  const ids = () => [...document.querySelectorAll('#jobs tr[data-job-id]')].map(r => r.dataset.jobId);
+  const items = [{ label: st('Select all'), run: () => { for (const id of ids()) selectedDownloads.add(id); downloadSelectionState(); renderDownloadTable(state.state.Jobs || [], el('jobs')) } }];
+  if (selectedDownloads.size) items.push({ label: st('Clear selection'), run: () => { selectedDownloads.clear(); downloadSelectionState(); renderDownloadTable(state.state.Jobs || [], el('jobs')) } });
+  items.push({ label: st('Download list appearance'), run: () => tab('appearance') }, '-');
+  for (const c of look.Columns) {
+    const fixed = c.Key === 'Filename';
+    items.push({ label: st(c.Key), checked: fixed ? true : c.Visible !== false, disabled: fixed, run: v => setDownloadColumnVisible(c.Key, v) });
+  }
+  SailMenu.open(items, e.clientX, e.clientY);
+});
+function applyTableLayouts(root) {
+  for (const table of (root || document).querySelectorAll('table')) applyTableLayout(table);
+}
+document.addEventListener('DOMContentLoaded', () => applyTableLayouts());
 function button(box, label, fn, cls = '') {
   const b = text('button', cls, label);
   b.onclick = fn;
@@ -609,7 +830,7 @@ function openReview(id) {
 
   const j = state.state.Jobs.find(x => x.ID === id);
   if (!j) return;
-  reviewID = id;filenameSuggestionSerial++;resetZIPPreview(j);el('suggestFilename').classList.toggle('hidden',!!j.IsVideo);el('suggestFilenameHelp').classList.toggle('hidden',!!j.IsVideo);
+  reviewID = id;autoNumberTried = false;filenameSuggestionSerial++;resetZIPPreview(j);el('suggestFilename').classList.toggle('hidden',!!j.IsVideo);el('suggestFilenameHelp').classList.toggle('hidden',!!j.IsVideo);
   el('reviewQueue').replaceChildren();
   for (const q of state.state.Queues || []) {
     const option = text('option', '', queueName(q));
@@ -691,7 +912,27 @@ async function decide(kind) {
     if (auxKind === 'preflight') el('auxContent').replaceChildren(text('h1', '', kind === 'cancel' ? st("Download canceled") : kind === 'browser' ? st("Returned to browser") : st("Download accepted")), text('p', 'muted', kind === 'cancel' ? st("No automatic browser fallback will resume. This window can be closed.") : kind === 'browser' ? st("An existing browser download resumes. For an app-first direct link, the original link will start in the browser. This window can be closed.") : st("Progress is available in the separate progress window and the main app. This window can be closed.")));
   } catch (e) {
     // The name is taken: offer both ways forward next to the message. Cancel is the dialog's own button.
-    if (['start','queue','schedule'].includes(kind) && /already exists there/i.test(String(e.message||''))) {
+    const taken = String(e.message || '');
+    if (['start','queue','schedule'].includes(kind) && /uses that destination/i.test(taken)) {
+      el('reviewError').textContent = SailLocale.errorText(e.message);
+      // Keep both is the default: the numbered name is staged and the same action is retried, so a destination
+      // another entry holds is not a dead end. Overwrite stays one click away in the row below.
+      if (!autoNumberTried) {
+        autoNumberTried = true;
+        try {
+          const sug = await api('suggest-filename', { ID: reviewID, Name: el('reviewName').value, Folder: el('reviewFolder').value });
+          if (sug && sug.name && sug.name !== el('reviewName').value) {
+            el('reviewName').value = sug.name;
+            el('reviewError').textContent = '';
+            await decide(kind);
+            return;
+          }
+        } catch (_) {}
+      }
+      showSameNameChoices(kind);
+      return;
+    }
+    if (['start','queue','schedule'].includes(kind) && /already exists there/i.test(taken)) {
       el('reviewError').textContent = SailLocale.errorText(e.message);
       showSameNameChoices(kind);
       return;
@@ -719,6 +960,7 @@ function showSameNameChoices(kind) {
   row.append(num, over);
 }
 let decideOverwrite = false;
+let autoNumberTried = false;
 el('startNow').onclick = () => decide('start');
 el('scheduleDownload').onclick = () => decide('schedule');
 el('queueDownload').onclick = () => decide('queue');
@@ -809,18 +1051,39 @@ function ensureDownloadView(box,appearance,columns){
  table.className='download-table';table.append(colgroup,thead,body);wrap.append(table);
  const note=text('p','muted',st('No downloads match these filters.'));note.hidden=true;
  box.replaceChildren(wrap,note);
- downloadView={box,signature,wrap,table,colgroup,thead,body,note,columns,rows:new Map()};
+ downloadView={box,signature,wrap,table,colgroup,thead,body,note,columns,rows:new Map()};bindNameScroll(wrap);
  return downloadView;
+}
+// A name too long for its column scrolls inside its own cell while the pointer rests on it, which is how the
+// rest of Sail shows a long name. It is not a tooltip: nothing pops up over the list.
+function bindNameScroll(wrap){
+  if(!wrap||wrap.dataset.nameScroll)return;
+  wrap.dataset.nameScroll='1';
+  wrap.addEventListener('mouseover',e=>{
+    const span=e.target instanceof Element?e.target.closest('.filename'):null;
+    const cell=span&&span.closest('td');
+    if(!cell)return;
+    const over=Math.max(span.scrollWidth-span.clientWidth,cell.scrollWidth-cell.clientWidth);
+    if(over<=8){span.classList.remove('scrolling');return}
+    span.style.setProperty('--o',over+'px');
+    span.style.setProperty('--d',Math.max(2,over/45)+'s');
+    span.classList.add('scrolling');
+  });
+  wrap.addEventListener('mouseout',e=>{
+    const span=e.target instanceof Element?e.target.closest('.filename'):null;
+    if(span)span.classList.remove('scrolling');
+  });
 }
 function downloadRow(view,j){
  const existing=view.rows.get(j.ID);if(existing)return existing;
  const tr=document.createElement('tr');tr.dataset.jobId=j.ID;tr.tabIndex=-1;
+ tr.onclick=e=>{if(e.target instanceof Element&&e.target.closest('input,button,a,select'))return;selectedJobID=selectedJobID===j.ID?'':j.ID;if(drawDownloadTable)drawDownloadTable()};
  const selection=document.createElement('td'),check=document.createElement('input');
  check.type='checkbox';check.dataset.downloadFocus='select-'+j.ID;selection.append(check);tr.append(selection);
  check.onchange=()=>{const job=row.job;if(!job)return;if(check.checked)selectedDownloads.add(job.ID);else selectedDownloads.delete(job.ID);downloadSelectionState();const allBox=document.querySelector('.download-table thead input[type=checkbox]');if(allBox){const ids=[...document.querySelectorAll('.download-table tbody tr[data-job-id]')].map(r=>r.dataset.jobId);allBox.checked=ids.length>0&&ids.every(id=>selectedDownloads.has(id));allBox.indeterminate=!allBox.checked&&ids.some(id=>selectedDownloads.has(id))}};
  const cells=new Map();
  for(const column of view.columns){
-  const cell=document.createElement('td');cell.style.minWidth=column.Width+'px';cell.style.maxWidth=column.Width+'px';cell.style.overflow='hidden';cell.style.textOverflow='ellipsis';
+  const cell=document.createElement('td');cell.style.overflow='hidden';cell.style.textOverflow='ellipsis';
   const slot={cell};
   if(column.Key==='Download progress'){const track=text('div','track',''),fill=text('div','fill','');track.append(fill);slot.track=track;slot.fill=fill;slot.percent=text('span','meta','');cell.append(track,slot.percent)}
   cells.set(column.Key,slot);tr.append(cell);
@@ -866,7 +1129,27 @@ function updateDownloadRow(view,row,j){
   else{row.actionButton.setAttribute('aria-haspopup','menu');row.actionButton.setAttribute('aria-expanded','false')}
  }
 }
+// Dragging the edge of a download column sets its width and keeps it, through the same appearance settings
+// the settings panel writes, so the two never disagree.
+function bindDownloadColumnWidth(th,key,jobs,box){
+  if(th.querySelector(':scope > .dl-grip'))return;
+  const grip=document.createElement('span');grip.className='col-grip dl-grip';grip.setAttribute('aria-hidden','true');
+  grip.onmousedown=e=>{
+    e.preventDefault();e.stopPropagation();
+    const startX=e.clientX,startWidth=th.getBoundingClientRect().width;
+    const move=ev=>{const w=Math.max(80,Math.round(startWidth+ev.clientX-startX));th.style.width=w+'px';th.style.minWidth=w+'px';th.style.maxWidth=w+'px';th.dataset.dragWidth=String(w)};
+    const up=async()=>{
+      document.removeEventListener('mousemove',move);document.removeEventListener('mouseup',up);document.body.style.cursor='';
+      const w=Number(th.dataset.dragWidth||0);delete th.dataset.dragWidth;
+      if(w>0&&typeof saveAppearanceColumns==='function'){const ok=await saveAppearanceColumns(p=>{const c=p.Columns.find(c=>c.Key===key);if(c)c.Width=w});if(ok)renderDownloadTable(jobs,box)}
+    };
+    document.addEventListener('mousemove',move);document.addEventListener('mouseup',up);document.body.style.cursor='col-resize';
+  };
+  th.append(grip);
+}
+let drawDownloadTable=null;
 function renderDownloadTable(jobs,box){if(columnDragKey)return;
+ drawDownloadTable=()=>renderDownloadTable(jobs,box);
  const previousScroll=box.querySelector('.download-table-wrap')?.scrollLeft||0;const focusedRow=document.activeElement?.matches?.('tr[data-job-id]')?document.activeElement.dataset.jobId:null;const focused=document.activeElement?.dataset.downloadFocus,activeIDs=new Set(jobs.map(j=>j.ID));
  for(const id of selectedDownloads)if(!activeIDs.has(id))selectedDownloads.delete(id);
  const search=el('downloadSearch').value.trim().toLocaleLowerCase(),status=el('downloadStatus').value,queue=el('downloadQueue').value,kind=el('downloadType').value;
@@ -878,10 +1161,20 @@ function renderDownloadTable(jobs,box){if(columnDragKey)return;
  if(downloadSort&&!appearance.Columns.some(c=>c.Visible&&c.Key===downloadSort)){downloadSort='';downloadSortDescending=false}
  const columns=appearance.Columns.filter(c=>c.Visible),view=ensureDownloadView(box,appearance,columns),table=view.table;
  table.style.fontSize=appearance.FontSize+'px';table.style.fontFamily=listFontCSS(appearance.FontFamily);table.style.tableLayout='fixed';table.style.width=(200+columns.reduce((n,c)=>n+c.Width,0))+'px';
- view.colgroup.replaceChildren();for(const width of [40,...columns.map(c=>c.Width),160]){const col=document.createElement('col');col.style.width=width+'px';view.colgroup.append(col)}
+ // The columns keep their proportions but share the panel they are in: a table wider than the panel pushed the
+// last columns out of view, and the panel scrolls only when the user makes a column too wide for it.
+ view.colgroup.replaceChildren();{const widths=[40,...columns.map(c=>c.Width),120],total=widths.reduce((a,b)=>a+b,0);for(const width of widths){const col=document.createElement('col');col.style.width=(width/total*100).toFixed(3)+'%';view.colgroup.append(col)}}
  const head=document.createElement('tr'),selectHead=document.createElement('th'),all=document.createElement('input');
  all.type='checkbox';all.dataset.downloadFocus='all';all.setAttribute('aria-label',st('Select visible downloads'));all.checked=visible.length>0&&visible.every(j=>selectedDownloads.has(j.ID));all.indeterminate=!all.checked&&visible.some(j=>selectedDownloads.has(j.ID));all.onchange=()=>{for(const j of visible)if(all.checked)selectedDownloads.add(j.ID);else selectedDownloads.delete(j.ID);renderDownloadTable(jobs,box)};selectHead.append(all);head.append(selectHead);
- for(const k of [...columns.map(c=>c.Key),'Actions']){const th=document.createElement('th');th.scope='col';th.style.overflow='hidden';th.style.textOverflow='ellipsis';th.title=st(k);const config=appearance.Columns.find(c=>c.Key===k);if(config){bindColumnDrag(th,k);th.style.minWidth=config.Width+'px';th.style.maxWidth=config.Width+'px'}if(k==='Actions')th.textContent=st(k);else{const b=button(th,st(k),()=>{if(downloadSort!==k){downloadSort=k;downloadSortDescending=false}else if(!downloadSortDescending){downloadSortDescending=true}else{downloadSort='';downloadSortDescending=false}renderDownloadTable(jobs,box)});b.dataset.downloadFocus='sort-'+k;th.setAttribute('aria-sort',downloadSort===k?(downloadSortDescending?'descending':'ascending'):'none')}head.append(th)}
+ for(const k of [...columns.map(c=>c.Key),'Actions']){const th=document.createElement('th');th.scope='col';th.style.overflow='hidden';th.style.textOverflow='ellipsis';th.title=st(k);const config=appearance.Columns.find(c=>c.Key===k);// The width the user set is the width the column should look, so the cell padding is taken out of it here
+// rather than added on top, which is what pushed the last columns past the panel.
+ if(config){bindColumnDrag(th,k);bindDownloadColumnWidth(th,k,jobs,box)}if(k==='Actions')th.textContent=st(k);else{const b=button(th,st(k),()=>{if(downloadSort!==k){downloadSort=k;downloadSortDescending=false}else if(!downloadSortDescending){downloadSortDescending=true}else{downloadSort='';downloadSortDescending=false}renderDownloadTable(jobs,box)});b.dataset.downloadFocus='sort-'+k;th.setAttribute('aria-sort',downloadSort===k?(downloadSortDescending?'descending':'ascending'):'none')}head.append(th)}
+ table.dataset.sailLayout='off';
+ // The columns keep the widths the user gave them instead of being squeezed to fit the panel: a long name is
+ // the one thing in this table that must stay readable, so the wrap scrolls rather than the name shrinking.
+ // Fixed layout with the name column left unpinned: every other column keeps exactly its width and the name
+// takes all the room that is left, so it is always the widest column and Actions is never pushed out of view.
+ table.style.tableLayout='fixed';table.style.width='100%';table.style.minWidth='';
  view.thead.replaceChildren(head);
  const sorted=[...visible];
  if(downloadSort)sorted.sort((a,b)=>sortableCompare(downloadSortValue(a),downloadSortValue(b),downloadSortDescending?'desc':'asc'));
@@ -890,9 +1183,9 @@ function renderDownloadTable(jobs,box){if(columnDragKey)return;
   const row=downloadRow(view,j);updateDownloadRow(view,row,j);
   const outline=j.ID===lastFoundID?'2px solid var(--sail-color-4)':'';if(row.tr.style.outline!==outline)row.tr.style.outline=outline;
   nodes.push(row.tr);
-  if(selectedJobID!==j.ID&&window.vtJobControls&&['choice-needed','unknown','flagged','not-checkable'].includes(j.VTState)){const vr=document.createElement('tr'),vc=document.createElement('td');vc.colSpan=columns.length+2;vc.append(vtJobControls(j));vr.append(vc);nodes.push(vr)}
+  if(selectedJobID!==j.ID&&window.vtJobControls&&['choice-needed','unknown','flagged','not-checkable'].includes(j.VTState)){const vr=document.createElement('tr'),vc=document.createElement('td');vc.className='download-detail-cell';vc.colSpan=columns.length+2;vc.append(vtJobControls(j));vr.append(vc);nodes.push(vr)}
   if(selectedJobID===j.ID){
-   if(!row.detailTr){row.detailTr=document.createElement('tr');row.detailTd=document.createElement('td');row.detailTr.append(row.detailTd)}
+   if(!row.detailTr){row.detailTr=document.createElement('tr');row.detailTd=document.createElement('td');row.detailTd.className='download-detail-cell';row.detailTr.append(row.detailTd)}
    row.detailTd.colSpan=columns.length+2;row.detailTd.replaceChildren();renderJob(j,row.detailTd,false);nodes.push(row.detailTr);
   }
  }
@@ -1922,6 +2215,10 @@ el('trSettingsCancel').onclick=()=>{trCfgDirty=false;loadTorrentCfg()};
 el('trMetaOn').onchange=async()=>{const on=el('trMetaOn').checked;try{await api('torrents',{Action:'meta-toggle',On:on})}catch(e){toast(SailLocale.errorText(e.message),true);el('trMetaOn').checked=!on}};
 el('trMetaAdult').onchange=()=>{if(el('trMetaAdult').checked){askAdultPassword();return}lockAdult()};
 el('trMetaAdultUnlock').onclick=unlockAdult;
+// Clearing the cached lookups: the button says what it deletes and the toast confirms, so a wrong match or a
+// lookup that failed while a source was down is looked up again instead of staying on the card for good.
+const metaClear=el('trMetaClear');
+if(metaClear){metaClear.textContent=trT('Delete')+' '+trT('Metadata');metaClear.title=metaClear.textContent;metaClear.onclick=async()=>{metaClear.disabled=true;try{await api('torrents',{Action:'meta-clear'});toast(trT('Done'))}catch(e){toast(SailLocale.errorText(e.message),true)}finally{metaClear.disabled=false}}}
 el('trMetaAdultCancel').onclick=()=>{const ad=el('trMetaAdult');if(ad)ad.checked=false;applyMetaAdultGate()};
 el('trMetaAdultPassInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();unlockAdult()}});
 applyMetaAdultGate();

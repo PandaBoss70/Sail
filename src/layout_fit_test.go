@@ -14,7 +14,7 @@ func TestPageCannotScrollSideways(t *testing.T) {
 		t.Fatal(err)
 	}
 	css := strings.ReplaceAll(string(b), " ", "")
-	if !strings.Contains(css, "html,body{overflow-x:hidden}") {
+	if !strings.Contains(css, "html,body{overflow-x:clip}") {
 		t.Fatal("theme.css does not stop the page from scrolling sideways")
 	}
 }

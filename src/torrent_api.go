@@ -243,6 +243,16 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		jsonOut(w, map[string]bool{"ok": true})
+	case "meta-clear":
+		// Clearing the cache makes every card look its title up again from scratch, which is the way out of a
+		// match that was cached wrongly or a failure that was cached while a source was down.
+		n, err := a.metaCacheClear()
+		if err != nil {
+			http.Error(w, "The metadata cache could not be cleared", 500)
+			return
+		}
+		sailLogC("META", "cache cleared: %d record(s) removed", n)
+		jsonOut(w, map[string]interface{}{"ok": true, "removed": n})
 	case "watch-window":
 		// The pre-player status window. The page asks for it before it starts preparing the video and closes
 		// it once the player is up; when no separate window can open the page uses its own inline card.
@@ -323,6 +333,9 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		} else {
 			cands, _, _, _ = metaSearch(r.Context(), metaProviders(keys, a.metaAdultOK()), q.Query, rel.Title, rel.Year, a.metaAdultOK())
 		}
+		// One row per title: the same series found at five providers is one entry with the providers under it,
+		// not five rows the user has to tell apart by provider name.
+		cands = mergeMetaCandidates(cands)
 		if cands == nil {
 			cands = []metaCandidate{}
 		}

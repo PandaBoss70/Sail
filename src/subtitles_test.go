@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 )
@@ -182,12 +181,11 @@ func TestSubtitleRouteServesAndRejects(t *testing.T) {
 	defer func() { subDLBase, subDLDownload = oldA, oldB }()
 	subDLBase, subDLDownload = srv.URL+"/dl", srv.URL
 	saveSubKeys(a.dir, subKeys{SubDL: "dlkey12345"})
-	p, n := a.autoSubtitle("0123456789abcdef0123456789abcdef01234567", "A.Movie.2019.1080p.mkv")
-	if n != 1 || p == "" {
-		t.Fatalf("auto: %q %d", p, n)
-	}
-	if b, _ := os.ReadFile(p); string(b) != "hello" {
-		t.Fatal("wrong file")
+	// The search lists the result and downloads nothing; the route the player picks a row through is what
+	// downloads it, and the second request is served from the cache without asking the provider again.
+	cands, note := a.subtitleCandidates("0123456789abcdef0123456789abcdef01234567", "A.Movie.2019.1080p.mkv")
+	if note != "" || len(cands) != 1 {
+		t.Fatalf("search: %d %q", len(cands), note)
 	}
 	w := httptest.NewRecorder()
 	a.torrentSubtitleHTTP(w, httptest.NewRequest("GET", "/x", nil), "subtitle-auto/0123456789abcdef0123456789abcdef01234567/0/sub")

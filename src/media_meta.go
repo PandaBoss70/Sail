@@ -56,14 +56,44 @@ type mediaMeta struct {
 
 type metaCandidate struct {
 	Source string `json:"source"`
-	ID     string `json:"id"`
-	Kind   string `json:"kind"`
-	Title  string `json:"title"`
-	Year   string `json:"year,omitempty"`
-	Date   string `json:"date,omitempty"`
-	Poster string `json:"poster,omitempty"`
-	Adult  bool   `json:"adult,omitempty"`
-	score  int
+	// Sources lists every provider that offered this same title, after the picker merged them. Source stays the
+	// provider whose record the pick uses.
+	Sources []string `json:"sources,omitempty"`
+	ID      string   `json:"id"`
+	Kind    string   `json:"kind"`
+	Title   string   `json:"title"`
+	Year    string   `json:"year,omitempty"`
+	Date    string   `json:"date,omitempty"`
+	Poster  string   `json:"poster,omitempty"`
+	Adult   bool     `json:"adult,omitempty"`
+	score   int
+}
+
+// mergeMetaCandidates folds the same title found at several providers into one row, so the picker shows the title
+// once with its providers listed under it instead of one row per provider. The first row wins, because it is the
+// best ranked, and its own provider is the one the pick fetches the record from.
+func mergeMetaCandidates(in []metaCandidate) []metaCandidate {
+	out := make([]metaCandidate, 0, len(in))
+	at := make(map[string]int, len(in))
+	for _, c := range in {
+		k := strings.ToLower(strings.TrimSpace(c.Title)) + "|" + strings.TrimSpace(c.Year) + "|" + strings.ToLower(strings.TrimSpace(c.Kind))
+		if i, ok := at[k]; ok {
+			if len(out[i].Sources) == 0 {
+				out[i].Sources = []string{out[i].Source}
+			}
+			dup := false
+			for _, have := range out[i].Sources {
+				dup = dup || have == c.Source
+			}
+			if !dup {
+				out[i].Sources = append(out[i].Sources, c.Source)
+			}
+			continue
+		}
+		at[k] = len(out)
+		out = append(out, c)
+	}
+	return out
 }
 
 // metaProvider is one metadata service. Search finds candidates; Meta fills the merged record for a
@@ -188,9 +218,9 @@ func metaTransport() *http.Transport {
 
 // metaSearchGrace is how long the search keeps waiting for the other sources once one of them has answered.
 // It is far below the per-source window, so the card appears with the sources that answered instead of
-// staying empty for the slowest one. With no answer yet there is nothing to show, so the search keeps
-// waiting for the per-source windows and a slow source still counts.
-const metaSearchGrace = 1500 * time.Millisecond
+// staying empty for the slowest one. When nothing that is this title has arrived by then, the search keeps
+// waiting for the rest: the source that has the right title is worth more than a fast wrong card.
+const metaSearchGrace = 6 * time.Second
 
 const metaUserAgent = "Sail/" + baseVersion
 
@@ -273,6 +303,9 @@ type metaCacheEntry struct {
 
 func metaCacheDir(stateDir string) string { return filepath.Join(stateDir, "meta-cache") }
 
+// metaFailRetry is how long a failed lookup is trusted before the sources are asked again.
+const metaFailRetry = 10 * time.Minute
+
 func metaCacheRead(stateDir, hash string) *metaCacheEntry {
 	b, err := os.ReadFile(filepath.Join(metaCacheDir(stateDir), hash+".json"))
 	if err != nil {
@@ -301,6 +334,33 @@ func metaCacheWrite(stateDir, hash string, e *metaCacheEntry) {
 	}
 }
 
+// metaCacheClear removes every cached lookup, so a title that was matched wrongly or never matched is looked
+// up again from scratch. Only Sail's own per-torrent records in the metadata cache folder are removed.
+func (a *App) metaCacheClear() (int, error) {
+	a.mu.Lock()
+	dir := a.dir
+	a.mu.Unlock()
+	d := metaCacheDir(dir)
+	entries, err := os.ReadDir(d)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	removed := 0
+	for _, en := range entries {
+		name := en.Name()
+		if en.IsDir() || !strings.HasSuffix(name, ".json") || !isTorrentHash(strings.TrimSuffix(name, ".json")) {
+			continue
+		}
+		if os.Remove(filepath.Join(d, name)) == nil {
+			removed++
+		}
+	}
+	return removed, nil
+}
+
 // metaLookupState keeps one lookup per torrent hash running at a time.
 var metaLookupState = struct {
 	sync.Mutex
@@ -319,10 +379,15 @@ func (a *App) metaLookup(hash, name string, adultOK bool) *metaCacheEntry {
 	if off {
 		return nil
 	}
-	if e := metaCacheRead(dir, hash); e != nil && (e.Meta != nil || e.Failed) && e.Adult == adultOK {
+	if e := metaCacheRead(dir, hash); e != nil && e.Adult == adultOK {
 		// A record looked up while mature results were off never asked the adult source, so it is
 		// stale once the setting changes; the same goes for turning the setting back off.
-		return e
+		// A failure is not a verdict for good: a source that was blocked, throttled or slow when the card
+		// first looked would otherwise leave this torrent blank for as long as it stays in the list. The
+		// manual search always worked because it never reads this record.
+		if e.Meta != nil || (e.Failed && time.Since(e.Updated) < metaFailRetry) {
+			return e
+		}
 	}
 	metaLookupState.Lock()
 	if metaLookupState.running[hash] {
@@ -344,13 +409,12 @@ func (a *App) metaLookup(hash, name string, adultOK bool) *metaCacheEntry {
 		rel := parseReleaseName(name)
 		cands, answered, _, unreachable, used := metaFind(ctx, keys, rel, name, adultOK)
 		if len(cands) == 0 {
-			if answered == 0 {
-				// Nothing answered at all. A slow or dropped connection is not a verdict on the title, so
-				// nothing is cached and the next look asks again instead of showing a dead card.
-				sailLogC("META", "lookup %q: no source answered (unreachable=%v), nothing cached", name, unreachable)
-				return
-			}
+			// The reason tells the card whether nothing answered or nothing matched, so a dead connection is
+			// never shown as "no source knows this title". The record is kept for metaFailRetry and then looked
+			// up again, so a connection that was down is not a verdict on the title for good.
 			e.Failed = true
+			e.Reason = metaFailReason(0, answered, nil)
+			sailLogC("META", "lookup %q: no match (answered=%d, unreachable=%v, reason=%q)", name, answered, unreachable, e.Reason)
 			metaCacheWrite(dir, hash, e)
 			return
 		}
@@ -358,6 +422,7 @@ func (a *App) metaLookup(hash, name string, adultOK bool) *metaCacheEntry {
 		m, err := metaFetch(ctx, metaProviders(keys, adultOK), cands[0], adultOK)
 		if err != nil {
 			e.Failed = true
+			e.Reason = metaFailReason(1, answered, err)
 			metaCacheWrite(dir, hash, e)
 			return
 		}
@@ -470,6 +535,7 @@ func metaSearch(ctx context.Context, providers []metaProvider, raw, title string
 	allDone := make(chan struct{})
 	go func() { wg.Wait(); close(allDone) }()
 	var grace <-chan time.Time
+	graceRan := false // the grace ran out once; from here the search waits for every source
 waiting:
 	for {
 		select {
@@ -478,12 +544,21 @@ waiting:
 		case <-ctx.Done():
 			break waiting
 		case <-firstAnswer:
-			if grace == nil {
+			if grace == nil && !graceRan {
 				grace = time.After(metaSearchGrace)
 				sailLogC("META", "search for %q: a source answered, the others get %d ms more", title, metaSearchGrace.Milliseconds())
 			}
 		case <-grace:
-			break waiting
+			mu.Lock()
+			right := metaHaveMatch(out, title, year, adultOK)
+			mu.Unlock()
+			if right {
+				break waiting
+			}
+			// Nothing that is this title has arrived yet. A slower source may still have it, and a card that
+			// names the wrong film is worse than one that waited: the search waits for the rest of the sources.
+			graceRan, grace = true, nil
+			sailLogC("META", "search for %q: nothing matched yet when the grace ran out, waiting for the slower sources", title)
 		}
 	}
 	mu.Lock()
@@ -512,6 +587,25 @@ waiting:
 		scored = scored[:12]
 	}
 	return scored, got, len(providers), got == 0 && wasUnreachable
+}
+
+// metaGoodScore is the score from which a candidate is the title that was asked for: the same title, or a
+// title that starts with it or holds it at the start of a word. Below it a candidate only shares words with
+// the search, which is not enough to stop waiting for a source that may have the real one.
+const metaGoodScore = 70
+
+// metaHaveMatch reports whether one of the candidates is the title that was asked for. It decides whether a
+// search stops at the grace or keeps waiting for the slower sources.
+func metaHaveMatch(cs []metaCandidate, title string, year int, adultOK bool) bool {
+	for _, c := range cs {
+		if c.Adult && !adultOK {
+			continue
+		}
+		if titleScore(title, year, c) >= metaGoodScore {
+			return true
+		}
+	}
+	return false
 }
 
 // metaFetch fills the merged record for one picked candidate: full meta from its own provider, then
@@ -571,6 +665,23 @@ func mergeMeta(m *mediaMeta) {
 
 // episodeFor maps a video file name to its episode in the merged record, by SxxEyy in the name.
 func (m *mediaMeta) episodeFor(fileName string) *metaEpisode {
+	// The hover card labels the file with episodeMarker, so the metadata is looked up with that same reading:
+	// two parsers that disagree about a name is how one card came to show episode 5's file beside episode 2's
+	// title and label. A name with no season in it ("Show.E05.mkv") matches on the episode number alone.
+	if season, ep, ok := episodeMarker(fileName); ok {
+		for i := range m.Episodes {
+			if m.Episodes[i].Season == season && m.Episodes[i].Episode == ep {
+				return &m.Episodes[i]
+			}
+		}
+		if !reSeasonEpisode.MatchString(fileName) {
+			for i := range m.Episodes {
+				if m.Episodes[i].Episode == ep {
+					return &m.Episodes[i]
+				}
+			}
+		}
+	}
 	r := parseReleaseName(fileName)
 	if r.Season == 0 && r.Episode == 0 {
 		return nil
@@ -600,24 +711,38 @@ func (a *App) metaPick(hash, name string, c metaCandidate, adultOK bool) (*media
 }
 
 // metaEpisodeFields reads the cached metadata for a torrent and maps one of its video file names to
-// the episode it is, for the player's hover cards. Empty strings when nothing is resolved yet.
-func (a *App) metaEpisodeFields(hash, fileName string) (title, plot string) {
+// the episode it is, for the player's hover cards. Empty strings when nothing is resolved yet. The label is
+// the episode the metadata itself describes, so a caller can tell whether it belongs to the file it asked
+// about.
+func (a *App) metaEpisodeFields(hash, fileName string) (title, plot, label string) {
 	a.mu.Lock()
 	off := a.state.NoMetaLookup
 	dir := a.dir
 	a.mu.Unlock()
 	if off {
-		return "", ""
+		return "", "", ""
 	}
 	e := metaCacheRead(dir, hash)
 	if e == nil || e.Meta == nil {
-		return "", ""
+		return "", "", ""
 	}
 	ep := e.Meta.episodeFor(fileName)
 	if ep == nil {
+		return "", "", ""
+	}
+	return ep.Name, ep.Overview, fmt.Sprintf("S%02dE%02d", ep.Season, ep.Episode)
+}
+
+// cardMeta is the metadata one hover card may show. The card describes one episode and the file is what it
+// describes, so metadata that turns out to be a different episode than the file's own marker is dropped
+// instead of being drawn beside that file's name: a card that says two episode numbers at once is worse than
+// one with no title at all.
+func (a *App) cardMeta(hash, name, ep string) (title, plot string) {
+	title, plot, label := a.metaEpisodeFields(hash, name)
+	if label != "" && ep != "" && label != ep {
 		return "", ""
 	}
-	return ep.Name, ep.Overview
+	return title, plot
 }
 
 // metaAdultOK reports whether searches may include adult-tagged results. It is the single gate every
@@ -645,7 +770,9 @@ func metaFind(ctx context.Context, keys metaKeys, rel releaseName, raw string, a
 			return cs, answered, asked, unreachable, used
 		}
 	}
-	cands, answered, asked, unreachable := metaSearch(ctx, metaProviders(keys, false), raw, rel.Title, rel.Year, adultOK)
+	// The same provider set the search box uses. It used to be built with adult results off, so an adult
+	// name with no site or date in it never reached the adult source here while the search box found it.
+	cands, answered, asked, unreachable := metaSearch(ctx, metaProviders(keys, adultOK), raw, rel.Title, rel.Year, adultOK)
 	return cands, answered, asked, unreachable, rel.Title
 }
 

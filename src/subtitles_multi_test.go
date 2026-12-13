@@ -8,9 +8,10 @@ import (
 	"testing"
 )
 
-func TestAutoSubtitlesSeveralLanguagesAndResults(t *testing.T) {
+func TestSubtitleSearchSeveralLanguagesListsAll(t *testing.T) {
 	a := testApp(t)
 	mode := "ok"
+	downloads := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/dl/subtitles" {
 			switch mode {
@@ -29,6 +30,7 @@ func TestAutoSubtitlesSeveralLanguagesAndResults(t *testing.T) {
 			w.Write([]byte(`{"status":true,"subtitles":[` + strings.Join(items, ",") + `]}`))
 			return
 		}
+		downloads++
 		w.Write(zipOf(t, map[string]string{"m.srt": "hello"}))
 	}))
 	defer srv.Close()
@@ -40,35 +42,38 @@ func TestAutoSubtitlesSeveralLanguagesAndResults(t *testing.T) {
 	a.state.TorrentCfg.SubLang, a.state.TorrentCfg.SubLang2, a.state.TorrentCfg.SubLang3 = "ar", "en", "fr"
 	a.mu.Unlock()
 	hash := "0123456789abcdef0123456789abcdef01234567"
-	subs, n, note := a.autoSubtitles(hash, "A.Movie.2019.1080p.mkv")
-	if note != "" || n != 12 || len(subs) != 6 {
-		t.Fatalf("subs %d total %d note %q", len(subs), n, note)
+	cands, note := a.subtitleCandidates(hash, "A.Movie.2019.1080p.mkv")
+	if note != "" || len(cands) != 12 {
+		t.Fatalf("candidates %d note %q", len(cands), note)
 	}
 	got := []string{}
-	for _, s := range subs {
-		got = append(got, s.Lang+"/"+s.Service)
+	for _, c := range cands {
+		got = append(got, c.Lang+"/"+c.Service)
 	}
-	if strings.Join(got, ",") != "ar/subdl,ar/subdl,en/subdl,en/subdl,fr/subdl,fr/subdl" {
+	if strings.Join(got, ",") != "ar/subdl,ar/subdl,ar/subdl,ar/subdl,en/subdl,en/subdl,en/subdl,en/subdl,fr/subdl,fr/subdl,fr/subdl,fr/subdl" {
 		t.Fatal(got)
 	}
+	if downloads != 0 {
+		t.Fatalf("the search downloaded %d file(s); it must download none", downloads)
+	}
 	if s := getSubSession(hash); s == nil || len(s.Cands) != 12 {
-		t.Fatal("session should keep every result for the U key and the T menu")
+		t.Fatal("session should keep every result for the panel")
 	}
 	mode = "none"
-	if _, n, note := a.autoSubtitles(hash, "A.Movie.2019.1080p.mkv"); n != 0 || note != "none" {
-		t.Fatal(n, note)
+	if _, note := a.subtitleCandidates(hash, "A.Movie.2019.1080p.mkv"); note != "none" {
+		t.Fatal(note)
 	}
 	mode = "error"
-	if _, n, note := a.autoSubtitles(hash, "A.Movie.2019.1080p.mkv"); n != 0 || note != "error" {
-		t.Fatal(n, note)
+	if _, note := a.subtitleCandidates(hash, "A.Movie.2019.1080p.mkv"); note != "error" {
+		t.Fatal(note)
 	}
 	// Duplicate and invalid extra languages are ignored.
 	mode = "ok"
 	a.mu.Lock()
 	a.state.TorrentCfg.SubLang2, a.state.TorrentCfg.SubLang3 = "ar", "zz"
 	a.mu.Unlock()
-	if subs, _, _ := a.autoSubtitles(hash, "A.Movie.2019.1080p.mkv"); len(subs) != 2 {
-		t.Fatal("duplicate/invalid language searched", len(subs))
+	if c, _ := a.subtitleCandidates(hash, "A.Movie.2019.1080p.mkv"); len(c) != 4 {
+		t.Fatal("duplicate/invalid language searched", len(c))
 	}
 }
 

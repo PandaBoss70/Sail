@@ -67,6 +67,10 @@ local mp_options = require 'mp.options'
 local opts = { next = "", hasnext = "no", prev = "", hasprev = "no", sub = "", subk = "0", subnote = "", subfile = "" }
 mp_options.read_options(opts, "sail")
 
+-- mp.utils is a module: it is nil until it is required, and this script reads Sail's files through it.
+local utils = nil
+pcall(function() utils = require 'mp.utils' end)
+
 -- A skip is one immediate step of the amount asked for. It used to add presses up and seek once after a pause of
 -- 0.6 s, which meant one press could look like nothing had happened and the text on screen was mpv's own; now the
 -- seek happens at once and the skin draws the flash for it.
@@ -101,8 +105,20 @@ end)
 -- Subtitles from the web: U asks Sail for the next subtitle it found for this video (Sail uses the keys from Settings).
 local subk = tonumber(opts.subk) or 0
 local subbusy = false
-local function try_sub(k, wrapped)
-  mp.command_native_async({ name = "sub-add", url = opts.sub .. "/" .. tostring(k) .. "/sub", flags = "select", title = "Online " .. tostring(k + 1) }, function(ok, res, err)
+-- One subtitle on screen at a time: every external subtitle Sail added is removed before another is added, so a
+-- repeat add can never leave two sets of cues stacked on top of each other.
+local function drop_external_subs()
+  local tl = mp.get_property_native("track-list") or {}
+  for _, t in ipairs(tl) do
+    if t.type == "sub" and t.external then mp.commandv("sub-remove", tostring(t.id)) end
+  end
+end
+local function try_sub(k, wrapped, title)
+  -- The row the user picked carries the subtitle's real name; Sail downloads that file now, and the track is
+  -- titled with the same name the panel showed.
+  if not title or title == "" then title = "Online " .. tostring(k + 1) end
+  drop_external_subs()
+  mp.command_native_async({ name = "sub-add", url = opts.sub .. "/" .. tostring(k) .. "/sub", flags = "select", title = title }, function(ok, res, err)
     subbusy = false
     if ok then
       subk = k + 1
@@ -232,7 +248,10 @@ mp.register_script_message("sail-tracks", function()
   menu_draw()
 end)
 
--- Online subtitles Sail already downloaded are added here so each one has a readable title (language and service).
+-- Online subtitles Sail already downloaded are listed here so each one has a readable title (language and
+-- service). This block used to be pasted four times, so one file was added four times over: four copies of the
+-- same cues, and more than one of them could end up drawn at once. It is one handler now, and it never selects a
+-- track by itself: a subtitle is applied only when the user picks it.
 local function sail_dir()
   local conf = mp.get_property("input-conf") or ""
   return conf:match("^(.*)[/\\][^/\\]*$")
@@ -240,12 +259,7 @@ end
 local function lang_title(code)
   return langnames[(code or ""):lower()] or (code ~= "" and code or "Unknown language")
 end
--- Come to the front: on top for a moment, then back to normal so it does not stay over other windows.
-mp.set_property_bool("ontop", true)
-mp.add_timeout(2.5, function() mp.set_property_bool("ontop", false) end)
--- Come to the front: on top for a moment, then back to normal so it does not stay over other windows.
-mp.set_property_bool("ontop", true)
-mp.add_timeout(2.5, function() mp.set_property_bool("ontop", false) end)
+
 -- Come to the front: on top for a moment, then back to normal so it does not stay over other windows.
 mp.set_property_bool("ontop", true)
 mp.add_timeout(2.5, function() mp.set_property_bool("ontop", false) end)
@@ -255,14 +269,11 @@ local function load_downloaded_subs()
   if not d then return end
   local f = io.open(d .. "/sail-subs.txt", "r")
   if not f then return end
-  local first = true
-  for _, k in pairs(subs_seen) do if k then first = false end end
   for line in f:lines() do
     local path, lang, svc = line:match("^A\t([^\t]*)\t([^\t]*)\t(.*)$")
     if path and not subs_seen[path] then
       subs_seen[path] = true
-      mp.commandv("sub-add", path, first and "select" or "auto", "Online - " .. lang_title(lang) .. " (" .. svc .. ")", lang)
-      first = false
+      mp.commandv("sub-add", path, "auto", "Online - " .. lang_title(lang) .. " (" .. svc .. ")", lang)
     end
   end
   f:close()
@@ -271,92 +282,8 @@ mp.register_event("file-loaded", function()
   subs_seen = {}
   load_downloaded_subs()
 end)
--- Sail's subtitle search finishes after the player opens; new downloaded files land in sail-subs.txt.
+-- Sail's subtitle search finishes after the player opens; new files land in sail-subs.txt.
 mp.add_periodic_timer(2, load_downloaded_subs)
-
--- Online subtitles Sail already downloaded are added here so each one has a readable title (language and service).
-local function sail_dir()
-  local conf = mp.get_property("input-conf") or ""
-  return conf:match("^(.*)[/\\][^/\\]*$")
-end
-local function lang_title(code)
-  return langnames[(code or ""):lower()] or (code ~= "" and code or "Unknown language")
-end
--- Come to the front: on top for a moment, then back to normal so it does not stay over other windows.
-mp.set_property_bool("ontop", true)
-mp.add_timeout(2.5, function() mp.set_property_bool("ontop", false) end)
-local subs_seen = {}
-local function load_downloaded_subs()
-  local d = sail_dir()
-  if not d then return end
-  local f = io.open(d .. "/sail-subs.txt", "r")
-  if not f then return end
-  local first = true
-  for _, k in pairs(subs_seen) do if k then first = false end end
-  for line in f:lines() do
-    local path, lang, svc = line:match("^A\t([^\t]*)\t([^\t]*)\t(.*)$")
-    if path and not subs_seen[path] then
-      subs_seen[path] = true
-      mp.commandv("sub-add", path, first and "select" or "auto", "Online - " .. lang_title(lang) .. " (" .. svc .. ")", lang)
-      first = false
-    end
-  end
-  f:close()
-end
-mp.register_event("file-loaded", function()
-  subs_seen = {}
-  load_downloaded_subs()
-end)
--- Sail's subtitle search finishes after the player opens; new downloaded files land in sail-subs.txt.
-mp.add_periodic_timer(2, load_downloaded_subs)
-
--- Online subtitles Sail already downloaded are added here so each one has a readable title (language and service).
-local function sail_dir()
-  local conf = mp.get_property("input-conf") or ""
-  return conf:match("^(.*)[/\\][^/\\]*$")
-end
-local function lang_title(code)
-  return langnames[(code or ""):lower()] or (code ~= "" and code or "Unknown language")
-end
-mp.register_event("file-loaded", function()
-  local d = sail_dir()
-  if not d then return end
-  local f = io.open(d .. "/sail-subs.txt", "r")
-  if not f then return end
-  local first = true
-  for line in f:lines() do
-    local path, lang, svc = line:match("^A\t([^\t]*)\t([^\t]*)\t(.*)$")
-    if path then
-      mp.commandv("sub-add", path, first and "select" or "auto", "Online - " .. lang_title(lang) .. " (" .. svc .. ")", lang)
-      first = false
-    end
-  end
-  f:close()
-end)
-
--- Online subtitles Sail already downloaded are added here so each one has a readable title (language and service).
-local function sail_dir()
-  local conf = mp.get_property("input-conf") or ""
-  return conf:match("^(.*)[/\\][^/\\]*$")
-end
-local function lang_title(code)
-  return langnames[(code or ""):lower()] or (code ~= "" and code or "Unknown language")
-end
-mp.register_event("file-loaded", function()
-  local d = sail_dir()
-  if not d then return end
-  local f = io.open(d .. "/sail-subs.txt", "r")
-  if not f then return end
-  local first = true
-  for line in f:lines() do
-    local path, lang, svc = line:match("^A\t([^\t]*)\t([^\t]*)\t(.*)$")
-    if path then
-      mp.commandv("sub-add", path, first and "select" or "auto", "Online - " .. lang_title(lang) .. " (" .. svc .. ")", lang)
-      first = false
-    end
-  end
-  f:close()
-end)
 
 -- If the automatic online search failed or found nothing, say so once when the video starts.
 local notes = {
@@ -716,19 +643,37 @@ end)
 -- Next episode: Sail picks the next video file of the same torrent and serves it at the address it gave us.
 -- Position and track memory across episodes: mpv reports the address it asked for, not the redirect target,
 -- so the current video's own stream address (from sail-pn.json, rewritten by Sail on every hop) is the key.
-local ep_mem, ep_cur = {}, ""
+local ep_mem, ep_cur, ep_next, ep_prev = {}, "", "", ""
 local function read_pn_cur()
   local dir = mp.get_script_directory and mp.get_script_directory() or nil
-  if not dir then return end
-  local raw = mp.utils.read_file(dir .. "/sail-pn.json")
-  local t = raw and mp.utils.parse_json(raw) or nil
-  if type(t) == "table" and type(t.cur_url) == "string" then ep_cur = t.cur_url end
+  if not dir or not utils then return end
+  local raw = utils.read_file(dir .. "/sail-pn.json")
+  local t = nil
+  if raw and utils.parse_json then
+    local ok, v = pcall(utils.parse_json, raw)
+    if ok then t = v end
+  end
+  if type(t) == "table" then
+    if type(t.cur_url) == "string" then ep_cur = t.cur_url end
+    if type(t.next_url) == "string" then ep_next = t.next_url end
+    if type(t.prev_url) == "string" then ep_prev = t.prev_url end
+  end
 end
 read_pn_cur()
+-- A remembered position belongs to one file and is only ever restored on that file. The key is the address the
+-- player is on, which the arrows now always make that file's own address. It used to fall back to the address in
+-- sail-pn.json, which is rewritten as the hop happens: read a moment early it still named the episode before, so
+-- that episode's position (592 MB in) was restored into the new one and the new episode opened near its end,
+-- which looks exactly like "the arrow stayed on the same episode".
 local function ep_key()
-  local p = mp.get_property("path", "")
-  if (p == opts.next or p == opts.prev) and ep_cur ~= "" then return ep_cur end
-  return p
+  return mp.get_property("path", "")
+end
+-- A position is restored only when Sail's own record of the playing file agrees it is this file, so a rewrite
+-- that lands late can never hand one episode's position to another.
+local function ep_key_ok(k)
+  if k == "" then return false end
+  if ep_cur == "" then return true end
+  return ep_cur == k
 end
 local function save_here()
   local k = ep_key()
@@ -737,25 +682,41 @@ local function save_here()
 end
 mp.register_event("file-loaded", function()
   read_pn_cur()
-  local m = ep_mem[ep_key()]
+  local k = ep_key()
+  if not ep_key_ok(k) then return end
+  local m = ep_mem[k]
   if not m then return end
-  if m.pos and m.pos > 2 then mp.set_property_number("time-pos", m.pos) end
+  -- A remembered position belongs to the file it was saved on. It is only restored when it is inside this file:
+  -- a position carried over from the episode before (592 MB into a file that is shorter than that) makes the
+  -- player ask for a range that does not exist, and the stream answers 416 "invalid range: failed to overlap".
+  local dur = mp.get_property_number("duration", 0) or 0
+  if m.pos and m.pos > 2 and (dur <= 0 or m.pos < dur - 5) then mp.set_property_number("time-pos", m.pos) end
   if m.sid then mp.set_property("sid", m.sid) end
   if m.aid then mp.set_property("aid", m.aid) end
 end)
 mp.register_script_message("sail-next", function()
-  if opts.hasnext ~= "yes" or opts.next == "" then
+  -- The neighbour is the one Sail wrote down last, not the one this launch started with: after a hop the launch
+  -- options still name the episode before, so a second click would reload the episode already on screen.
+  read_pn_cur()
+  local url = (ep_next ~= "") and ep_next or opts.next
+  if url == "" then
     mp.osd_message("This is the last video in the torrent", 2)
     return
   end
   save_here()
+  -- The next episode starts at its own beginning: the position just saved belongs to the episode being left, and
+  -- nothing about it may follow the arrow. A file that is opened again later keeps its own place, which is why the
+  -- memory is per file rather than cleared altogether.
+  ep_mem[url] = nil
   mp.osd_message("Next episode...", 2)
-  mp.commandv("loadfile", opts.next, "replace")
+  mp.commandv("loadfile", url, "replace")
 end)
 -- The skin's subtitle panel asks for a track here: an online result (net), a subtitle file from the torrent
 -- (tor) or an embedded track (emb).
-mp.register_script_message("sail-sub-pick", function(kind, id)
+mp.register_script_message("sail-sub-pick", function(kind, id, name)
+  name = name or ""
   if kind == "emb" then
+    drop_external_subs()
     mp.set_property_number("sid", tonumber(id) or -1)
   elseif kind == "net" then
     if opts.sub == "" then return end
@@ -763,22 +724,27 @@ mp.register_script_message("sail-sub-pick", function(kind, id)
     if not k then return end
     subbusy = true
     mp.osd_message("Loading subtitle...", 10)
-    try_sub(k, true)
+    try_sub(k, true, name)
   elseif kind == "tor" then
     if opts.subfile == "" then return end
-    mp.command_native_async({ name = "sub-add", url = opts.subfile .. "/" .. id, flags = "select", title = id }, function(ok)
+    drop_external_subs()
+    local title = name ~= "" and name or id
+    mp.command_native_async({ name = "sub-add", url = opts.subfile .. "/" .. id, flags = "select", title = title }, function(ok)
       if not ok then mp.osd_message("That subtitle file could not be read from the torrent", 3) end
     end)
   end
 end)
 mp.register_script_message("sail-prev", function()
-  if opts.hasprev ~= "yes" or opts.prev == "" then
+  read_pn_cur()
+  local url = (ep_prev ~= "") and ep_prev or opts.prev
+  if url == "" then
     mp.osd_message("This is the first video in the torrent", 2)
     return
   end
   save_here()
+  ep_mem[url] = nil
   mp.osd_message("Previous episode...", 2)
-  mp.commandv("loadfile", opts.prev, "replace")
+  mp.commandv("loadfile", url, "replace")
 end)
 `
 
@@ -812,10 +778,12 @@ func pnJSON(x playerExtra, curDirect, prevDirect, nextDirect string) map[string]
 		"prev_thumb": x.PrevThumb,
 		"next_thumb": x.NextThumb,
 		// the episode each card stands for, so the card names it and tells what it is about
-		"prev_ep":   x.PrevEp,
-		"next_ep":   x.NextEp,
-		"prev_plot": x.PrevPlot,
-		"next_plot": x.NextPlot,
+		"prev_ep":    x.PrevEp,
+		"next_ep":    x.NextEp,
+		"prev_title": x.PrevTitle,
+		"next_title": x.NextTitle,
+		"prev_plot":  x.PrevPlot,
+		"next_plot":  x.NextPlot,
 		// the title's own artwork, drawn behind the spinner while the video has no frame yet
 		"art_bg":   x.ArtBG,
 		"art_logo": x.ArtLogo,
@@ -870,6 +838,15 @@ type mpvSubOnline struct {
 // may contain characters script options cannot carry.
 func writeMpvSubsFile(dir string, langs []string, files []mpvSubFile, online map[string][]mpvSubOnline) error {
 	return writeMpvSubsFileNote(dir, langs, files, online, "")
+}
+
+// writeSubPanelNow puts the panel's language rows and the torrent's own subtitle files in front of the player
+// before the player starts and before any provider is asked, so the rows are on screen from the first frame
+// instead of after the online search finishes. The search writes the same file again when it is done, which is
+// where the online results come from; a playback that never searches (a subtitle file already chosen) keeps the
+// rows from this write.
+func writeSubPanelNow(dir string, langs []string, files []mpvSubFile) error {
+	return writeMpvSubsFile(dir, langs, files, nil)
 }
 
 // writeMpvSubsFileNote is writeMpvSubsFile with the search note ("none"/"error") the panel shows, and it
@@ -943,6 +920,8 @@ type playerExtra struct {
 	NextThumb  string                    // frame file the Next hover card shows, "" = placeholder
 	PrevEp     string                    // season/episode mark the Previous card shows ("S01E02"), "" = none
 	NextEp     string                    // season/episode mark the Next card shows
+	PrevTitle  string                    // the previous episode's own name, "" = the card shows the file name only
+	NextTitle  string                    // the next episode's own name
 	PrevPlot   string                    // the previous episode's own summary, "" = none
 	NextPlot   string                    // the next episode's own summary, "" = none
 	ArtBG      string                    // raw-pixel backdrop the loading screen draws, "" = none
@@ -954,14 +933,14 @@ type playerExtra struct {
 	SubURL     string                    // address the U key asks for online subtitles, "" = none
 	SubStart   int                       // number of the first online subtitle the U key should try
 	AutoSubs   []autoSub                 // downloaded online subtitles, added with readable titles by the player script
-	SubNote    string                    // "none" or "error": shown when the player starts, so a failed search is not silent
+	SubNote    string                    // the panel's search note: "searching" at launch, then "none", "unreachable" or "error"
 	SubBase    string                    // address that serves a subtitle file stored inside the torrent, "" = none
 	SubLangs   []string                  // the user's subtitle languages, as the panel lists them
 	SubFiles   []mpvSubFile              // subtitle files inside the torrent
 	SubOnline  map[string][]mpvSubOnline // online results, grouped by language
 	SubCands   []subCand                 // online subtitles found for this video, listed in the T menu
 	Style      []string
-	Hash       string                    // torrent this player belongs to, so its playback can close that torrent's card
+	Hash       string // torrent this player belongs to, so its playback can close that torrent's card
 }
 
 // mpvPlayerArgs builds the player's command line. The Sail skin replaces mpv's default on-screen controller;
@@ -995,7 +974,7 @@ func mpvPlayerArgs(url, title, inputConf, script, skin string, x playerExtra) []
 		if prev != "" {
 			hasPrev = "yes"
 		}
-		args = append(args, "--script-opts=sail-hasnext="+has+",sail-next="+next+",sail-hasprev="+hasPrev+",sail-prev="+prev+",sail-sub="+x.SubURL+",sail-subk="+strconv.Itoa(x.SubStart)+",sail-subnote="+x.SubNote+",sail-subfile="+x.SubBase+",sail-dir="+filepath.Dir(skin))
+		args = append(args, "--script-opts=sail-hasnext="+has+",sail-next="+next+",sail-hasprev="+hasPrev+",sail-prev="+prev+",sail-sub="+x.SubURL+",sail-subk="+strconv.Itoa(x.SubStart)+",sail-subnote="+x.SubNote+",sail-subfile="+x.SubBase+",sail-dir="+filepath.Dir(skin)+",sail-langs="+strings.Join(x.SubLangs, "|"))
 	}
 	args = append(args, x.Style...)
 	if x.SubFile != "" {

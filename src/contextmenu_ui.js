@@ -50,6 +50,33 @@
         box.append(hr);
         continue;
       }
+      if (it.checked !== undefined) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.setAttribute('role', 'menuitemcheckbox');
+        row.setAttribute('aria-checked', it.checked ? 'true' : 'false');
+        row.className = 'check';
+        const tick = document.createElement('input');
+        tick.type = 'checkbox';
+        tick.checked = !!it.checked;
+        tick.tabIndex = -1;
+        tick.style.pointerEvents = 'none';
+        const label = document.createElement('span');
+        label.textContent = it.label;
+        row.append(tick, label);
+        box.append(row);
+        if (it.disabled) { row.disabled = true; tick.disabled = true }
+        row.onclick = e => {
+          e.stopPropagation();
+          if (row.disabled) return;
+          tick.checked = !tick.checked;
+          row.setAttribute('aria-checked', tick.checked ? 'true' : 'false');
+          if (!it.run) return;
+          try { const r = it.run(tick.checked); if (r && r.catch) r.catch(err => toast(SailLocale.errorText(err.message || String(err)), true)) }
+          catch (err) { toast(SailLocale.errorText(err.message || String(err)), true) }
+        };
+        continue;
+      }
       const b = document.createElement('button');
       b.type = 'button';
       b.setAttribute('role', 'menuitem');

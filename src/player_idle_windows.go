@@ -13,6 +13,8 @@ import (
 // independent way of deciding it: Sail watches the real cursor itself and tells the player over mpv's own command
 // pipe, so the hide does not depend on anything the player reports about the mouse.
 
+func init() { playerCommandFn = playerCommand }
+
 func startPlayerIdleWatch(done <-chan struct{}, idle time.Duration) {
 	go func() {
 		user := syscall.NewLazyDLL("user32.dll")

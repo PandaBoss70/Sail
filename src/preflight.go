@@ -246,6 +246,14 @@ func (a *App) decideDownloadQueueEffect(w http.ResponseWriter, id, action, folde
 			fail(errors.New("Dynamic destination is bound. Use dynamic publication retarget controls"))
 			return
 		}
+		// An entry that is still writing there keeps its data: Overwrite removes what is at the destination, and
+		// that would be another download's partial file.
+		for _, other := range a.state.Jobs {
+			if other.ID != j.ID && other.Running && a.jobReservesDestination(other, dest) {
+				fail(errors.New("Another entry is downloading to that destination. Choose another filename"))
+				return
+			}
+		}
 		replaceDest := false
 		if info, e := os.Stat(dest); e == nil {
 			if !a.overwriteOnce || !info.Mode().IsRegular() {
@@ -257,11 +265,25 @@ func (a *App) decideDownloadQueueEffect(w http.ResponseWriter, id, action, folde
 			fail(e)
 			return
 		}
+		// Another entry may hold this destination. With no choice the review window refuses it; with Overwrite the
+		// entry that has not started yet is cancelled so this one can take the name.
+		var replaced *Job
+		var oldReplaced Job
 		for _, other := range a.state.Jobs {
-			if other.ID != j.ID && a.jobReservesDestination(other, dest) {
+			if other.ID == j.ID || !a.jobReservesDestination(other, dest) {
+				continue
+			}
+			if !a.overwriteOnce {
 				fail(errors.New("Another entry uses that destination. Choose another filename"))
 				return
 			}
+			if other.Status == "complete" || other.Status == "seeding" || other.Status == "finalizing" || other.Status == "checking" || other.Status == "incomplete" || other.Status == "stalled" {
+				fail(errors.New("Another entry is still working on that destination. Choose another filename"))
+				return
+			}
+			replaced = other
+			oldReplaced = *other
+			break
 		}
 		if action == "schedule" && at <= time.Now().Unix() {
 			fail(errors.New("Choose a future date and time"))
@@ -280,6 +302,15 @@ func (a *App) decideDownloadQueueEffect(w http.ResponseWriter, id, action, folde
 		}
 		rollbackCLI := a.stateRollback()
 		old := *j
+		if replaced != nil {
+			// The user chose Overwrite: the earlier entry gives up the destination instead of writing over this one.
+			replaced.Status = "canceled"
+			replaced.Decision = "cancel"
+			replaced.Error = "Replaced by another entry with the same destination."
+			replaced.RetryAt = 0
+			replaced.RetryCount = 0
+			replaced.BatchReleaseScheduled = false
+		}
 		category := a.categoryByID(categoryID)
 		oldCategoryFolder := ""
 		if category != nil {
@@ -336,6 +367,9 @@ func (a *App) decideDownloadQueueEffect(w http.ResponseWriter, id, action, folde
 		a.rememberManualURL(j)
 		if e := a.save(); e != nil {
 			*j = old
+			if replaced != nil {
+				*replaced = oldReplaced
+			}
 			a.state.ManualURLHistory = oldHistory
 			if category != nil {
 				category.Folder = oldCategoryFolder

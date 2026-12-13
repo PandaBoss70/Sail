@@ -9,9 +9,11 @@ import (
 	"testing"
 )
 
-// Fifteen results come back for each language: two per language are loaded, ten per language are listed.
-func TestAutoSubtitlesListEveryResult(t *testing.T) {
+// Fifteen results come back for each language: every one is listed and none is downloaded. The panel shows the
+// rows; a file is fetched only when the user picks one.
+func TestSubtitleSearchListsEveryResultWithoutDownloading(t *testing.T) {
 	a := testApp(t)
+	downloads := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/dl/subtitles" {
 			l := r.URL.Query().Get("languages")
@@ -22,6 +24,7 @@ func TestAutoSubtitlesListEveryResult(t *testing.T) {
 			w.Write([]byte(`{"status":true,"subtitles":[` + strings.Join(items, ",") + `]}`))
 			return
 		}
+		downloads++
 		w.Write(zipOf(t, map[string]string{"m.srt": "hello"}))
 	}))
 	defer srv.Close()
@@ -33,19 +36,21 @@ func TestAutoSubtitlesListEveryResult(t *testing.T) {
 	a.state.TorrentCfg.SubLang, a.state.TorrentCfg.SubLang2, a.state.TorrentCfg.SubLang3 = "ar", "en", "fr"
 	a.mu.Unlock()
 	hash := "1123456789abcdef0123456789abcdef01234567"
-	subs, n, note := a.autoSubtitles(hash, "A.Movie.2019.1080p.mkv")
-	if note != "" || n != 45 || len(subs) != 6 {
-		t.Fatalf("subs %d total %d note %q", len(subs), n, note)
+	cands, note := a.subtitleCandidates(hash, "A.Movie.2019.1080p.mkv")
+	if note != "" || len(cands) != 45 {
+		t.Fatalf("candidates %d note %q", len(cands), note)
+	}
+	if downloads != 0 {
+		t.Fatalf("the search downloaded %d file(s); it must download none", downloads)
 	}
 	s := getSubSession(hash)
 	if s == nil || len(s.Cands) != 45 {
 		t.Fatal("session should list every result")
 	}
 	dir := t.TempDir()
-	writeMpvSubList(dir, s.Cands, subs)
+	writeMpvSubList(dir, s.Cands, nil)
 	raw, _ := os.ReadFile(dir + "/sail-subs.txt")
-	b := string(raw)
-	if lines := strings.Count(b, "\n"); lines != 6+39 {
+	if lines := strings.Count(string(raw), "\n"); lines != 45 {
 		t.Fatalf("list lines %d", lines)
 	}
 }

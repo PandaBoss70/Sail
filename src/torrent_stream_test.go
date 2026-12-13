@@ -101,7 +101,7 @@ func TestStreamOnlyDeletesData(t *testing.T) {
 	if l := e.List(); len(l) != 1 || l[0].Stream != "temp" || l[0].StreamClosed {
 		t.Fatalf("list before close: %+v", l)
 	}
-	e.StreamReleased(hash)
+	e.StreamReleased(hash, true)
 	if l := e.List(); !l[0].StreamClosed {
 		t.Fatal("closed player must ask Keep or Delete")
 	}
@@ -134,7 +134,7 @@ func TestStreamOnlyKeep(t *testing.T) {
 		t.Fatal("stream timed out")
 	}
 	rd.Close()
-	e.StreamReleased(hash)
+	e.StreamReleased(hash, true)
 	keep := t.TempDir()
 	if err := e.StreamKeep(hash, keep); err != nil {
 		t.Fatal(err)
@@ -227,6 +227,8 @@ func TestWatchTorrentFlow(t *testing.T) {
 	if w.Code != 404 {
 		t.Fatalf("other file index must be refused, got %d", w.Code)
 	}
+	// The player reported that time is moving before it closed: only then does the Keep or Delete question belong.
+	notePlayerPlayback(hash, "test")
 	close(closePlayer)
 	for i := 0; i < 50; i++ {
 		if l := e.List(); len(l) == 1 && l[0].StreamClosed {

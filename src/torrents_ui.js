@@ -152,6 +152,8 @@ function drawMetaNone(box,hash,name,r){
  box.replaceChildren();
  const mid=h('div','tr-meta-mid');
  mid.append(h('div','tr-meta-title',T('No match found')));
+ // the card says which item it could not match, so it is never read as some other torrent's card
+ if(name)mid.append(h('div','tr-meta-name',name));
  mid.append(h('p','tr-meta-plot',r.reason==='noanswer'?T('No source answered. Check the connection and try again.'):T('None of the sources know this title.')));
  box.append(mid);
  const again=h('button','tr-meta-wrong',T('Search title'));again.type='button';
@@ -193,7 +195,7 @@ function metaPickDialog(hash,name,box,r){
  const show=(cs,off)=>{list.replaceChildren();if(!cs.length){list.append(h('p','meta',T('No match found')));return}
   for(const c of cs){const bt=h('button','tr-meta-cand');
    if(c.poster){const img=document.createElement('img');img.alt='';img.loading='lazy';img.src=metaImg(c.poster);bt.append(img)}
-   const tx=h('div');tx.append(h('b','',c.title+(c.year?' ('+c.year+')':'')),h('span','meta',c.source+' · '+(c.kind==='movie'?T('Movie'):T('Series'))));bt.append(tx);
+   const tx=h('div');tx.append(h('b','',c.title+(c.year?' ('+c.year+')':'')),h('span','meta',(c.sources&&c.sources.length?c.sources.join(', '):c.source)+' · '+(c.kind==='movie'?T('Movie'):T('Series'))));bt.append(tx);
    bt.onclick=async()=>{bt.disabled=true;try{const rr=await call('meta-pick',{Hash:hash,Name:name,Candidate:c});d.close();drawMeta(box,hash,name,rr)}catch(e){toast(SailLocale.errorText(e.message),true);bt.disabled=false}};
    list.append(bt)}};
  const go=async()=>{list.replaceChildren(h('p','meta',T('Looking up the title...')));try{const rr=await call('meta-search',{Query:inp.value.trim(),Hash:hash});show(rr.candidates||[],rr.adultoff)}catch(e){list.replaceChildren(h('p','meta',SailLocale.errorText(e.message)))}};
@@ -219,7 +221,11 @@ window.openTrackerEditor=function(t){const d=el('trTrkDialog'),b=el('trTrkBody')
  sv.onclick=async()=>{try{await call('set-trackers',{Hash:t.hash,Trackers:list});d.close();toast(T('Trackers saved'));refresh()}catch(e){toast(String(e.message||e),true)}};
  a.append(sv,cx);b.append(a);d.showModal()};
 const VIDEO=/\.(mkv|mp4|avi|webm|mov|m4v|ts|wmv|flv|mpg|mpeg)$/i;
-const bigVideo=files=>{let k=-1;(files||[]).forEach((f,i)=>{if(VIDEO.test(f.path)&&(k<0||f.size>files[k].size))k=i});return k};
+// bigVideo is the file the Watch and Stream buttons open. A season pack opens its first episode, in the torrent's
+// own order, not its largest file: the largest file of a pack is one arbitrary episode, so the old choice could
+// open the middle of the season instead of the start.
+const isSampleFile=p=>/(^|[\\/. _-])sample([\\/. _-]|$)/i.test(p||'');
+const bigVideo=files=>{const fs=files||[];let first=-1,any=-1;fs.forEach((f,i)=>{if(!VIDEO.test(f.path||''))return;if(any<0)any=i;if(first<0&&!isSampleFile(f.path))first=i});return first>=0?first:any};
 const AUX=()=>typeof auxKind!=='undefined'&&auxKind==='torrentadd';
 function folderPicker(initial){const wrap=h('div','tr-folder');const inp=h('input');inp.value=initial||'';inp.dir='ltr';
  const br=h('button','',T('Browse...'));br.type='button';
@@ -281,13 +287,16 @@ function watchStatus(name,host,hash){
  const line=h('div','meta','');body.append(line);card.append(art,body);ov.append(card);host.append(ov);
  if(hash){let tries=0;const poll=async()=>{if(!ov.isConnected)return;let r;try{r=await call('meta-lookup',{Hash:hash,Name:name})}catch(e){return}
   if(r.pending){if(++tries<60)setTimeout(poll,1000);return}
-  if(r.found&&r.meta){const m=r.meta;const wide=m.background||m.poster;if(wide){const img=document.createElement('img');img.alt='';img.onload=()=>card.classList.add('with-art');img.onerror=()=>{img.style.display='none'};img.src=metaImg(wide);art.append(img)}else if(hash){let n=0;const tryFrame=()=>{if(!ov.isConnected)return;const img=document.createElement('img');img.alt='';img.onload=()=>card.classList.add('with-art');img.onerror=()=>{img.remove();if(++n<5)setTimeout(tryFrame,2000)};img.src='meta-frame?hash='+encodeURIComponent(hash);art.append(img)};tryFrame()}if(m.logo){const lg=document.createElement('img');lg.className='tr-watch-logo';lg.alt='';lg.onerror=()=>{lg.style.display='none'};lg.src=metaImg(m.logo);body.prepend(lg)}}};
+  if(r.found&&r.meta){const m=r.meta;const wide=m.background||m.poster;if(wide){const img=document.createElement('img');img.alt='';img.onload=()=>card.classList.add('with-art');img.onerror=()=>{img.remove();card.classList.remove('with-art')};img.src=metaImg(wide);art.append(img)}else if(hash){let n=0;const tryFrame=()=>{if(!ov.isConnected)return;const img=document.createElement('img');img.alt='';img.onload=()=>card.classList.add('with-art');img.onerror=()=>{img.remove();card.classList.remove('with-art');if(++n<5)setTimeout(tryFrame,2000)};img.src='meta-frame?hash='+encodeURIComponent(hash);art.append(img)};tryFrame()}if(m.logo){const lg=document.createElement('img');lg.className='tr-watch-logo';lg.alt='';lg.onerror=()=>{lg.style.display='none'};lg.src=metaImg(m.logo);body.prepend(lg)}}};
   setTimeout(poll,400)}
  return {set(t){line.textContent=t},close(){ov.remove()}};
 }
 // watchLine is the one status line both the window and the fallback card show.
 function watchLine(t,fileIdx){
  if(!t)return '';
+ // The stream itself says the file is not being seeded; that line replaces the progress line, because progress
+ // will not move.
+ if(t.streamNote)return t.streamNote;
  if(t.status==='meta')return T('Getting torrent info...');
  if(!t.peers)return T('Connecting to peers...');
  const f=t.files&&t.files[fileIdx];const pct=f&&f.progress?Math.round(f.progress*100):0;

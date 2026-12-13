@@ -55,6 +55,9 @@ var (
 	reSeasonEp   = regexp.MustCompile(`(?i)\bS(\d{1,2})[ ._-]*E(\d{1,3})(?:[ ._-]*E(\d{1,3}))?`)
 	reAltEp      = regexp.MustCompile(`(?i)\b(\d{1,2})x(\d{1,3})\b`)
 	reSeasonWord = regexp.MustCompile(`(?i)\bseason[ ._-]*(\d{1,2})\b`)
+	// A pack names its season without an episode ("Fear.the.Walking.Dead.S03.Complete.720p"): that S03 is the
+	// season, and leaving it in the title makes the metadata search ask for a title no provider knows.
+	reBareSeason = regexp.MustCompile(`(?i)\bS(\d{1,2})\b`)
 	reEpisodeWrd = regexp.MustCompile(`(?i)\bepisode[ ._-]*(\d{1,3})\b`)
 	reGroupTail  = regexp.MustCompile(`\s*-\s*([A-Za-z][A-Za-z0-9]{0,23})\s*$`)
 	reDashDigits = regexp.MustCompile(`\s*-\s*(\d{1,4})\s*$`)
@@ -106,6 +109,11 @@ func parseReleaseName(name string) releaseName {
 	if reReleaseExt.MatchString(base) {
 		base = base[:len(base)-len(filepath.Ext(base))]
 	}
+	// A tracker's own name is written in front of the release often enough ("TORRENTGALAXY Reacher
+	// S04E04") that it is never part of the title. It comes off first, before the adult reading below.
+	if _, afterSite := leadingSiteWord(base); afterSite != "" {
+		base = afterSite
+	}
 	// The site or studio in front of the title comes off first, so the title in the middle is the title
 	// and the front junk never reaches it.
 	marked := reAdultMark.MatchString(base)
@@ -156,6 +164,9 @@ func parseReleaseName(name string) releaseName {
 	} else if m := reAltEp.FindStringSubmatchIndex(s); m != nil {
 		r.Season, _ = strconv.Atoi(s[m[2]:m[3]])
 		r.Episode, _ = strconv.Atoi(s[m[4]:m[5]])
+		head, tail = s[:m[0]], s[m[1]:]
+	} else if m := reBareSeason.FindStringSubmatchIndex(s); m != nil {
+		r.Season, _ = strconv.Atoi(s[m[2]:m[3]])
 		head, tail = s[:m[0]], s[m[1]:]
 	} else if m := reSeasonWord.FindStringSubmatchIndex(s); m != nil {
 		r.Season, _ = strconv.Atoi(s[m[2]:m[3]])
@@ -310,6 +321,37 @@ func tagPhrase(s string) bool {
 		}
 	}
 	return true
+}
+
+// siteWords are the tracker and site names that turn up in front of a release name. Only a word from this
+// list comes off the front: an ordinary title can be written in capitals too ("INTERSTELLAR 2014"), so the
+// shape of the first word never decides on its own.
+var siteWords = map[string]bool{
+	"torrentgalaxy": true, "tgx": true, "1337x": true, "rarbg": true, "eztv": true, "eztvx": true,
+	"yts": true, "yify": true, "limetorrents": true, "thepiratebay": true, "piratebay": true, "tpb": true,
+	"kickasstorrents": true, "kickass": true, "katcr": true, "nyaa": true, "nyaasi": true, "torrentz": true,
+	"torrentz2": true, "zooqle": true, "magnetdl": true, "torlock": true, "glodls": true, "glotorrents": true,
+	"extratorrent": true, "extratorrents": true, "solidtorrents": true, "btdig": true, "bitsearch": true,
+	"torrentdownloads": true, "isohunt": true, "monova": true, "torrentfunk": true, "seedpeer": true,
+}
+
+// leadingSiteWord takes a site name off the front of a name and returns it with the rest of the name. It
+// matches only a word from siteWords, and only when something is left after it, so a name that is nothing
+// but a site keeps its only word.
+func leadingSiteWord(base string) (site, rest string) {
+	f := strings.Fields(base)
+	if len(f) < 2 {
+		return "", ""
+	}
+	first := strings.Trim(f[0], "[](){}:,")
+	if !siteWords[strings.ToLower(first)] {
+		return "", ""
+	}
+	rest = strings.TrimSpace(base[len(f[0]):])
+	if rest == "" {
+		return "", ""
+	}
+	return first, rest
 }
 
 // adultPrefix takes a site or studio off the front of an adult file name and returns it with the rest of

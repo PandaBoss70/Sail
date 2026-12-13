@@ -16,6 +16,10 @@ var playerPipeName atomic.Value
 
 func init() { playerPipeName.Store(`\\.\pipe\sail-player`) }
 
+// playerCommandFn writes one command to the running player's own command pipe. Only Windows has that pipe, so
+// the Windows build points this at the pipe writer and every other build leaves it doing nothing.
+var playerCommandFn = func(args ...string) {}
+
 // newPlayerPipeName gives this launch its own command pipe and returns it.
 func newPlayerPipeName() string {
 	name := `\\.\pipe\sail-player-` + strconv.FormatInt(time.Now().UnixNano(), 36)

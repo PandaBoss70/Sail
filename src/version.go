@@ -8,7 +8,7 @@ import "strconv"
 // version appears in the About line, the log, the folder and the ZIP name and must match everywhere.
 const (
 	baseVersion = "0.10.0"
-	buildMajor  = 4
+	buildMajor  = 5
 	buildSub    = 0
 )
 

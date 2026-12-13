@@ -103,6 +103,7 @@ type torrentInfo struct {
 	Hash           string               `json:"hash"`
 	Stream         string               `json:"stream,omitempty"`
 	StreamClosed   bool                 `json:"streamClosed,omitempty"`
+	StreamNote     string               `json:"streamNote,omitempty"`
 	Name           string               `json:"name"`
 	Size           int64                `json:"size"`
 	Dir            string               `json:"dir"`
@@ -402,6 +403,7 @@ func (e *torrentEngine) list(withPending bool) []torrentInfo {
 		st := t.Stats()
 		ti := torrentInfo{Hash: h, Name: e.displayName(h, t.Name()), Dir: e.dirOf(h), Files: []torrentFileInfo{}, PeerList: []torrentPeerInfo{}, Trackers: []torrentTrackerInfo{}}
 		ti.Stream, ti.StreamClosed = e.streamInfo(h)
+		ti.StreamNote = e.streamNote(h)
 		ti.Seeds, ti.Peers = st.ConnectedSeeders, st.ActivePeers
 		ti.Sequential = e.seq[h]
 		ti.DownLimit, ti.UpLimit = e.limits[h][0], e.limits[h][1]

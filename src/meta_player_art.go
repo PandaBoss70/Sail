@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -139,6 +140,12 @@ func (a *App) capturePnThumbs(hash string, cur int) {
 		}
 		video := a.siblingVideoOnDisk(hash, idx)
 		if video == "" {
+			// Nothing of the neighbour is on disk yet, which is the normal case for a pack being streamed:
+			// there is no file to take a frame from, so the card takes the episode's own still instead of
+			// drawing an empty frame box.
+			if a.stillThumb(hash, idx) {
+				captured = true
+			}
 			continue
 		}
 		pnThumbCapMu.Lock()
@@ -152,10 +159,67 @@ func (a *App) capturePnThumbs(hash string, cur int) {
 		if err != nil {
 			sailLogC("TORRENT", "hover card frame for %s file %d: %v", hash, idx, err)
 		}
+		if a.siblingThumb(hash, idx) == "" && a.stillThumb(hash, idx) {
+			captured = true
+		}
 	}
 	if captured {
 		a.refreshPnJSON(hash, cur)
 	}
+}
+
+// stillThumb puts the episode's own still picture where the hover card reads its frame. A card is shown for a
+// neighbour that has not been downloaded at all, so the frame is the picture the provider holds for exactly
+// that episode, which is also the one the card names. False when the metadata has no still for it.
+func (a *App) stillThumb(hash string, idx int) bool {
+	e := a.torrentEngine()
+	if e == nil {
+		return false
+	}
+	names := e.videoNames(hash)
+	if idx < 0 || idx >= len(names) {
+		return false
+	}
+	a.mu.Lock()
+	dir := a.dir
+	a.mu.Unlock()
+	if dir == "" {
+		return false
+	}
+	c := metaCacheRead(dir, hash)
+	if c == nil || c.Meta == nil {
+		return false
+	}
+	ep := c.Meta.episodeFor(filepath.Base(names[idx]))
+	if ep == nil || ep.Thumbnail == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	src, err := metaArtworkBGRA(ctx, dir, ep.Thumbnail)
+	if err != nil || src == "" {
+		return false
+	}
+	return installThumb(src, thumbCachePath(mpvPlayerDir(), hash, idx)) == nil
+}
+
+// installThumb puts a converted picture (raw pixels plus the size sidecar the card reads) where the card looks
+// for a frame.
+func installThumb(src, dest string) error {
+	pix, err := os.ReadFile(src)
+	if err != nil || len(pix) == 0 {
+		return errors.New("no pixels to install")
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(dest, pix, 0o600); err != nil {
+		return err
+	}
+	if side, err := os.ReadFile(strings.TrimSuffix(src, ".bgra") + ".json"); err == nil {
+		_ = os.WriteFile(strings.TrimSuffix(dest, ".bgra")+".json", side, 0o600)
+	}
+	return nil
 }
 
 // moveThumbToCache puts a just-captured frame where the hover card reads it, moving the size sidecar with it.

@@ -54,7 +54,7 @@ local state = {
   osd_w = 1280, osd_h = 720,
   vol_drag = false, seek_drag = false, speed_drag = false,
   locked = false,
-  pn = {single = false, has_prev = false, has_next = false, prev_name = "", next_name = "", prev_idx = 0, next_idx = 0, count = 0, prev_ep = "", next_ep = "", prev_plot = "", next_plot = "", art_bg = "", art_logo = ""},
+  pn = {single = false, has_prev = false, has_next = false, prev_name = "", next_name = "", prev_idx = 0, next_idx = 0, count = 0, prev_ep = "", next_ep = "", prev_title = "", next_title = "", prev_plot = "", next_plot = "", art_bg = "", art_logo = ""},
   hover_arrow = nil, hover_timer = nil, preview = nil,
   sub_base = 92, lift = 0, lift_timer = nil, sub_mine = {},
   menu = nil, demo = false,
@@ -91,7 +91,7 @@ end
 
 -- Sail writes files next to the player controls: the subtitle list, the previous/next frame paths and the
 -- buffered fraction. They are read with plain io.open, and the folder comes from the script option Sail passes
--- at launch. Depending on mp.utils.read_file or mp.get_script_directory made the whole player go quiet (no
+-- at launch. Depending on mp.get_script_directory made the whole player go quiet (no
 -- subtitle list, no buffered band) on a player build that lacked either, with nothing in any log.
 local function saildir()
   local d = nil
@@ -103,6 +103,17 @@ local function saildir()
   if not d or d == "" then d = "." end
   return d
 end
+-- The languages the user picked in Settings, passed by Sail on the command line, so the panel's rows are there
+-- even before a file can be read. The panel file carries the same names and replaces them when it arrives.
+do
+  local o = mp.get_property_native and mp.get_property_native("script-opts") or nil
+  local v = type(o) == "table" and o["sail-langs"] or nil
+  if type(v) == "string" and v ~= "" then
+    local langs = {}
+    for one in v:gmatch("[^|]+") do langs[#langs+1] = one end
+    if #langs > 0 then state.user_langs = langs end
+  end
+end
 local function readfile(path)
   local f = io.open(path, "rb")
   if not f then return nil end
@@ -110,8 +121,17 @@ local function readfile(path)
   f:close()
   return s
 end
+-- mp.utils is a module: it is nil until it is required, and every file Sail writes is read through it. Depending
+-- on mp.utils being loaded already is what left the subtitle panel with no language rows and the arrows with no
+-- neighbours: each read returned nothing and every caller fell back to its empty default.
+local utils = nil
+pcall(function() utils = require 'mp.utils' end)
 local function parsejson(raw)
-  if mp.utils and mp.utils.parse_json then return parsejson(raw) end
+  if raw == nil then return nil end
+  if utils and utils.parse_json then
+    local ok, t = pcall(utils.parse_json, raw)
+    if ok then return t end
+  end
   return nil
 end
 
@@ -415,13 +435,21 @@ local function variant_rows()
     for _, f in ipairs(state.torrent_files) do
       if f.lang == lang then rows[#rows+1] = {name = f.name, note = "From the torrent", fmt = f.fmt or "SRT", kind = "tor", id = f.idx or f.name} end
     end
+    -- One row per result Sail found for this language, best match first. A result with no name is not shown:
+    -- a row nobody can read is worse than no row.
     for _, v in ipairs(state.online[lang] or {}) do
-      rows[#rows+1] = {name = v.name, note = v.note, fmt = v.fmt, kind = "net", id = v.id or v.name}
+      if v.name and v.name ~= "" then
+        rows[#rows+1] = {name = v.name, note = v.note, fmt = v.fmt, kind = "net", id = v.id or v.name}
+      end
     end
-    if #rows == 0 and (state.sub_note == "none" or state.sub_note == "done") then
+    if #rows == 0 and state.sub_note == "searching" then
+      rows[#rows+1] = {name = "Searching online subtitles...", note = "", fmt = "", kind = "info", id = 0}
+    elseif #rows == 0 and (state.sub_note == "none" or state.sub_note == "done") then
       rows[#rows+1] = {name = "Nothing found online for this language", note = "", fmt = "", kind = "info", id = 0}
+    elseif #rows == 0 and state.sub_note == "unreachable" then
+      rows[#rows+1] = {name = "The subtitle service could not be reached - press U to search again", note = "", fmt = "", kind = "info", id = 0}
     elseif #rows == 0 and state.sub_note == "error" then
-      rows[#rows+1] = {name = "The subtitle search failed - try again later", note = "", fmt = "", kind = "info", id = 0}
+      rows[#rows+1] = {name = "The subtitle search failed - check the keys in Sail Settings", note = "", fmt = "", kind = "info", id = 0}
     end
     if #state.user_langs == 1 then
       rows[#rows+1] = {name = "Only one subtitle language is set. Add more in Torrent settings.", note = "", fmt = "", kind = "info", id = 0}
@@ -456,11 +484,41 @@ local function row2(x0, x1, y, name, sub, o)
   if o.sel then rrect(x0, y, x1, y + rh, 12 * L.s, fill(C.mint, 0xE0))
   elseif o.hov then rrect(x0, y, x1, y + rh, 12 * L.s, fill("FFFFFF", 0xE4)) end
   local ncol = o.sel and C.mint or C.text
+  -- A long result name is cut to one line with an ellipsis and clipped to its own row and column: it used to run
+  -- past the column, over the SETTINGS column and over the rows beside it, which made a long list unreadable.
+  -- The chip at the end of the row takes its own width out of the line first, so the name is shortened to make
+  -- room for it: the chip used to be drawn straight over the name, across the text, which hid both.
+  local badge_w = 0
+  if o.badge then badge_w = #o.badge * 7.4 * L.s + 16 * L.s + 8 * L.s end
+  local sel_w = o.sel and 18 * L.s or 0
+  local textw = x1 - x0 - 28 * L.s - badge_w - sel_w
+  local maxc = math.max(4, math.floor(textw / (7.2 * L.s)))
+  local function fit(str)
+    if type(str) ~= "string" or #str <= maxc then return str end
+    return str:sub(1, maxc - 3) .. "..."
+  end
+  local clip = string.format("\\clip(%d,%d,%d,%d)", math.floor(x0), math.floor(y), math.floor(x1), math.floor(y + rh))
+  -- A name that does not fit scrolls inside its own row while the pointer rests on it, so the whole text can be
+  -- read at any width instead of only its beginning. The line is clipped to the row, so the travel stays inside
+  -- the column and never runs over the next one.
+  local shown = fit(name)
+  local xoff = 0
+  if shown ~= name and o.hov then
+    local span = (x1 - x0) - 28 * L.s
+    local travel = #name * 7.2 * L.s - span + 24 * L.s
+    if travel > 0 then
+      local gap = 40 * L.s
+      local t = (mp.get_time() - (state.scroll_t0 or mp.get_time())) * 55 * L.s
+      xoff = -((t) % (travel + gap))
+      shown = name
+      state.scroll_on = true
+    end
+  end
   if sub then
-    text(x0 + 14 * L.s, y + 11 * L.s, 15 * L.s, txc(ncol), name, 7)
-    text(x0 + 14 * L.s, y + 29 * L.s, 12.5 * L.s, txc(C.muted), sub, 7)
+    text(x0 + 14 * L.s + xoff, y + 11 * L.s, 15 * L.s, txc(ncol), shown, 7, clip)
+    text(x0 + 14 * L.s, y + 29 * L.s, 12.5 * L.s, txc(C.muted), fit(sub), 7, clip)
   else
-    text(x0 + 14 * L.s, y + 16 * L.s, 15 * L.s, txc(ncol), name, 7)
+    text(x0 + 14 * L.s + xoff, y + 16 * L.s, 15 * L.s, txc(ncol), shown, 7, clip)
   end
   local rx = x1 - 14 * L.s
   if o.sel then circle(rx - 5 * L.s, y + rh/2, 4.5 * L.s, fill(C.mint), 14); rx = rx - 18 * L.s end
@@ -674,9 +732,12 @@ end
 -- resamples the frame into its own thumbnail rect when the card opens; anything missing keeps the drawn
 -- placeholder underneath.
 local THUMB_ID = 62
+-- The reader that fills state.pn from sail-pn.json is defined further down with the other file readers; a card
+-- that opens re-reads the whole file through it (see refresh_thumb_paths).
+local read_prevnext
 -- the frame's sidecar is a tiny {"w":,"h":} object; parse it by hand where mp.utils is missing (mpv < 0.36)
 local function parse_meta(raw)
-  if mp.utils and mp.utils.parse_json then
+  if utils and utils.parse_json then
     local t = parsejson(raw)
     if type(t) == "table" then return t end
   end
@@ -691,7 +752,9 @@ local function thumb_remove()
   end
 end
 local function thumb_place(which, tx0, ty0, tx1, ty1)
-  local path = which == "prev" and state.pn.prev_thumb or state.pn.next_thumb
+  -- The card's own side only: a Previous card with no picture of its own used to borrow the Next one's frame.
+  local path = (which == "prev") and state.pn.prev_thumb or state.pn.next_thumb
+  if which == "prev" then path = state.pn.prev_thumb else path = state.pn.next_thumb end
   if not path or path == "" then thumb_remove() return end
   local tw, th = math.floor(tx1 - tx0 + 0.5), math.floor(ty1 - ty0 + 0.5)
   if tw < 8 or th < 8 then thumb_remove() return end
@@ -748,22 +811,13 @@ local function thumb_place(which, tx0, ty0, tx1, ty1)
   state.thumb_key = ok and key or nil
   if not ok then pcall(function() mp.commandv("overlay-remove", THUMB_ID) end) end
 end
--- Sail may finish a capture after the player already started; re-read the frame paths when a card opens.
+-- Sail may finish a capture, or move the stream to another episode, after the player already started, so a
+-- card re-reads the whole file when it opens. It used to take only the frame paths and the episode text from the
+-- newer file while the neighbour's name and its position stayed from the older one, and one card then described
+-- two different episodes at once: "Next 2 of 8" beside episode 5's file and episode 2's label.
 local function refresh_thumb_paths()
   if state.demo then return end
-  local dir = saildir()
-  if not dir then return end
-  local raw = readfile(dir .. "/sail-pn.json")
-  local t = raw and parsejson(raw) or nil
-  if type(t) ~= "table" then return end
-  state.pn.prev_thumb = type(t.prev_thumb) == "string" and t.prev_thumb or ""
-  state.pn.next_thumb = type(t.next_thumb) == "string" and t.next_thumb or ""
-  state.pn.prev_ep = type(t.prev_ep) == "string" and t.prev_ep or ""
-  state.pn.next_ep = type(t.next_ep) == "string" and t.next_ep or ""
-  state.pn.prev_plot = type(t.prev_plot) == "string" and t.prev_plot or ""
-  state.pn.next_plot = type(t.next_plot) == "string" and t.next_plot or ""
-  state.pn.art_bg = type(t.art_bg) == "string" and t.art_bg or ""
-  state.pn.art_logo = type(t.art_logo) == "string" and t.art_logo or ""
+  if saildir() then read_prevnext() end
 end
 
 -- loading artwork: the title's wide background, dimmed, with its logo, composited into one
@@ -1053,16 +1107,41 @@ local function render_impl()
 
   -- Previous / Next video arrows (edges, vertically centered) and the lock button below the left one
   local pn = state.pn
-  if not pn.single and not state.menu then
+  -- One reading of a neighbour, used by the arrow and by its card: the arrow is dim exactly when the card has
+  -- nothing to describe, so a missing neighbour can never leave a live-looking arrow (or a card for nothing).
+  local function neighbour(which)
+    local is_prev = which == "prev"
+    local n = { on = false, idx = 0, name = "", title = "", ep = "", plot = "", thumb = "" }
+    if is_prev then
+      n.on = pn.has_prev == true
+      n.idx, n.name, n.title, n.ep, n.plot, n.thumb =
+        pn.prev_idx, pn.prev_name, pn.prev_title, pn.prev_ep, pn.prev_plot, pn.prev_thumb
+    else
+      n.on = pn.has_next == true
+      n.idx, n.name, n.title, n.ep, n.plot, n.thumb =
+        pn.next_idx, pn.next_name, pn.next_title, pn.next_ep, pn.next_plot, pn.next_thumb
+    end
+    n.idx = tonumber(n.idx) or 0
+    n.name, n.title, n.ep, n.plot, n.thumb = n.name or "", n.title or "", n.ep or "", n.plot or "", n.thumb or ""
+    -- a neighbour with no file behind it is not a neighbour, however the flag reads
+    if n.name == "" then n.on = false end
+    return n
+  end
+  -- Both arrows are always on screen, on a single video too: one whose neighbour does not exist is drawn dim
+  -- and takes no click, so the first and last episode still show where the other episodes would be.
+  if not state.menu then
     local ay = h / 2
     local function arrow(cx, which, enabled, icon)
       local hov = state.hover_arrow == ("pvarrow:" .. which) and enabled
-      circle(cx, ay, 26 * s, hov and fill(C.mint, 0xD0) or fill("FFFFFF", 0xE6))
-      icon_draw(icon, cx, ay, 24 * s, enabled and (hov and fill(C.mint) or fill(C.text)) or fill(C.text, 0x80))
+      -- A disabled arrow is dim all over, the disc as well as the chevron. Only the chevron was dimmed, so the
+      -- disc looked exactly like a live one and the first episode's Previous arrow read as enabled.
+      local disc = enabled and (hov and fill(C.mint, 0xD0) or fill("FFFFFF", 0xE6)) or fill("FFFFFF", 0x3A)
+      circle(cx, ay, 26 * s, disc)
+      icon_draw(icon, cx, ay, 24 * s, enabled and (hov and fill(C.mint) or fill(C.text)) or fill(C.text, 0x4D))
       if enabled then add_hit(cx - 26 * s, ay - 26 * s, cx + 26 * s, ay + 26 * s, "pvarrow:" .. which) end
     end
-    arrow(50 * s, "prev", pn.has_prev, "chevl")
-    arrow(w - 50 * s, "next", pn.has_next, "chevr")
+    arrow(50 * s, "prev", neighbour("prev").on, "chevl")
+    arrow(w - 50 * s, "next", neighbour("next").on, "chevr")
   end
   do
     local lx, ly = 50 * s, h / 2 + 66 * s
@@ -1078,14 +1157,21 @@ local function render_impl()
   -- hover preview card beside the hovered arrow (2s hover, never for a disabled arrow)
   if state.preview and not pn.single then
     local which = state.preview
-    local enabled = which == "prev" and pn.has_prev or pn.has_next
+    -- Each side is read out of its own field. The old form ("which == 'prev' and pn.prev_x or pn.next_x") falls
+    -- through to the OTHER side whenever the value it asks for is false or empty, so a Previous card could take
+    -- the Next side's data, or open only because the Next arrow existed. That is how the Previous card came to
+    -- show nothing at all while the Next one worked.
+    local is_prev = which == "prev"
+    local nb = neighbour(which)
+    local enabled = nb.on
     if enabled then
       local cw, th_h, pad = 300 * s, 158 * s, 10 * s
-      local idx = which == "prev" and pn.prev_idx or pn.next_idx
-      local label = ((which == "prev") and "Previous" or "Next") .. "    " .. idx .. " of " .. pn.count
-      local fname = which == "prev" and pn.prev_name or pn.next_name
-      local ep = which == "prev" and pn.prev_ep or pn.next_ep
-      local plot = which == "prev" and pn.prev_plot or pn.next_plot
+      local idx, fname, epname, ep, plot = nb.idx, nb.name, nb.title, nb.ep, nb.plot
+      local label = (is_prev and "Previous" or "Next") .. "    " .. tostring(idx or 0) .. " of " .. tostring(pn.count or 0)
+      -- the episode's own name is what the card is about; the file name rides under it, small, so both are
+      -- readable and the card still says what file is next when the title is not known yet
+      local headline = (epname ~= "") and epname or fname
+      local subname = (epname ~= "" and fname ~= "" and fname ~= epname) and fname or ""
       local maxc = math.floor((cw - 2 * pad - 8 * s) / (7.4 * s))
       local plines = {}
       if plot ~= "" then
@@ -1096,9 +1182,10 @@ local function render_impl()
         end
         if #plines < 2 and line ~= "" then plines[#plines + 1] = line end
       end
+      local sub_h = (subname ~= "") and (16 * s) or 0
       local ep_h = (ep ~= "") and (20 * s) or 0
       local plot_h = #plines * (15 * s) + ((#plines > 0) and (6 * s) or 0)
-      local ch = 2 * pad + th_h + 36 * s + 22 * s + ep_h + plot_h
+      local ch = 2 * pad + th_h + 36 * s + 22 * s + sub_h + ep_h + plot_h
       local x0 = (which == "next") and (w - 92 * s - cw) or (92 * s)
       local y0 = h / 2 - ch / 2
       rrect(x0, y0 + 6 * s, x0 + cw, y0 + ch + 10 * s, 20 * s, fill("000000", 0x55))
@@ -1106,15 +1193,25 @@ local function render_impl()
       rrect_o(x0, y0, x0 + cw, y0 + ch, 20 * s, 1, fill("FFFFFF", 0xEB))
       -- thumbnail: a real frame when Sail captured one, the drawn placeholder otherwise
       local tx0, ty0, tx1, ty1 = x0 + pad, y0 + pad, x0 + cw - pad, y0 + pad + th_h
-      local tp = which == "prev" and pn.prev_thumb or pn.next_thumb
+      local tp = nb.thumb
       if tp and tp ~= "" then state._thumb_rect = {tx0, ty0, tx1, ty1, which = which} end
       rrect(tx0, ty0, tx1, ty1, 12 * s, fill("140C08"))
       vgrad_r(tx0, ty0, tx1, ty1, 12 * s, "332014", {{0, 200}, {1, 0}}, math.ceil((ty1 - ty0) / 2))
       rrect_o(tx0, ty0, tx1, ty1, 12 * s, 2 * s, fill(C.panel, 0x08))
+      if not (tp and tp ~= "") then
+        -- no frame and no still: name the episode the frame belongs to rather than leave a blank box
+        local ph = (ep ~= "") and ep or "Preview"
+        text(tx0 + 12 * s, ty0 + (ty1 - ty0) / 2 - 8 * s, 13 * s, txc(C.muted), ph, 7, "\fsp1")
+      end
       text(tx0 + 4 * s, ty1 + 10 * s, 12 * s, txc(C.muted), label, 7, "\fsp1")
-      if #fname > maxc then fname = fname:sub(1, maxc - 1) .. "   " end
-      text(tx0 + 4 * s, ty1 + 10 * s + 22 * s, 15 * s, txc(C.text), fname, 7)
+      if #headline > maxc then headline = headline:sub(1, maxc - 1) .. "   " end
+      text(tx0 + 4 * s, ty1 + 10 * s + 22 * s, 15 * s, txc(C.text), headline, 7)
       local ey = ty1 + 10 * s + 22 * s + 20 * s
+      if sub_h > 0 then
+        if #subname > maxc then subname = subname:sub(1, maxc - 1) .. "   " end
+        text(tx0 + 4 * s, ey - 3 * s, 11 * s, txc(C.muted), subname, 7, "\fsp1")
+        ey = ey + sub_h
+      end
       if ep ~= "" then
         local ept = ep
         if #ept > maxc then ept = ept:sub(1, maxc - 1) .. "   " end
@@ -1193,7 +1290,8 @@ local function arm_hide() end
 -- The pointer goes with the overlay: visible while the layout is up, hidden with it, so a still mouse leaves
 -- only the video on screen. mpv owns the cursor, so this only sets its idle rule.
 local function set_cursor(shown)
-  pcall(function() mp.set_property("cursor-autohide", shown and "no" or "1000") end)
+  -- "no" pins the pointer visible; "always" hides it at once and keeps it hidden until this says otherwise.
+  pcall(function() mp.set_property("cursor-autohide", shown and "no" or "always") end)
 end
 local function try_hide()
   hide_timer = nil
@@ -1203,9 +1301,10 @@ local function try_hide()
     .. " sinceShow=" .. string.format("%.1f", mp.get_time() - (state.last_show or 0)))
   if mp.get_property_bool("pause", false) then return end        -- stay up while paused
   if state.vol_drag or state.seek_drag or state.speed_drag then return end -- stay up while a control is used
-  -- Stay up while the mouse is over a control, but only while the mouse is actually moving. A pointer left
-  -- resting on a control used to keep the whole layout on screen for ever.
-  if state.hover_id and (mp.get_time() - (state.last_move or 0)) < state.hide_after then return end
+  -- The layout stays up while the pointer rests anywhere on it: an arrow, a button, the panel. Resting there is
+  -- what the hover preview is for, and it used to fade out from under the pointer. It may only fade when the
+  -- pointer rests over the middle of the video or near an edge away from the layout, where hover_id is nil.
+  if state.hover_id then return end
   if state.menu or state.preview then return end
   state.visible = false
   set_cursor(false)
@@ -1226,6 +1325,13 @@ local function show(permanent)
   render()
   arm_hide()
 end
+-- The name under the pointer scrolls: the overlay is redrawn while one is scrolling, and stops as soon as none is.
+mp.add_periodic_timer(0.05, function()
+  if state.scroll_on then
+    state.scroll_on = false
+    render()
+  end
+end)
 -- safety net. A timer that was dropped, or a deadline that passed while the timer object was still around, used
 -- to leave the controls on screen for ever; this checks the deadline itself and hides, whatever the timer did.
 mp.add_periodic_timer(0.5, function()
@@ -1257,6 +1363,7 @@ local function hide()
   state.visible = false
   state.menu = nil
   state.preview = nil
+  set_cursor(false)
   lift_to(0)
   render()
 end
@@ -1300,7 +1407,7 @@ mp.observe_property("mouse-pos", "native", function(_, m)
     if not state.visible then show() else state.last_show = mp.get_time(); arm_hide() end
   end
   local id = state.visible and hit_at(state.mouse.x, state.mouse.y) or nil
-  if id ~= state.hover_id then state.hover_id = id; render() end
+  if id ~= state.hover_id then state.hover_id = id; state.scroll_t0 = mp.get_time(); render() end
   local arr = (id == "pvarrow:prev" or id == "pvarrow:next") and id or nil
   if arr ~= state.hover_arrow then
     state.hover_arrow = arr
@@ -1444,7 +1551,7 @@ local function click(id)
     local v = variant_rows()[i]
     if v then
       if v.kind == "emb" or v.kind == "ext" then mp.commandv("set", "sid", tostring(v.id))
-      elseif v.kind ~= "info" then mp.commandv("script-message", "sail-sub-pick", tostring(v.kind), tostring(v.id)) end
+      elseif v.kind ~= "info" then mp.commandv("script-message", "sail-sub-pick", tostring(v.kind), tostring(v.id), tostring(v.name or "")) end
     end
   elseif id:sub(1, 4) == "aid:" then mp.commandv("set", "aid", id:sub(5))
   elseif id == "sdel:-" then mp.commandv("add", "sub-delay", "-0.1")
@@ -1553,12 +1660,12 @@ mp.register_script_message("sail-dblclick", function()
   mp.commandv("cycle", "fullscreen")
 end)
 
-local function read_prevnext()
+read_prevnext = function()
   if state.demo then return end
   -- Sail writes sail-pn.json next to this script (a file, not script options: names can contain commas)
   local t = nil
   local dir = saildir()
-  if dir and mp.utils and mp.utils.read_file then
+  if dir then
     local raw = readfile(dir .. "/sail-pn.json")
     if raw then t = parsejson(raw) end
   end
@@ -1575,6 +1682,8 @@ local function read_prevnext()
   state.pn.next_thumb = type(t.next_thumb) == "string" and t.next_thumb or ""
   state.pn.prev_ep = type(t.prev_ep) == "string" and t.prev_ep or ""
   state.pn.next_ep = type(t.next_ep) == "string" and t.next_ep or ""
+  state.pn.prev_title = type(t.prev_title) == "string" and t.prev_title or ""
+  state.pn.next_title = type(t.next_title) == "string" and t.next_title or ""
   state.pn.prev_plot = type(t.prev_plot) == "string" and t.prev_plot or ""
   state.pn.next_plot = type(t.next_plot) == "string" and t.next_plot or ""
   state.pn.art_bg = type(t.art_bg) == "string" and t.art_bg or ""
@@ -1609,6 +1718,23 @@ mp.register_event("file-loaded", function()
 end)
 read_prevnext()
 read_subfeed()
+
+-- Sail rewrites sail-pn.json while the player runs (a hop to the next episode, the artwork, the hover-card
+-- frames). The skin read it once when it loaded, so Sail says when it has written a new one and the arrows and
+-- cards take that file instead of the one that was there at load.
+mp.register_script_message("sail-pn", function()
+  if state.demo then return end
+  read_prevnext()
+  if state.visible then render() end
+end)
+
+-- Sail rewrites sail-subs.json when the search has results and when the stream moves to another episode, so the
+-- panel takes the episode on screen instead of the one that was there when the skin loaded.
+mp.register_script_message("sail-subs", function()
+  if state.demo then return end
+  read_subfeed()
+  if state.visible then render() end
+end)
 
 mp.register_event("playback-restart", function()
   if state.loading or state.buffering then
@@ -1672,12 +1798,12 @@ end)
 -- Sail rewrites these files while it searches and downloads; pick the changes up live.
 local last_subs_sig = nil
 mp.add_periodic_timer(2, function()
-  if state.demo or not (mp.utils and mp.utils.read_file) then return end
+  if state.demo then return end
   local dir = saildir()
   if not dir then return end
   local sig = "none"
-  if mp.utils.file_info then
-    local info = mp.utils.file_info(dir .. "/sail-subs.json")
+  if utils and utils.file_info then
+    local info = utils.file_info(dir .. "/sail-subs.json")
     if info then sig = tostring(info.mtime) .. ":" .. tostring(info.size) end
   end
   if sig == last_subs_sig then return end
@@ -1710,7 +1836,7 @@ mp.observe_property("demuxer-cache-state", "native", function(_, v)
 end)
 
 mp.add_periodic_timer(1, function()
-  if state.demo or not (mp.utils and mp.utils.read_file) then return end
+  if state.demo then return end
   local dir = saildir()
   if not dir then return end
   local raw = readfile(dir .. "/sail-progress.json")
@@ -1752,7 +1878,12 @@ mp.register_script_message("sail-seek-flash", function(sec)
   mp.add_timeout(1.3, function() if state.visible then render() end end)
 end)
 mp.register_script_message("sail-osc-show", function() if not state.locked then show(false) end end)
-mp.register_script_message("sail-osc-hide", hide)
+-- Sail watches the real cursor itself (the skin cannot see a still one) and asks for the layout to go. A pointer
+-- resting on the layout keeps it: the same rule as the skin's own idle check.
+mp.register_script_message("sail-osc-hide", function()
+  if state.hover_id or state.preview or state.menu then return end
+  hide()
+end)
 mp.register_script_message("sail-osc-refresh", function() if state.visible then render() end end)
 
 -- demo mode for screenshots: sail-demo <menu|bar>
@@ -1778,6 +1909,7 @@ mp.register_script_message("sail-demo", function(menu)
     prev_idx = 3, next_idx = 5, count = 10,
     prev_thumb = os.getenv("SAIL_DEMO_THUMB_PREV") or "", next_thumb = os.getenv("SAIL_DEMO_THUMB_NEXT") or "",
     prev_ep = os.getenv("SAIL_DEMO_EP_PREV") or "", next_ep = os.getenv("SAIL_DEMO_EP_NEXT") or "",
+    prev_title = os.getenv("SAIL_DEMO_TITLE_PREV") or "", next_title = os.getenv("SAIL_DEMO_TITLE_NEXT") or "",
     prev_plot = os.getenv("SAIL_DEMO_PLOT_PREV") or "", next_plot = os.getenv("SAIL_DEMO_PLOT_NEXT") or "",
     art_bg = os.getenv("SAIL_DEMO_ART_BG") or "", art_logo = os.getenv("SAIL_DEMO_ART_LOGO") or ""}
   state.sub_base = 92
