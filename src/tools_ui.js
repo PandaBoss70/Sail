@@ -141,6 +141,7 @@ async function toolsLaunchCheck(manual){
  el('toolsBanner').hidden=true;
  if(manual)toast(st('All the tools Sail needs were found.'));
  const old=[];
+ const mp=(s.tools||[]).find(t=>t.ID==='mpv');
  try{
   for(const g of toolGroupList()){
    const cur=(s.selection||{})[g];if(!cur)continue;
@@ -148,7 +149,7 @@ async function toolsLaunchCheck(manual){
    if(top&&top.Version!==cur&&toolVersionIsNewer(top.Version,cur))old.push(g);
   }
   if(mp&&!mp.Error&&mp.Version!=='installed'){const rels=await toolsReleases('mpv');const top=rels[0];if(top&&top.Version!==mp.Version&&toolVersionIsNewer(top.Version,mp.Version))old.push('mpv')}
- }catch(e){return}
+ }catch(e){console.error('tool update check failed',e)}
  if(old.length){
   const names={'yt-dlp':'yt-dlp',deno:'Deno',ffmpeg:'FFmpeg + ffprobe',m3u8dl:'N_m3u8DL-RE',mpv:'mpv'};
   toolsBannerShow([st('Tool updates are available: {tools}.').replace('{tools}',old.map(g=>names[g]).join(', '))],[[st('Update tools'),()=>toolsInstallLatest(old,s),'primary'],[st('Open External tools'),open],[st('Not now'),later]]);

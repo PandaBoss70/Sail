@@ -201,6 +201,9 @@ func (a *App) streamStallWatchdog(hash string, idx int, dir string, done <-chan 
 			}
 			if secs, fire := w.sample(b, playerPaused(dir), time.Now()); fire {
 				sailLogC("STALL", "%s", a.streamStallLine(hash, idx, secs))
+				// A stall line alone does not bring peers back: kick recovery (known peers,
+				// DHT, tracker re-announce) at the same moment, throttled per torrent.
+				e.recoverPeersThrottled(hash, "stream stall watchdog", 20*time.Second)
 			}
 		}
 	}

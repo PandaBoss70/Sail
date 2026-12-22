@@ -311,7 +311,7 @@ func cinemetaFill(m *mediaMeta, cm *cinemetaMeta, kind string) {
 }
 
 func (p cinemetaProvider) fetch(ctx context.Context, kind, imdb string) (*cinemetaMeta, error) {
-	b, _, err := metaGet(ctx, cinemetaBase+"/meta/"+kind+"/"+imdb+".json", nil, 4<<20)
+	b, _, err := metaGet(ctx, cinemetaBase+"/meta/"+url.PathEscape(kind)+"/"+url.PathEscape(imdb)+".json", nil, 4<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -325,6 +325,9 @@ func (p cinemetaProvider) fetch(ctx context.Context, kind, imdb string) (*cineme
 }
 
 func (p cinemetaProvider) Meta(ctx context.Context, c metaCandidate, m *mediaMeta) error {
+	if c.Kind != "movie" && c.Kind != "series" {
+		return errors.New("bad kind")
+	}
 	cm, err := p.fetch(ctx, c.Kind, c.ID)
 	if err != nil {
 		return err
@@ -417,7 +420,7 @@ func (tvmazeProvider) Search(ctx context.Context, title string, year int) ([]met
 }
 
 func (p tvmazeProvider) Meta(ctx context.Context, c metaCandidate, m *mediaMeta) error {
-	b, _, err := metaGet(ctx, tvmazeBase+"/shows/"+c.ID+"?embed[]=episodes&embed[]=images", nil, 6<<20)
+	b, _, err := metaGet(ctx, tvmazeBase+"/shows/"+url.PathEscape(c.ID)+"?embed[]=episodes&embed[]=images", nil, 6<<20)
 	if err != nil {
 		return err
 	}
@@ -511,7 +514,7 @@ func jikanFill(m *mediaMeta, a *jikanAnime) {
 }
 
 func (p jikanProvider) Meta(ctx context.Context, c metaCandidate, m *mediaMeta) error {
-	b, _, err := metaGet(ctx, jikanBase+"/anime/"+c.ID+"/full", nil, 4<<20)
+	b, _, err := metaGet(ctx, jikanBase+"/anime/"+url.PathEscape(c.ID)+"/full", nil, 4<<20)
 	if err != nil {
 		return err
 	}
@@ -524,7 +527,7 @@ func (p jikanProvider) Meta(ctx context.Context, c metaCandidate, m *mediaMeta) 
 	jikanFill(m, &r.Data)
 	// episode titles, first page is enough for ordinary shows
 	if len(m.Episodes) == 0 && c.Kind == "series" {
-		if eb, _, err := metaGet(ctx, jikanBase+"/anime/"+c.ID+"/episodes?page=1", nil, 3<<20); err == nil {
+		if eb, _, err := metaGet(ctx, jikanBase+"/anime/"+url.PathEscape(c.ID)+"/episodes?page=1", nil, 3<<20); err == nil {
 			var er struct {
 				Data []struct {
 					ID    int    `json:"mal_id"`
@@ -621,6 +624,9 @@ func (p anilistProvider) Meta(ctx context.Context, c metaCandidate, m *mediaMeta
 	}
 	id := 0
 	fmt.Sscan(c.ID, &id)
+	if id <= 0 {
+		return errors.New("bad id")
+	}
 	if err := anilistQuery(ctx, anilistMetaQL, map[string]interface{}{"id": id}, &r); err != nil {
 		return err
 	}
@@ -655,7 +661,7 @@ func (p anilistProvider) Meta(ctx context.Context, c metaCandidate, m *mediaMeta
 }
 
 func (jikanProvider) Search(ctx context.Context, title string, year int) ([]metaCandidate, error) {
-	u := "https://api.jikan.moe/v4/anime?q=" + url.QueryEscape(title) + "&limit=8&sfw=false"
+	u := jikanBase + "/anime?q=" + url.QueryEscape(title) + "&limit=8&sfw=false"
 	b, _, err := metaGet(ctx, u, nil, 3<<20)
 	if err != nil {
 		return nil, err

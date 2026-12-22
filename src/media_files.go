@@ -6,11 +6,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/jpeg"
 	"image/png"
+	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,6 +56,7 @@ func (a *App) metaFilesFor(hash string, m *mediaMeta) []metaFileInfo {
 // metaImageHosts: the only hosts the meta-img route will fetch. Provider artwork comes from these.
 var metaImageHosts = map[string]bool{
 	"images.metahub.space":   true,
+	"live.metahub.space":     true,
 	"episodes.metahub.space": true,
 	"static.tvmaze.com":      true,
 	"image.tmdb.org":         true,
@@ -67,17 +71,39 @@ var metaImageHosts = map[string]bool{
 }
 
 // metaImageHostOK reports whether an artwork address belongs to a provider host Sail will fetch from. The
-// address must be https, short, and its host must be one Sail knows.
+// address must be https, short, carry no credentials and no odd port, and its host must be one
+// Sail knows. Parsed as a URL, not split by hand, so "https://image.tmdb.org@evil.example/x"
+// (userinfo trick) and "https://image.tmdb.org:8443/x" are refused.
 func metaImageHostOK(raw string) bool {
-	if !strings.HasPrefix(raw, "https://") || len(raw) > 1024 {
+	if len(raw) > 1024 {
 		return false
 	}
-	host := ""
-	if i := strings.Index(raw[len("https://"):], "/"); i > 0 {
-		host = strings.ToLower(raw[len("https://") : len("https://")+i])
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil {
+		return false
 	}
-	return metaImageHosts[host]
+	if port := u.Port(); port != "" && port != "443" {
+		return false
+	}
+	return metaImageHosts[strings.ToLower(u.Hostname())]
 }
+
+// metaArtRedirect re-validates every redirect hop of an artwork fetch against the same
+// allowlist as the first address. The fetch used to follow redirects anywhere, so an allowed
+// host answering 302 to an arbitrary address (or downgrading to http) was fetched anyway.
+func metaArtRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("too many artwork redirects")
+	}
+	if !metaImageHostOK(req.URL.String()) {
+		return fmt.Errorf("artwork redirect to a host Sail does not fetch from: %s", req.URL.Hostname())
+	}
+	return nil
+}
+
+// metaArtHTTP is the artwork client: same pool bounds as the metadata client, but redirects
+// stay inside the artwork allowlist.
+var metaArtHTTP = &http.Client{Timeout: 15 * time.Second, Transport: metaTransport(), CheckRedirect: metaArtRedirect}
 
 // metaImageHost names the host of an artwork address for the log, without the rest of the link.
 func metaImageHost(raw string) string {
@@ -229,21 +255,60 @@ func metaArtworkPath(stateDir, raw string) string {
 // metaImageFetch downloads one artwork URL into the disk cache. The image route and the player
 // hover cards both read the cached file; a fetch that is already cached is a no-op.
 func metaImageFetch(ctx context.Context, dir, raw string) error {
+	// The allowlist is enforced here, not only in the image route: the player's artwork and
+	// hover-card stills fetch cached provider URLs through this same door, and a URL that
+	// reached the cache by any route must not become a fetch to an arbitrary host.
+	if !metaImageHostOK(raw) {
+		return fmt.Errorf("image host not allowed: %s", metaImageHost(raw))
+	}
 	name := metaImageCachePath(dir, raw)
 	if st, err := os.Stat(name); err == nil && !st.IsDir() {
 		return nil
 	}
-	b, code, err := metaGet(ctx, raw, nil, 8<<20)
+	req, err := http.NewRequestWithContext(ctx, "GET", raw, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("User-Agent", metaUserAgent)
+	resp, err := metaArtHTTP.Do(req)
+	if err != nil {
+		// Transient DNS/connect failures (seen live: backdrop/logo timed out once, then loaded)
+		// get one retry after a short pause instead of a black card until the next poll.
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("image not available: %v", err)
+		case <-time.After(1500 * time.Millisecond):
+		}
+		req2, e2 := http.NewRequestWithContext(ctx, "GET", raw, nil)
+		if e2 != nil {
+			return fmt.Errorf("image not available: %v", err)
+		}
+		req2.Header.Set("User-Agent", metaUserAgent)
+		resp, err = metaArtHTTP.Do(req2)
+		if err != nil {
+			return fmt.Errorf("image not available: %v", err)
+		}
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return fmt.Errorf("image not available: %v", err)
 	}
-	if code != 200 || len(b) < 32 {
-		return fmt.Errorf("image not available: the server answered %d with %d byte(s)", code, len(b))
+	if resp.StatusCode != 200 || len(b) < 32 {
+		return fmt.Errorf("image not available: the server answered %d with %d byte(s)", resp.StatusCode, len(b))
 	}
 	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(name, b, 0o600)
+	tmp := fmt.Sprintf("%s.tmp-%d-%d", name, os.Getpid(), time.Now().UnixNano())
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, name); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // metaImageBGRA converts a cached artwork file to the raw BGRA pixels plus size sidecar the player

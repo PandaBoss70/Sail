@@ -25,13 +25,17 @@ func TestSameNameOverwriteAndNextNumber(t *testing.T) {
 	if d, _ := os.ReadFile(filepath.Join(f, "file.zip")); string(d) != "old" {
 		t.Fatal("file changed")
 	}
-	// Overwrite chosen: the old file is replaced and the job is accepted.
+	// Overwrite chosen: the job is accepted, but the old file stays until the new
+	// download is published; a queued download that fails must not have deleted it.
 	w = repairRequest(t, a, "decision", map[string]interface{}{"ID": j.ID, "Action": "queue", "Name": "file.zip", "Folder": f, "Overwrite": true})
 	if w.Code != 200 || j.Status != "queued" {
 		t.Fatal(w.Body.String())
 	}
-	if _, e := os.Stat(filepath.Join(f, "file.zip")); !os.IsNotExist(e) {
-		t.Fatal("old file should be gone before the new download writes it")
+	if !j.OverwriteDestination {
+		t.Fatal("the Overwrite choice was not recorded on the job")
+	}
+	if d, _ := os.ReadFile(filepath.Join(f, "file.zip")); string(d) != "old" {
+		t.Fatal("old file was removed at decision time")
 	}
 	if d, _ := os.ReadFile(filepath.Join(f, "file (1).zip")); string(d) != "one" {
 		t.Fatal("other files must stay")

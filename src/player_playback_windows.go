@@ -23,17 +23,16 @@ func watchPlayerPlayback(pipe, hash string, stop <-chan struct{}) {
 	if hash == "" {
 		return
 	}
-	giveUp := time.Now().Add(90 * time.Second)
+	// No 90 s give-up: a stream that stalls for minutes before its first frame (exactly the
+	// 0-peer case) starts playing after any fixed window, and a watcher that had already left
+	// never reported it — the card stayed up and a stream-only close raised no Keep/Delete
+	// question. The watcher lives until the player exits (stop), like the pipe reader below.
 	var f *os.File
 	for {
 		select {
 		case <-stop:
 			return
 		default:
-		}
-		if time.Now().After(giveUp) {
-			sailLogC("PLAYER", "the player never reported a position within 90 s; the card stays open")
-			return
 		}
 		var err error
 		if f, err = os.OpenFile(pipe, os.O_RDWR, 0); err == nil {

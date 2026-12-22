@@ -26,11 +26,14 @@ import (
 //   - temp ("Stream only"): the data goes to a private cache folder inside Sail's data folder, nothing is uploaded,
 //     and when the player closes the user chooses Keep (the data becomes a normal download) or Delete.
 type torrentStreamState struct {
-	File   int
-	Temp   bool
-	Closed bool // the player has closed; the user has to choose Keep or Delete
-	Probed bool // this file has already been given its window for a first byte
-	NoData bool // no video file of this torrent delivered a byte: the card says so instead of waiting forever
+	File     int
+	Temp     bool
+	Closed   bool // the player has closed; the user has to choose Keep or Delete
+	Probed   bool // this file has already been given its window for a first byte
+	ProbedAt time.Time
+	NoData   bool   // no peer delivered a byte and discovery found nothing alive: the card says so
+	Note     string // progress line for the watch card while peers are being looked for
+	Served   int64  // bytes handed to the player; >0 means something really played/was read
 }
 
 func (e *torrentEngine) streamRoot() string { return filepath.Join(e.stateDir, "stream-cache") }
@@ -115,8 +118,12 @@ func (e *torrentEngine) StreamStart(hash string, idx int, temp bool) error {
 	if e.streams == nil {
 		e.streams = map[string]*torrentStreamState{}
 	}
-	e.streams[hash] = &torrentStreamState{File: idx, Temp: temp}
+	e.streams[hash] = &torrentStreamState{File: idx, Temp: temp, Note: "Looking for peers for this file\u2026"}
 	e.mu.Unlock()
+	// First-attempt readiness: ask trackers/DHT and re-dial known peers now, before the player
+	// asks for its first byte, instead of discovering at 0 peers that the library's announce is
+	// backed off. The second Watch attempt used to work only because discovery had caught up.
+	e.recoverPeersAsync(hash, "watch starting", true)
 	return nil
 }
 
@@ -216,10 +223,10 @@ func (a *App) refreshSubPanelLive(hash string, cur int) {
 	}
 	file := names[cur]
 	langs, files := a.playerSubExtra(hash, cur)
-	setSubSession(hash, &subSession{File: file, Lang: findSubLang(a.subLangSetting()).Code})
+	gen := beginSubSearch(hash, file, findSubLang(a.subLangSetting()).Code)
 	_ = writeMpvSubsFileNote(mpvPlayerDir(), langs, files, nil, a.subSearchNote())
 	playerCommandFn("script-message", "sail-subs")
-	go a.streamSubtitlesLive(hash, file, langs, files)
+	go a.streamSubtitlesLiveGen(hash, file, langs, files, gen)
 }
 
 // subFiles lists the subtitle files inside the torrent: the panel's "From the torrent" row and each
@@ -292,7 +299,9 @@ func (e *torrentEngine) resetStreamProbe(hash string) {
 	defer e.mu.Unlock()
 	if st := e.streams[hash]; st != nil {
 		st.Probed = false
+		st.ProbedAt = time.Time{}
 		st.NoData = false
+		st.Note = "Looking for peers for this file\u2026"
 	}
 }
 
@@ -330,18 +339,60 @@ func (e *torrentEngine) StreamNext(hash string) (int, error) {
 	return next, nil
 }
 
-// StreamReleased is called when the player has closed.
-// StreamReleased ends a stream. played says whether the player ever started playing: a "Stream only" torrent is
-// only marked closed when it did, because that flag is what raises the Keep or delete question in the window. A
-// player that exited without showing anything must not ask him what to do with a download that never played.
+// StreamReleased ends a stream when the player closes. A "Stream only" torrent is marked closed —
+// which is what raises the Keep or Delete question — when playback started OR bytes were served OR
+// data was downloaded. Gating only on the player's position report lost the question whenever that
+// report was missed (pipe failure, a stall longer than the watcher's old 90 s window, a position
+// under its threshold), leaving downloaded cache data with no prompt. Only a player that closed
+// with literally nothing downloaded and nothing served stays unmarked, so Watch can be retried.
 func (e *torrentEngine) StreamReleased(hash string, played bool) {
+	e.mu.Lock()
+	st := e.streams[hash]
+	if st == nil {
+		e.mu.Unlock()
+		return
+	}
+	if !st.Temp {
+		delete(e.streams, hash)
+		e.mu.Unlock()
+		return
+	}
+	var downloaded int64
+	if t := e.find(hash); t != nil && t.Info() != nil {
+		if files := t.Files(); st.File >= 0 && st.File < len(files) {
+			downloaded = files[st.File].BytesCompleted()
+		}
+	}
+	served := st.Served
+	st.Closed = played || served > 0 || downloaded > 0
+	closed := st.Closed
+	e.mu.Unlock()
+	sailLogC("PLAYER", "stream-only player closed for %s: played %v, %d bytes served, %d bytes downloaded; Keep/Delete question %v",
+		hash, played, served, downloaded, closed)
+}
+
+// streamClosedPending reports whether a stream-only torrent is waiting for the Keep/Delete choice.
+// The API exposes it so the window can ask even if it missed the list poll that carried the flag.
+func (e *torrentEngine) streamClosedPending(hash string) (temp, closed bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if st := e.streams[hash]; st != nil {
-		if st.Temp {
-			st.Closed = played
-		} else {
-			delete(e.streams, hash)
+		return st.Temp, st.Closed
+	}
+	return false, false
+}
+
+// noteStreamServed records bytes handed to the player for the Keep/Delete decision above.
+func (e *torrentEngine) noteStreamServed(hash string, n int64) {
+	if n <= 0 {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if st := e.streams[hash]; st != nil {
+		st.Served += n
+		if st.Note != "" && !st.NoData {
+			st.Note = ""
 		}
 	}
 }
@@ -393,10 +444,18 @@ func (e *torrentEngine) streamInfo(hash string) (state string, closed bool) {
 	return "watch", false
 }
 
-// streamProbeWait is how long the first request for a file in a multi-video torrent waits for a byte before Sail
-// moves to the next video. A file the swarm does not seed never answers, and the player used to die with nothing on
-// screen while the card still said the video was getting ready.
-const streamProbeWait = 6 * time.Second
+// streamProbeWait is how long the first request for the chosen file waits for a first byte while
+// peer recovery runs, before Sail decides what to tell the player. It used to be 6 s per file and
+// then silently move to the next episode: a cold swarm (trackers still answering, DHT still
+// walking, no peer connected yet) delivered nothing in 6 s, so episode 1 became episode 2 without
+// a word, and a pack with no answering file was declared "not being seeded" after 48 s even though
+// its trackers reported hundreds of seeders. Sail now stays on the chosen file, spends the window
+// on recovery, and only refuses when discovery itself found nothing alive.
+const streamProbeWait = 25 * time.Second
+
+// streamReprobeAfter is how long a "no data" answer stands before a later request may probe again.
+// Peers arrive late; a dead answer cached for the whole session turned a retry into the same 503.
+const streamReprobeAfter = 20 * time.Second
 
 // nextPlayableVideo returns the next video file after idx in the torrent's own order.
 func nextPlayableVideo(names []string, idx int) (int, bool) {
@@ -408,8 +467,7 @@ func nextPlayableVideo(names []string, idx int) (int, bool) {
 	return 0, false
 }
 
-// probeStreamFile reports whether file idx delivers a byte within wait. The reader is closed either way, so a file
-// nobody is seeding does not keep a request open.
+// probeStreamFile reports whether file idx delivers a byte within wait. The reader is closed either way.
 func (e *torrentEngine) probeStreamFile(hash string, idx int, wait time.Duration) bool {
 	rd, _, err := e.streamReader(hash, idx)
 	if err != nil {
@@ -431,79 +489,175 @@ func (e *torrentEngine) probeStreamFile(hash string, idx int, wait time.Duration
 	}
 }
 
-// nextSeededVideo gives the chosen file a short window for its first byte and, when nothing comes and the torrent
-// holds another video, selects that next video and gives it the same window. It returns the index to serve: the
-// chosen one when it answers, the next video when the chosen one is dead in the swarm. When no video answers it
-// marks the stream so the card can say the file is not being seeded, and the chosen index is kept.
-func (e *torrentEngine) nextSeededVideo(hash string, idx int, wait time.Duration) int {
-	e.mu.Lock()
-	t := e.find(hash)
-	var names []string
-	if t != nil && t.Info() != nil {
-		for _, f := range t.Files() {
-			names = append(names, f.DisplayPath())
+// seededCandidates lists the videos after idx in episode order. Kept for the neighbour/order logic
+// and its tests; playback no longer falls back to these on its own (see nextSeededVideo).
+func seededCandidates(names []string, idx int) []int {
+	vids := videoOrder(names)
+	var out []int
+	for k, v := range vids {
+		if v.i == idx {
+			for _, w := range vids[k+1:] {
+				out = append(out, w.i)
+			}
+			return out
 		}
 	}
-	st := e.streams[hash]
-	e.mu.Unlock()
-	next, hasNext := nextPlayableVideo(names, idx)
-	if !hasNext {
-		// One video: nothing to fall back to, and no window to wait out. A single-file torrent behaves as before.
-		return idx
-	}
-	if e.probeStreamFile(hash, idx, wait) {
-		return idx
-	}
-	e.mu.Lock()
-	if t != nil && t.Info() != nil {
-		files := t.Files()
-		if next < len(files) {
-			files[next].SetPriority(torrent.PiecePriorityNormal)
-		}
-		if idx >= 0 && idx < len(files) {
-			files[idx].SetPriority(torrent.PiecePriorityNone)
-		}
-	}
-	if st != nil {
-		st.File = next
-		st.NoData = false
-	}
-	e.mu.Unlock()
-	if e.probeStreamFile(hash, next, wait) {
-		return next
-	}
-	e.mu.Lock()
-	if st != nil {
-		st.NoData = true
-	}
-	e.mu.Unlock()
-	return idx
+	return nil
 }
 
-// probeStreamOnce runs the first-byte window once per file: a player opens several requests for the same file and
-// each of them must not wait the window out again.
-func (e *torrentEngine) probeStreamOnce(hash string, idx int, wait time.Duration) int {
+// pickSeededVideo probes the chosen file, then each candidate in order. Retained as a pure helper;
+// the stream path deliberately does not use it to switch episodes silently.
+func pickSeededVideo(idx int, candidates []int, probe func(int) bool) (int, bool) {
+	if probe(idx) {
+		return idx, true
+	}
+	for _, c := range candidates {
+		if probe(c) {
+			return c, true
+		}
+	}
+	return idx, false
+}
+
+// discoveryEvidence says whether peer discovery found anything alive for this torrent — a peer in
+// any state, a tracker that answered with seeders/peers, or a DHT with nodes — and a short detail
+// for the log/card. "0 connected peers right now" alone is not evidence a file is unseeded.
+func (e *torrentEngine) discoveryEvidence(hash string) (bool, string) {
+	e.mu.Lock()
+	t := e.find(hash)
+	e.mu.Unlock()
+	if t == nil {
+		return false, "torrent not in the engine"
+	}
+	st := t.Stats()
+	if st.ActivePeers > 0 || st.HalfOpenPeers > 0 || st.TotalPeers > 0 {
+		return true, fmt.Sprintf("%d connected, %d half-open, %d known peer(s)", st.ActivePeers, st.HalfOpenPeers, st.TotalPeers)
+	}
+	seeds, answered := 0, 0
+	trackerProbes.Lock()
+	for _, u := range trackerList(t) {
+		if p := trackerProbes.m[hash+" "+u]; p != nil && !p.busy && p.ok {
+			answered++
+			seeds += p.seeds
+			if len(p.peers) > 0 {
+				trackerProbes.Unlock()
+				return true, fmt.Sprintf("a tracker returned %d peer(s)", len(p.peers))
+			}
+		}
+	}
+	trackerProbes.Unlock()
+	if answered > 0 && seeds > 0 {
+		return true, fmt.Sprintf("%d tracker(s) answered reporting %d seeder(s)", answered, seeds)
+	}
+	if nodes, known := e.dhtNodeCount(); known && nodes > 0 && !torrentIsPrivate(t) {
+		return true, fmt.Sprintf("DHT knows %d node(s), still looking for peers", nodes)
+	}
+	if answered > 0 {
+		return false, fmt.Sprintf("%d tracker(s) answered reporting no seeders", answered)
+	}
+	return false, "no tracker answered, no peers, no DHT nodes"
+}
+
+// nextSeededVideo gives the CHOSEN file its first-byte window while peer recovery runs, and stays
+// on that file. It returns (idx, true) when a byte arrived, and also when none arrived yet but
+// discovery is alive: the player then buffers on the chosen episode while recovery continues,
+// instead of being moved to another episode or told the file is not seeded. It returns
+// (idx, false) only when the window passed and discovery found nothing alive at all.
+func (e *torrentEngine) nextSeededVideo(hash string, idx int, wait time.Duration) (int, bool) {
+	e.mu.Lock()
+	if st := e.streams[hash]; st != nil {
+		st.File = idx
+		st.Note = "Looking for peers for this file\u2026"
+	}
+	if t := e.find(hash); t != nil && t.Info() != nil {
+		if files := t.Files(); idx >= 0 && idx < len(files) {
+			files[idx].SetPriority(torrent.PiecePriorityNormal)
+		}
+	}
+	e.mu.Unlock()
+	// The first pieces are what playback needs; raise them while probing.
+	raised := e.seekPieces(hash, idx, 0, 8)
+	defer e.releasePieces(hash, raised)
+	// Recovery during the wait, not after it: re-announce/DHT/known peers at the start and again
+	// part-way through, throttled so overlapping requests cannot announce-storm.
+	e.recoverPeersThrottled(hash, "first-byte wait", 10*time.Second)
+	done := make(chan struct{})
+	go func() {
+		tick := time.NewTicker(8 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+				e.recoverPeersThrottled(hash, "first-byte wait", 8*time.Second)
+			}
+		}
+	}()
+	got := e.probeStreamFile(hash, idx, wait)
+	close(done)
+	if got {
+		e.mu.Lock()
+		if st := e.streams[hash]; st != nil {
+			st.NoData, st.Note = false, ""
+		}
+		e.mu.Unlock()
+		return idx, true
+	}
+	alive, detail := e.discoveryEvidence(hash)
+	e.mu.Lock()
+	if st := e.streams[hash]; st != nil {
+		st.File = idx
+		if alive {
+			st.NoData = false
+			st.Note = "Waiting for a peer for this file \u2014 Sail is re-asking its trackers and the DHT. Playback will start when one connects."
+		} else {
+			st.NoData = true
+			st.Note = "No peers found for this file yet. Sail re-asked its trackers and the DHT; try Watch again in a moment, or add trackers."
+		}
+	}
+	e.mu.Unlock()
+	sailLogC("TORRENT", "stream %s: file %d delivered nothing in %s; discovery alive %v (%s); staying on the chosen file", hash, idx, wait, alive, detail)
+	if alive {
+		// Keep recovery going behind the player's buffering.
+		e.recoverPeersThrottled(hash, "waiting for first peer", 15*time.Second)
+	}
+	return idx, alive
+}
+
+// probeStreamOnce runs the first-byte window once per file (the player opens several requests for
+// the same file), except that a no-data answer expires: a later request after streamReprobeAfter
+// probes again, because peers may have arrived since.
+func (e *torrentEngine) probeStreamOnce(hash string, idx int, wait time.Duration) (int, bool) {
 	e.mu.Lock()
 	st := e.streams[hash]
 	if st == nil {
 		e.mu.Unlock()
-		return idx
+		return idx, true
 	}
-	if st.Probed {
-		cur := st.File
+	if st.Probed && (!st.NoData || time.Since(st.ProbedAt) < streamReprobeAfter) {
+		cur, dead := st.File, st.NoData
 		e.mu.Unlock()
-		return cur
+		if cur != idx {
+			// Never answer a request for one episode with another episode's probe result.
+			cur = idx
+		}
+		return cur, !dead
 	}
-	st.Probed = true
+	st.Probed, st.ProbedAt, st.NoData = true, time.Now(), false
 	e.mu.Unlock()
 	return e.nextSeededVideo(hash, idx, wait)
 }
 
-// streamNote is the one line the watch card shows when no video of the torrent delivered a byte: the file is not
-// being seeded, so waiting longer cannot help and the player has nothing to play. The caller holds e.mu.
+// streamNote is the progress/status line the watch card shows for this stream. Caller holds e.mu.
 func (e *torrentEngine) streamNote(hash string) string {
-	if st := e.streams[hash]; st != nil && st.NoData {
-		return "This file is not being seeded. Try another episode or another torrent."
+	if st := e.streams[hash]; st != nil {
+		if st.Note != "" {
+			return st.Note
+		}
+		if st.NoData {
+			return "No peers found for this file yet. Try Watch again in a moment, or add trackers."
+		}
 	}
 	return ""
 }
@@ -689,6 +843,7 @@ func (a *App) hopStream(hash string, idx int) error {
 	// answered from the state of the episode before, so a hop to a file the swarm does not seed sat at 0 KB for
 	// ever with the old episode's last frame on screen, which looks exactly like "the arrow did nothing".
 	e.resetStreamProbe(hash)
+	e.recoverPeersThrottled(hash, "episode hop", 10*time.Second)
 	sailLogC("TORRENT", "hop %s: the player asked for file %d (%s), the stream moved to it", hash, idx, filepath.Base(names[idx]))
 	a.refreshPnJSON(hash, idx)
 	a.refreshSubPanelLive(hash, idx)
@@ -739,13 +894,25 @@ func (a *App) torrentStreamHTTP(w http.ResponseWriter, r *http.Request, route st
 			return
 		}
 	}
-	// A pack's file can be one the swarm does not seed. Before serving the first request for it, give it a short
-	// window; when it delivers nothing and the torrent holds another video, select that one and send the player
-	// there instead of hanging until it dies with nothing on screen.
+	// First request for the chosen file: give it its first-byte window while recovery runs, and
+	// stay on this episode. Sail used to move silently to the next episode after 6 s, and to call
+	// a file "not being seeded" purely because no peer was connected yet. Now a refusal happens
+	// only when discovery found nothing alive; otherwise the player buffers on the chosen file
+	// while recovery continues behind it, with the card showing the waiting note.
 	if rangeStart(r) == 0 {
-		if n := e.probeStreamOnce(parts[0], idx, streamProbeWait); n != idx {
-			sailLogC("TORRENT", "stream %s: file %d delivered nothing in %s, moving the player to file %d", parts[0], idx, streamProbeWait, n)
-			http.Redirect(w, r, fmt.Sprintf("/%s/torrent-stream/%s/%d", a.token, parts[0], n), http.StatusFound)
+		if _, ok := e.probeStreamOnce(parts[0], idx, streamProbeWait); !ok {
+			sailLogC("TORRENT", "stream %s: file %d delivered nothing and discovery found nothing alive; refusing for now", parts[0], idx)
+			http.Error(w, "No peers found for this file yet. Sail re-asked its trackers and the DHT; try Watch again in a moment, or add trackers.", http.StatusServiceUnavailable)
+			return
+		}
+	} else {
+		// A range request does not re-probe, but it must not resurrect a file with a fresh
+		// no-data answer. An expired answer lets the range through: peers may have arrived.
+		e.mu.Lock()
+		dead := st != nil && st.NoData && st.File == idx && time.Since(st.ProbedAt) < streamReprobeAfter
+		e.mu.Unlock()
+		if dead {
+			http.Error(w, "No peers found for this file yet. Try Watch again in a moment, or add trackers.", http.StatusServiceUnavailable)
 			return
 		}
 	}
@@ -802,6 +969,9 @@ func (a *App) torrentStreamHTTP(w http.ResponseWriter, r *http.Request, route st
 		defer tick.Stop()
 		var last int64
 		lastAt := began
+		lastLog := time.Time{}
+		lastPeers := -1
+		stalledSince := time.Time{}
 		for {
 			select {
 			case <-stop:
@@ -814,15 +984,37 @@ func (a *App) torrentStreamHTTP(w http.ResponseWriter, r *http.Request, route st
 					st = t.Stats()
 				}
 				e.mu.Unlock()
+				if t != nil && st.ActivePeers > 0 {
+					// Remember live peers so a drop to zero can re-dial them.
+					e.knownPeersSnapshot(parts[0], t)
+				}
 				sent := sw.sent()
 				rate := float64(sent-last) / time.Since(lastAt).Seconds() / 1024
+				moved := sent != last
 				last, lastAt = sent, time.Now()
-				sailLogC("TORRENT", "stream %s: from %d MB, %.0fs in, %d KB served (%.0f KB/s to the player), first byte %s, peers %d connected %d half-open %d total",
-					short, from>>20, time.Since(began).Seconds(), sent>>10, rate, sw.firstByte(), st.ActivePeers, st.HalfOpenPeers, st.TotalPeers)
+				if moved {
+					stalledSince = time.Time{}
+				} else if stalledSince.IsZero() {
+					stalledSince = time.Now()
+				}
+				// Mid-stream continuity: bytes stopped (or peers hit zero) while the player
+				// is waiting. Re-announce, kick the DHT and re-dial known peers now, at
+				// most every 20 s, instead of serving 0 KB/s for minutes.
+				if !moved && time.Since(stalledSince) >= 10*time.Second {
+					e.recoverPeersThrottled(parts[0], "stream stalled", 20*time.Second)
+				}
+				// Log on change, or every 30 s while stalled — not an identical line every
+				// 5 s for the whole stall.
+				if moved || st.ActivePeers != lastPeers || time.Since(lastLog) >= 30*time.Second {
+					lastLog, lastPeers = time.Now(), st.ActivePeers
+					sailLogC("TORRENT", "stream %s: from %d MB, %.0fs in, %d KB served (%.0f KB/s to the player), first byte %s, peers %d connected %d half-open %d total",
+						short, from>>20, time.Since(began).Seconds(), sent>>10, rate, sw.firstByte(), st.ActivePeers, st.HalfOpenPeers, st.TotalPeers)
+				}
 			}
 		}
 	}()
 	http.ServeContent(sw, r, name, time.Time{}, rd)
+	e.noteStreamServed(parts[0], sw.sent())
 	sw.mu.Lock()
 	sw.finished = true
 	sw.mu.Unlock()
@@ -940,11 +1132,24 @@ var playerRunning atomic.Bool
 // card once and a second playback of the same torrent closes the next one.
 var playerStartSeen sync.Map
 
+// playerPlayedHashes remembers, per torrent, that playback really started in this launch. The
+// single global playerRunning flag is reset by every launch, so a second player (or a retry) could
+// erase the first playback's evidence before its exit goroutine read it — and with it the
+// Keep/Delete question for a stream-only torrent.
+var playerPlayedHashes sync.Map
+
+func playerPlayedFor(hash string) bool {
+	_, ok := playerPlayedHashes.Load(hash)
+	return ok
+}
+
 // notePlayerPlayback runs when the player itself reports that the video is playing (its position moving), which is
 // the only evidence that something is on screen. The player's first byte request is not: mpv asks for bytes before
 // it draws a frame, so the card closed while the window was still empty. why names the signal for the log.
 func notePlayerPlayback(hash, why string) {
+	playerPlayedHashes.Store(hash, true)
 	if _, seen := playerStartSeen.LoadOrStore(hash, true); seen {
+		playerRunning.Store(true)
 		return
 	}
 	playerRunning.Store(true)
@@ -1010,7 +1215,8 @@ var startTorrentPlayer = func(url, title string, x playerExtra) (<-chan struct{}
 	// The card stays open until playback really starts: the player's own request for the video's bytes is what
 	// closes it (see notePlayerPlayback), never the player process merely existing.
 	playerRunning.Store(false)
-	playerStartSeen.Range(func(k, _ any) bool { playerStartSeen.Delete(k); return true })
+	playerStartSeen.Delete(x.Hash)
+	playerPlayedHashes.Delete(x.Hash)
 	go bringPlayerToFront(cmd.Process.Pid)
 	ch := make(chan struct{})
 	// The card closes on the player's own word that it is playing, never on the first byte request.
@@ -1018,7 +1224,7 @@ var startTorrentPlayer = func(url, title string, x playerExtra) (<-chan struct{}
 	go startPlayerIdleWatch(ch, 2500*time.Millisecond)
 	go func() {
 		err := cmd.Wait()
-		played := playerRunning.Load()
+		played := playerRunning.Load() || playerPlayedFor(x.Hash)
 		// playerRunning is cleared by whoever reads this exit below, not here: the card logic runs on
 		// another goroutine and has to see the same answer the log line just wrote.
 		sailLogC("PLAYER", "the player exited after %.1f s (%v), playback had started: %v", time.Since(launchedAt).Seconds(), err, played)
@@ -1056,7 +1262,10 @@ func (a *App) watchTorrentWithSub(hash string, idx int, temp bool, title, localS
 	// online subtitle can never be picked.
 	subLangs, subFiles := a.playerSubExtra(hash, idx)
 	subNote := a.subSearchNote()
-	x := playerExtra{Style: style, Hash: hash, SubLangs: subLangs, SubFiles: subFiles, SubNote: subNote}
+	// The panel lists the subtitle files inside the torrent; picking one loads it from this address (the skin
+	// appends the file index). Without it the pick silently did nothing.
+	x := playerExtra{Style: style, Hash: hash, SubLangs: subLangs, SubFiles: subFiles, SubNote: subNote,
+		SubBase: fmt.Sprintf("http://%s/%s/torrent-sub-file/%s", a.host, a.token, hash)}
 	// The arrows and their hover cards need this video's neighbours, and the skin reads them from sail-pn.json
 	// when it loads. Filling them here, before the write below and before the player starts, is what puts them
 	// on screen; a file written with only the address said "single" and both arrows were missing until a hop.
@@ -1074,6 +1283,7 @@ func (a *App) watchTorrentWithSub(hash string, idx int, temp bool, title, localS
 		x.PrevURL = x.PrevDirect
 	}
 	watchName := ""
+	subGen := int64(0)
 	if localSub != "" {
 		x.SubFile = localSub
 	} else if names := e.videoNames(hash); idx >= 0 && idx < len(names) {
@@ -1083,17 +1293,14 @@ func (a *App) watchTorrentWithSub(hash string, idx int, temp bool, title, localS
 		if len(videoOrder(names)) > 1 {
 			title = strings.TrimSuffix(filepath.Base(watchName), filepath.Ext(watchName))
 		}
+		// A fresh session for this playback: candidates left over from an earlier episode or playback
+		// must not populate this one's panel or T menu.
+		subGen = beginSubSearch(hash, watchName, findSubLang(a.subLangSetting()).Code)
 		if loadSubKeys(a.dir) != (subKeys{}) {
 			// Keys exist: the player opens at once and the search runs in the background, then
 			// the results are pushed to the running player (see streamSubtitlesLive). The U key
 			// can search again later.
-			if getSubSession(hash) == nil {
-				setSubSession(hash, &subSession{File: watchName, Lang: findSubLang(a.subLangSetting()).Code})
-			}
 			x.SubURL = fmt.Sprintf("http://%s/%s/subtitle-auto/%s", a.host, a.token, hash)
-		}
-		if ss := getSubSession(hash); ss != nil {
-			x.SubCands = ss.Cands
 		}
 	}
 	// The card goes on screen first. The player used to launch before the card window existed, so the card opened
@@ -1115,24 +1322,35 @@ func (a *App) watchTorrentWithSub(hash string, idx int, temp bool, title, localS
 	}
 	go func() {
 		<-done
-		// The card belongs to a playback that started. A player that ended before it ever read a byte never
-		// showed anything, so the card stays up with its own message instead of flashing away with no trace.
-		played := playerRunning.Load()
+		played := playerRunning.Load() || playerPlayedFor(hash)
 		if played {
 			playerRunning.Store(false)
 			closeAuxViewsOfKind("watch")
 		} else {
-			sailLogC("PLAYER", "the player ended before playback started; the card was left open and the torrent is not marked closed")
+			sailLogC("PLAYER", "the player ended without a playback report; served/downloaded bytes still decide the Keep/Delete question")
 		}
 		e.StreamReleased(hash, played)
-		// The Keep or delete question belongs to a playback that happened. Nothing played, so nothing is asked:
-		// the torrent stays in the list, where he can try it again or remove it himself.
-		if temp && played {
-			// The Keep or Delete question lives in the main window's torrents view, so the page is told to show
-			// that view and to refresh, and the window is raised: the question must be in front of him, not
-			// waiting behind the window for him to find the right tab.
-			evalInMain("try{if(typeof tab==='function')tab('torrents')}catch(e){}try{if(typeof refresh==='function')refresh()}catch(e){}")
-			go raiseMain()
+		playerPlayedHashes.Delete(hash)
+		if temp {
+			if _, closed := e.streamClosedPending(hash); closed {
+				// The Keep or Delete question lives in the torrents view. Tell that view — via
+				// its own exported refresh, not the main page's refresh() which never looked
+				// at streamClosed — to show itself and re-read the list, raise the window,
+				// and repeat the nudge: a dialog or tab switch at the first instant must not
+				// swallow the question. askStream itself de-duplicates while it is open.
+				script := "try{if(typeof tab==='function')tab('torrents')}catch(e){}try{if(window.torrentsInternals&&typeof window.torrentsInternals.refresh==='function')window.torrentsInternals.refresh()}catch(e){}"
+				evalInMain(script)
+				go raiseMain()
+				go func() {
+					for _, d := range []time.Duration{1500 * time.Millisecond, 4 * time.Second} {
+						time.Sleep(d)
+						if _, still := e.streamClosedPending(hash); !still {
+							return
+						}
+						evalInMain(script)
+					}
+				}()
+			}
 		}
 	}()
 	// The player's loading screen takes the title's artwork, and the hover cards take frames of the videos
@@ -1147,7 +1365,7 @@ func (a *App) watchTorrentWithSub(hash string, idx int, temp bool, title, localS
 	if localSub == "" && watchName != "" {
 		// Online subtitles search after launch: the player never waits for it. Results are written
 		// next to the player controls, where the skin and the track menu pick them up live.
-		go a.streamSubtitlesLive(hash, watchName, x.SubLangs, x.SubFiles)
+		go a.streamSubtitlesLiveGen(hash, watchName, x.SubLangs, x.SubFiles, subGen)
 	}
 	return nil
 }

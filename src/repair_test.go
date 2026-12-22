@@ -126,7 +126,7 @@ func TestRepairDownloadUsesJobFolder(t *testing.T) {
 		t.Fatal("wrong destination")
 	}
 }
-func TestRepairScheduledJobStartsWhileQueueHeld(t *testing.T) {
+func TestRepairScheduledJobWaitsWhileQueueHeld(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("scheduled")) }))
 	defer srv.Close()
 	a := testApp(t)
@@ -137,8 +137,19 @@ func TestRepairScheduledJobStartsWhileQueueHeld(t *testing.T) {
 	a.mu.Lock()
 	started := j.Running
 	a.mu.Unlock()
+	if started || j.Status != "scheduled" {
+		t.Fatal("due schedule started while the queue was held")
+	}
+	// Once the queue runs again, the still-due job starts.
+	a.mu.Lock()
+	a.state.QueuePaused = false
+	a.mu.Unlock()
+	a.scheduleStep()
+	a.mu.Lock()
+	started = j.Running
+	a.mu.Unlock()
 	if !started {
-		t.Fatal("due schedule blocked")
+		t.Fatal("due schedule did not start after the queue resumed")
 	}
 	for n := 0; n < 100; n++ {
 		a.mu.Lock()

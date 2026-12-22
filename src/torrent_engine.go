@@ -188,10 +188,14 @@ func (e *torrentEngine) start() (*torrent.Client, error) {
 		cfg.HandshakesTimeout = maxHandshakeTimeout
 	}
 	if e.local {
+		// Tests only: loopback TCP, nothing else. Binding every interface left the listen address as
+		// 0.0.0.0, which does not reach a local seeder on every system, and uTP needs UDP.
 		cfg.NoDHT = true
 		cfg.ListenPort = 0
+		cfg.ListenHost = func(string) string { return "127.0.0.1" }
 		cfg.DisableTrackers = true
 		cfg.DisableIPv6 = true
+		cfg.DisableUTP = true
 	}
 	c, err := torrent.NewClient(cfg)
 	if err != nil && cfg.ListenPort != 0 {
@@ -236,7 +240,9 @@ func (e *torrentEngine) watchDone(stop chan struct{}) {
 			e.queueStepLocked()
 			e.mu.Unlock()
 			ticks++
-			if ticks%12 == 0 {
+			if ticks%3 == 0 {
+				// Every 15 s; recovery itself is throttled per torrent, so a swarm that
+				// drops to zero mid-stream is noticed in seconds, not up to a minute later.
 				e.topUpPeers()
 			}
 		}
@@ -254,60 +260,57 @@ var peerTopUpAt = struct {
 	m map[string]time.Time
 }{m: map[string]time.Time{}}
 
-// topUpPeers keeps peer discovery going while a download runs. The library announces on its own schedule and
-// re-dials what it knows, but a swarm it found nothing in stays quiet for a long time. Adding the torrent's own
-// trackers again does not ask them anything - the library merges the addresses it already has - so the peers
-// Sail's own tracker checks have already been told about are handed to the torrent directly, which is what
-// brings a torrent with no connections back without a manual reannounce. Only a torrent that is still missing
-// data, has fewer than three connected peers and has not been asked in the last minute is touched, so this
-// never becomes a loop.
+// topUpPeers keeps peer discovery going while a download runs. Only a torrent still missing data with
+// few connected peers is touched, and recovery is throttled per torrent, so this never becomes a loop.
 const (
 	// maxHalfOpenPerTorrent bounds the dials that have not answered yet, so a handful of dead peers cannot
 	// occupy every slot a live peer needs. maxHalfOpenTotal does the same across all torrents, and
 	// maxHandshakeTimeout decides how long a slot is held before the peer is treated as dead.
-	maxHalfOpenPerTorrent = 8
+	maxHalfOpenPerTorrent = 16
 	maxHalfOpenTotal      = 64
-	maxHandshakeTimeout   = 4 * time.Second
+	maxHandshakeTimeout   = 2 * time.Second
 )
 
 func (e *torrentEngine) topUpPeers() {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.client == nil {
+		e.mu.Unlock()
 		return
 	}
+	var need []string
 	for _, t := range e.client.Torrents() {
-		if t.Info() == nil || t.BytesMissing() == 0 {
-			continue
-		}
-		if t.Stats().ActivePeers >= 3 {
+		if t.Info() != nil && t.BytesMissing() == 0 {
 			continue
 		}
 		hash := t.InfoHash().HexString()
-		peerTopUpAt.Lock()
-		last := peerTopUpAt.m[hash]
-		if time.Since(last) < time.Minute {
-			peerTopUpAt.Unlock()
-			continue
-		}
-		peerTopUpAt.m[hash] = time.Now()
-		peerTopUpAt.Unlock()
-		if peers := probePeers(t, maxRecoverPeers); len(peers) > 0 {
-			if n := t.AddPeers(peers); n > 0 {
-				sailLogC("TORRENT", "%s: %d peer(s) from its trackers handed to the torrent while it had %d connected", hash, n, t.Stats().ActivePeers)
+		// Remember who is connected now, while they still are: after a drop to zero these are
+		// the addresses recovery re-dials first.
+		var connected []torrent.PeerInfo
+		for _, c := range t.PeerConns() {
+			if c.RemoteAddr != nil {
+				connected = append(connected, torrent.PeerInfo{Addr: c.RemoteAddr})
 			}
 		}
-		var tier []string
-		for _, u := range trackerList(t) {
-			if validTrackerURL(u) {
-				tier = append(tier, u)
-			}
-		}
-		if len(tier) == 0 {
+		e.rememberPeersLocked(hash, connected)
+		if e.paused[hash] || e.queued[hash] {
 			continue
 		}
-		t.AddTrackers([][]string{tier})
-		sailLogC("TORRENT", "%s: %d peers while %d bytes are still missing, asked its %d trackers for peers again", hash, t.Stats().ActivePeers, t.BytesMissing(), len(tier))
+		// A streaming torrent gets help sooner and at a higher peer floor: playback needs a
+		// live swarm, not merely a download that will finish eventually.
+		floor := 3
+		if e.streams[hash] != nil {
+			floor = 5
+		}
+		if t.Stats().ActivePeers < floor {
+			need = append(need, hash)
+		}
+	}
+	e.mu.Unlock()
+	for _, hash := range need {
+		// Real recovery (known peers + DHT kick + our own tracker announce asking for peers),
+		// throttled per torrent. Re-adding tracker addresses the library already has, which is
+		// what this used to do, announces nothing.
+		e.recoverPeersThrottled(hash, "periodic top-up", 45*time.Second)
 	}
 }
 
@@ -810,16 +813,63 @@ func (e *torrentEngine) Close() {
 	}
 }
 
-// Inspect adds a magnet or .torrent without downloading anything and waits for the file list.
+// inspectWait is how long Inspect waits for a magnet's file list. A test shortens it.
+var inspectWait = 90 * time.Second
+
+// inspectTargetHash names the torrent a magnet or .torrent file refers to without adding anything, so Inspect
+// can tell a torrent Sail already has from one it is about to create.
+func inspectTargetHash(magnet string, data []byte) (string, bool) {
+	if magnet != "" {
+		m, err := metainfo.ParseMagnetUri(magnet)
+		if err != nil {
+			return "", false
+		}
+		return m.InfoHash.HexString(), true
+	}
+	mi, err := metainfo.Load(bytesReader(data))
+	if err != nil {
+		return "", false
+	}
+	return mi.HashInfoBytes().HexString(), true
+}
+
+// Inspect adds a magnet or .torrent without downloading anything and waits for the file list. Inspecting a
+// torrent Sail already has (the same magnet clicked again while it downloads) changes nothing about it: it is
+// not hidden as pending, its file priorities are not reset, and a metadata timeout does not remove it. Only a
+// torrent this Inspect created is pending, held at priority None, and removed when no file list arrives.
 func (e *torrentEngine) Inspect(magnet string, data []byte) (torrentInfo, error) {
+	knownHash, known := inspectTargetHash(magnet, data)
+	created, wasPending := false, false
+	if known {
+		e.mu.Lock()
+		if e.pending == nil {
+			e.pending = map[string]bool{}
+		}
+		if e.find(knownHash) == nil && !e.pending[knownHash] {
+			// Claim it before adding, so a second Inspect of the same magnet sees it as existing
+			// instead of also believing it created (and may later delete) the torrent.
+			e.pending[knownHash] = true
+			created = true
+		} else {
+			wasPending = e.pending[knownHash]
+		}
+		e.mu.Unlock()
+	}
 	var hash string
 	var err error
-	if magnet != "" {
+	if known && !created {
+		hash = knownHash // already here: adding it again would merge trackers into a running torrent
+	} else if magnet != "" {
 		hash, err = e.AddMagnet(magnet)
 	} else {
 		hash, err = e.AddFile(data)
 	}
 	if err != nil {
+		if created {
+			e.mu.Lock()
+			delete(e.pending, knownHash)
+			e.mu.Unlock()
+		}
 		return torrentInfo{}, err
 	}
 	e.mu.Lock()
@@ -827,7 +877,10 @@ func (e *torrentEngine) Inspect(magnet string, data []byte) (torrentInfo, error)
 	if e.pending == nil {
 		e.pending = map[string]bool{}
 	}
-	e.pending[hash] = true
+	if created || !known {
+		e.pending[hash] = true
+		created = true
+	}
 	e.mu.Unlock()
 	if t == nil {
 		return torrentInfo{}, errors.New("torrent not found")
@@ -844,18 +897,25 @@ func (e *torrentEngine) Inspect(magnet string, data []byte) (torrentInfo, error)
 	waitStart := time.Now()
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
-	deadline := time.NewTimer(90 * time.Second)
+	deadline := time.NewTimer(inspectWait)
 	defer deadline.Stop()
 	// Ask every tracker of the magnet straight away and record the answers, so the log and the final error can
 	// name what peer discovery actually did instead of guessing.
 	outcome := &announceOutcome{}
+	e.applyTrackerList(t)
 	go e.logTrackers(hash, t, outcome)
+	e.recoverPeersThrottled(hash, "magnet inspect", 15*time.Second)
 	for waiting := true; waiting; {
 		select {
 		case <-t.GotInfo():
 			waiting = false
 		case <-tick.C:
 			st := t.Stats()
+			if st.ActivePeers == 0 {
+				// Peers die and totals drop to zero mid-wait; keep discovery going instead of
+				// sitting out the whole 90s on the first answer.
+				e.recoverPeersThrottled(hash, "magnet inspect", 15*time.Second)
+			}
 			sailLogC("TORRENT", "inspect %s: %.0fs waiting for the file list, peers %d connected, %d half-open, %d pending, %d total, %s",
 				hash, time.Since(waitStart).Seconds(), st.ActivePeers, st.HalfOpenPeers, st.PendingPeers, st.TotalPeers, e.dhtStatus())
 		case <-deadline.C:
@@ -864,22 +924,36 @@ func (e *torrentEngine) Inspect(magnet string, data []byte) (torrentInfo, error)
 			nodes, nodesKnown := e.dhtNodeCount()
 			sailLogC("TORRENT", "inspect %s: gave up after %.0fs, peers %d connected, %d half-open, %d pending, %d total, %s, trackers answered %d of %d with %d seeder(s)",
 				hash, time.Since(waitStart).Seconds(), st.ActivePeers, st.HalfOpenPeers, st.PendingPeers, st.TotalPeers, e.dhtStatus(), answered, answered+failed, seeds)
-			e.Remove(hash)
+			// Only a torrent this Inspect created, and that nobody has started since, is removed. An
+			// existing download that was merely re-inspected stays exactly as it was.
+			e.mu.Lock()
+			stillPending := e.pending[hash]
+			e.mu.Unlock()
+			if created && stillPending {
+				e.Remove(hash)
+			}
 			if st.ActivePeers+st.HalfOpenPeers+st.PendingPeers+st.TotalPeers == 0 {
 				return torrentInfo{}, errors.New(magnetNoPeerMessage(answered, failed, seeds, nodes, nodesKnown))
 			}
 			return torrentInfo{}, errors.New("Peers were found but none sent the file list in time. Try again, or use a .torrent file instead.")
 		}
 	}
+	// Hold a newly inspected torrent at priority None until the user chooses files. A torrent that was
+	// already downloading keeps its priorities; the pending check also covers a start that raced this
+	// Inspect, whose choices must not be reset either.
 	e.mu.Lock()
-	for _, f := range t.Files() {
-		f.SetPriority(torrent.PiecePriorityNone)
+	if e.pending[hash] {
+		for _, f := range t.Files() {
+			f.SetPriority(torrent.PiecePriorityNone)
+		}
 	}
 	e.mu.Unlock()
 	for _, ti := range e.list(true) {
 		if ti.Hash == hash {
-			for i := range ti.Files {
-				ti.Files[i].Priority = "normal"
+			if created || wasPending {
+				for i := range ti.Files {
+					ti.Files[i].Priority = "normal"
+				}
 			}
 			return ti, nil
 		}
@@ -1010,27 +1084,53 @@ func (e *torrentEngine) Export(hash string) ([]byte, string, error) {
 	return b, t.Name(), err
 }
 
-// AddTrackers adds tracker URLs (http, https or udp only).
+// AddTrackers adds tracker URLs (udp, http, https, ws or wss).
 func (e *torrentEngine) AddTrackers(hash string, urls []string) error {
+	_, err := e.AddTrackersReport(hash, urls)
+	return err
+}
+
+// AddTrackersReport is AddTrackers with the accepted/rejected breakdown. The input may be one pasted
+// blob (newline/blank/comma/semicolon/space separated, quoted or bracketed) or a list of addresses.
+// Usable entries are applied and re-announced at once even when others are rejected or already present;
+// only a paste with nothing new and usable in it is an error, and the report says why each entry failed.
+func (e *torrentEngine) AddTrackersReport(hash string, urls []string) (trackerParseResult, error) {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	t := e.find(hash)
 	if t == nil {
-		return errors.New("torrent not found")
+		e.mu.Unlock()
+		return trackerParseResult{Accepted: []string{}, Rejected: []trackerRejection{}}, errors.New("torrent not found")
+	}
+	res := parseTrackerInput(urls, trackerList(t))
+	if len(res.Accepted) == 0 {
+		e.mu.Unlock()
+		// All duplicates is not an error: the list already has them. Still re-announce,
+		// which is usually why the user pasted them again.
+		allDup := len(res.Rejected) > 0
+		for _, r := range res.Rejected {
+			if r.Reason != "duplicate or already in the list" {
+				allDup = false
+			}
+		}
+		if allDup {
+			e.recoverPeersAsync(hash, "trackers already in list", true)
+			return res, nil
+		}
+		return res, errors.New("no valid tracker address")
 	}
 	var tier [][]string
-	for _, u := range urls {
-		u = strings.TrimSpace(u)
-		l := strings.ToLower(u)
-		if strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "udp://") {
-			tier = append(tier, []string{u})
-		}
-	}
-	if len(tier) == 0 {
-		return errors.New("no valid tracker address")
+	for _, u := range res.Accepted {
+		tier = append(tier, []string{u})
 	}
 	t.AddTrackers(tier)
-	return nil
+	e.persistLocked()
+	e.mu.Unlock()
+	e.ResetTrackerProbes(hash)
+	// Ask the new trackers (and the DHT, and known peers) now instead of waiting for the library's
+	// announce schedule, which may be backed off for minutes after earlier failures.
+	e.recoverPeersAsync(hash, "trackers added", true)
+	sailLogC("TORRENT", "trackers added to %s: %d accepted, %d rejected", hash, len(res.Accepted), len(res.Rejected))
+	return res, nil
 }
 
 func (e *torrentEngine) displayName(h, def string) string {

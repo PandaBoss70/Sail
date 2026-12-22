@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -105,6 +106,17 @@ type metaProvider interface {
 	Search(ctx context.Context, title string, year int) ([]metaCandidate, error)
 	Meta(ctx context.Context, c metaCandidate, m *mediaMeta) error
 	Enrich(ctx context.Context, m *mediaMeta) error
+}
+
+// metaEnrichOnly is implemented by providers that can only enrich a matched title (ratings,
+// artwork) and cannot search. They are never asked to search and never count as having answered:
+// counting their empty success as an answer let a lookup where every real source was unreachable
+// report "none of the sources know this title".
+type metaEnrichOnly interface{ enrichOnly() bool }
+
+func isEnrichOnly(p metaProvider) bool {
+	e, ok := p.(metaEnrichOnly)
+	return ok && e.enrichOnly()
 }
 
 // metaKeys are the user's own service keys, stored sealed on disk like the subtitle keys.
@@ -257,6 +269,16 @@ func metaProviders(keys metaKeys, adult bool) []metaProvider {
 
 // titleScore rates how well a candidate matches the search, higher is better.
 func titleScore(want string, year int, c metaCandidate) int {
+	return titleScoreKind(want, year, c, "")
+}
+
+// titleScoreKind is titleScore with the kind the file name implies ("series" when it carries an
+// episode marker). Prefix and contains matches must land on word boundaries: "Up" used to score
+// a good match against "Upstairs" and stop the search waiting for the real film, and an empty
+// candidate title scored as a prefix of everything. A same-title candidate of the wrong kind
+// (the film when the file is an episode) is penalised below a right-kind prefix match instead
+// of tying with it and winning on provider order.
+func titleScoreKind(want string, year int, c metaCandidate, wantKind string) int {
 	norm := func(s string) string {
 		s = strings.ToLower(strings.TrimSpace(s))
 		for _, r := range []string{":", "-", "'", ".", ",", "!", "?", "  "} {
@@ -265,16 +287,22 @@ func titleScore(want string, year int, c metaCandidate) int {
 		return strings.Join(strings.Fields(s), " ")
 	}
 	w, g := norm(want), norm(c.Title)
+	if w == "" || g == "" {
+		return -1
+	}
 	sc := 0
 	switch {
 	case g == w:
 		sc = 100
-	case strings.HasPrefix(g, w) || strings.HasPrefix(w, g):
+	case strings.HasPrefix(g, w+" ") || strings.HasPrefix(w, g+" "):
 		sc = 70
-	case strings.Contains(g, w) || strings.Contains(w, g):
+	case strings.Contains(" "+g+" ", " "+w+" ") || strings.Contains(" "+w+" ", " "+g+" "):
 		sc = 40
 	default:
 		return -1
+	}
+	if wantKind != "" && c.Kind != "" && c.Kind != wantKind {
+		sc -= 40
 	}
 	if year > 0 && c.Year != "" {
 		if strings.HasPrefix(c.Year, itoa(year)) {
@@ -297,8 +325,78 @@ type metaCacheEntry struct {
 	Reason    string        `json:"reason,omitempty"`
 	// SceneQuery is the reading of an adult name that resolved it, so the picker opens on the item's own
 	// words instead of the cast name the record happens to carry.
-	SceneQuery string    `json:"sceneQuery,omitempty"`
-	Updated    time.Time `json:"updated"`
+	SceneQuery string `json:"sceneQuery,omitempty"`
+	// Keys is the set of keyed providers that were configured when this record was fetched
+	// (names only, never key values). Adding a provider (say a Fanart key for artwork) makes
+	// an older record stale, so the new source gets to enrich it instead of the record being
+	// served forever as it was first fetched.
+	Keys string `json:"keys,omitempty"`
+	// Manual marks a record the user picked by hand. It never expires and a key change never
+	// replaces it: an automatic re-lookup must not undo the user's own choice.
+	Manual  bool      `json:"manual,omitempty"`
+	Updated time.Time `json:"updated"`
+}
+
+// metaSuccessTTL is how long a successful lookup is trusted. Providers fix their data and a
+// wrong-but-plausible match should not be permanent; after this the title is looked up again.
+const metaSuccessTTL = 30 * 24 * time.Hour
+
+// metaKeySet names the keyed providers configured in keys, in registry order.
+func metaKeySet(keys metaKeys) string {
+	var have []string
+	for _, svc := range metaServices {
+		if keys.get(svc) != "" {
+			have = append(have, svc)
+		}
+	}
+	return strings.Join(have, ",")
+}
+
+// metaKeySetNow is metaKeySet for the keys on disk, cached by the keys file's stamp so the
+// polling lookup path does not unseal the keys file on every call.
+var metaKeySetCache struct {
+	sync.Mutex
+	dir, stamp, set string
+}
+
+func metaKeySetNow(dir string) string {
+	stamp := ""
+	if st, err := os.Stat(metaKeysFile(dir)); err == nil {
+		stamp = fmt.Sprintf("%d-%d", st.ModTime().UnixNano(), st.Size())
+	}
+	metaKeySetCache.Lock()
+	defer metaKeySetCache.Unlock()
+	if metaKeySetCache.dir == dir && metaKeySetCache.stamp == stamp && stamp != "" {
+		return metaKeySetCache.set
+	}
+	set := metaKeySet(loadMetaKeys(dir))
+	metaKeySetCache.dir, metaKeySetCache.stamp, metaKeySetCache.set = dir, stamp, set
+	return set
+}
+
+// metaEntryStale reports whether a cached record should be looked up again: a success older
+// than metaSuccessTTL, or any record fetched before a provider key that is configured now was
+// added. A manual pick is never stale. Removing a key does not stale a record (the data it
+// already holds stays valid).
+func metaEntryStale(e *metaCacheEntry, keySet string, now time.Time) bool {
+	if e == nil || e.Manual {
+		return false
+	}
+	if e.Meta != nil && !e.Updated.IsZero() && now.Sub(e.Updated) > metaSuccessTTL {
+		return true
+	}
+	have := map[string]bool{}
+	for _, svc := range strings.Split(e.Keys, ",") {
+		if svc != "" {
+			have[svc] = true
+		}
+	}
+	for _, svc := range strings.Split(keySet, ",") {
+		if svc != "" && !have[svc] {
+			return true
+		}
+	}
+	return false
 }
 
 func metaCacheDir(stateDir string) string { return filepath.Join(stateDir, "meta-cache") }
@@ -306,7 +404,37 @@ func metaCacheDir(stateDir string) string { return filepath.Join(stateDir, "meta
 // metaFailRetry is how long a failed lookup is trusted before the sources are asked again.
 const metaFailRetry = 10 * time.Minute
 
+// metaNoAnswerRetry: when NO source answered (DNS/connect outage), the failure is a network
+// moment, not a verdict on the title (live: Reacher auto lookup all-DNS-timeout, manual search
+// 15s later found 23 candidates). Such failures are trusted only briefly.
+const metaNoAnswerRetry = 45 * time.Second
+
+func metaFailTTL(e *metaCacheEntry) time.Duration {
+	if e != nil && e.Reason == "noanswer" {
+		return metaNoAnswerRetry
+	}
+	return metaFailRetry
+}
+
+// metaCacheNameOK keeps a request value from ever becoming a path: plain word characters only.
+// (The API layer additionally requires a real torrent hash; the cache itself also serves
+// longer v2 hashes and internal callers.)
+func metaCacheNameOK(hash string) bool {
+	if hash == "" || len(hash) > 128 {
+		return false
+	}
+	for _, r := range hash {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
 func metaCacheRead(stateDir, hash string) *metaCacheEntry {
+	if !metaCacheNameOK(hash) {
+		return nil // a value from a request never becomes a file name
+	}
 	b, err := os.ReadFile(filepath.Join(metaCacheDir(stateDir), hash+".json"))
 	if err != nil {
 		return nil
@@ -319,7 +447,17 @@ func metaCacheRead(stateDir, hash string) *metaCacheEntry {
 }
 
 func metaCacheWrite(stateDir, hash string, e *metaCacheEntry) {
-	e.Updated = time.Now()
+	metaCacheWriteStamp(stateDir, hash, e, time.Now())
+}
+
+// metaCacheWriteStamp is metaCacheWrite with an explicit stamp, for keeping a stale record
+// whose refresh failed: it is backdated so the refresh is retried after metaFailRetry instead
+// of on every poll, without losing the record that was already dressing the card.
+func metaCacheWriteStamp(stateDir, hash string, e *metaCacheEntry, stamp time.Time) {
+	if !metaCacheNameOK(hash) {
+		return // a value from a request never becomes a file name
+	}
+	e.Updated = stamp
 	b, err := json.Marshal(e)
 	if err != nil {
 		return
@@ -379,19 +517,29 @@ func (a *App) metaLookup(hash, name string, adultOK bool) *metaCacheEntry {
 	if off {
 		return nil
 	}
-	if e := metaCacheRead(dir, hash); e != nil && e.Adult == adultOK {
-		// A record looked up while mature results were off never asked the adult source, so it is
-		// stale once the setting changes; the same goes for turning the setting back off.
-		// A failure is not a verdict for good: a source that was blocked, throttled or slow when the card
-		// first looked would otherwise leave this torrent blank for as long as it stays in the list. The
-		// manual search always worked because it never reads this record.
-		if e.Meta != nil || (e.Failed && time.Since(e.Updated) < metaFailRetry) {
+	// A record looked up while mature results were off never asked the adult source, so it is
+	// stale once the setting changes; the same goes for turning the setting back off.
+	// A failure is not a verdict for good: a source that was blocked, throttled or slow when the card
+	// first looked would otherwise leave this torrent blank for as long as it stays in the list. The
+	// manual search always worked because it never reads this record.
+	// A success is not a verdict for good either: past its TTL, or once a new provider key is
+	// added, it is refreshed in the background while the stale record keeps the card dressed.
+	var stale *metaCacheEntry
+	if e := metaCacheRead(dir, hash); e != nil && e.Adult == adultOK && (e.Query == "" || e.Query == name) {
+		if metaEntryStale(e, metaKeySetNow(dir), time.Now()) {
+			if e.Meta != nil {
+				stale = e
+			}
+		} else if e.Meta != nil || (e.Failed && time.Since(e.Updated) < metaFailTTL(e)) {
 			return e
 		}
 	}
 	metaLookupState.Lock()
 	if metaLookupState.running[hash] {
 		metaLookupState.Unlock()
+		if stale != nil {
+			return stale
+		}
 		return &metaCacheEntry{Pending: true}
 	}
 	metaLookupState.running[hash] = true
@@ -405,7 +553,7 @@ func (a *App) metaLookup(hash, name string, adultOK bool) *metaCacheEntry {
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
-		e := &metaCacheEntry{Query: name, Adult: adultOK}
+		e := &metaCacheEntry{Query: name, Adult: adultOK, Keys: metaKeySet(keys)}
 		rel := parseReleaseName(name)
 		cands, answered, _, unreachable, used := metaFind(ctx, keys, rel, name, adultOK)
 		if len(cands) == 0 {
@@ -415,14 +563,29 @@ func (a *App) metaLookup(hash, name string, adultOK bool) *metaCacheEntry {
 			e.Failed = true
 			e.Reason = metaFailReason(0, answered, nil)
 			sailLogC("META", "lookup %q: no match (answered=%d, unreachable=%v, reason=%q)", name, answered, unreachable, e.Reason)
+			if stale != nil {
+				keep := *stale
+				keep.Keys = metaKeySet(keys)
+				metaCacheWriteStamp(dir, hash, &keep, time.Now().Add(-metaSuccessTTL+metaFailRetry))
+				return
+			}
 			metaCacheWrite(dir, hash, e)
 			return
 		}
 		e.Candidate = cands[0]
-		m, err := metaFetch(ctx, metaProviders(keys, adultOK), cands[0], adultOK)
+		picked, m, err := metaFetchFirst(ctx, metaProviders(keys, adultOK), cands, adultOK)
+		if err == nil {
+			e.Candidate = picked
+		}
 		if err != nil {
 			e.Failed = true
 			e.Reason = metaFailReason(1, answered, err)
+			if stale != nil {
+				keep := *stale
+				keep.Keys = metaKeySet(keys)
+				metaCacheWriteStamp(dir, hash, &keep, time.Now().Add(-metaSuccessTTL+metaFailRetry))
+				return
+			}
 			metaCacheWrite(dir, hash, e)
 			return
 		}
@@ -431,12 +594,15 @@ func (a *App) metaLookup(hash, name string, adultOK bool) *metaCacheEntry {
 			// entry, not the video, and the query the lookup settled on is what the picker starts from.
 			m.Title = adultCardTitle(rel, m.Title)
 			e.SceneQuery = used
-			sailLogC("META", "scene %q resolved by %q as %q", name, used, m.Title)
+			sailLogC("META", "scene resolved by %q", used)
 		}
 		e.Meta = m
 		metaCacheWrite(dir, hash, e)
 		a.metaRefreshPlayer(hash)
 	}()
+	if stale != nil {
+		return stale
+	}
 	return &metaCacheEntry{Pending: true}
 }
 
@@ -459,7 +625,7 @@ func metaSearchOne(ctx context.Context, p metaProvider, raw, title string, year 
 	var lastErr error
 	for attempt := 1; attempt <= 2; attempt++ {
 		started := time.Now()
-		actx, cancel := context.WithTimeout(ctx, d)
+		actx, cancel := context.WithTimeout(withMetaSource(ctx, p.Name()), d)
 		var cs []metaCandidate
 		var err error
 		if np, ok := p.(metaNameProvider); ok && raw != "" {
@@ -483,8 +649,18 @@ func metaSearchOne(ctx context.Context, p metaProvider, raw, title string, year 
 		// Ask again only when the first attempt failed quickly, which is what a dropped connection or a
 		// momentary server error looks like. A source that used its whole window did not answer, and asking
 		// it again only makes the card wait twice as long for the same silence.
-		if attempt >= 2 || took > 2*time.Second {
+		var unreach *metaUnreachable
+		if attempt >= 2 || (took > 2*time.Second && !errors.As(err, &unreach)) {
 			return nil, lastErr
+		}
+		if errors.As(err, &unreach) {
+			// DNS/connect outage: brief pause, then ask again. Live case recovered within ~15s;
+			// without this the whole lookup was cached as no-match.
+			select {
+			case <-ctx.Done():
+				return nil, lastErr
+			case <-time.After(2 * time.Second):
+			}
 		}
 		if d *= 2; d > 30*time.Second {
 			d = 30 * time.Second
@@ -496,6 +672,36 @@ func metaSearchOne(ctx context.Context, p metaProvider, raw, title string, year 
 // metaSearch asks every search-capable provider and returns the candidates best-first, with how many providers
 // were asked, how many answered, and whether every source was unreachable.
 func metaSearch(ctx context.Context, providers []metaProvider, raw, title string, year int, adultOK bool) ([]metaCandidate, int, int, bool) {
+	var names []string
+	for _, p := range providers {
+		names = append(names, p.Name())
+	}
+	key := strings.Join(names, ",") + "|" + strings.ToLower(title) + "|" + strconv.Itoa(year)
+	metaSearchCache.Lock()
+	if e, ok := metaSearchCache.m[key]; ok && time.Since(e.at) < 20*time.Second {
+		metaSearchCache.Unlock()
+		return e.cands, e.answered, e.asked, e.unreachable
+	}
+	metaSearchCache.Unlock()
+	cands, answered, asked, unreachable := metaSearchUncached(ctx, providers, raw, title, year, adultOK)
+	metaSearchCache.Lock()
+	metaSearchCache.m[key] = metaSearchCacheEntry{time.Now(), cands, answered, asked, unreachable}
+	metaSearchCache.Unlock()
+	return cands, answered, asked, unreachable
+}
+
+func metaSearchUncached(ctx context.Context, providers []metaProvider, raw, title string, year int, adultOK bool) ([]metaCandidate, int, int, bool) {
+	searchable := providers[:0:0]
+	for _, p := range providers {
+		if !isEnrichOnly(p) {
+			searchable = append(searchable, p)
+		}
+	}
+	providers = searchable
+	wantKind := ""
+	if parseReleaseName(raw).IsSeries() {
+		wantKind = "series"
+	}
 	var mu sync.Mutex
 	var out []metaCandidate
 	var wg sync.WaitGroup
@@ -550,7 +756,7 @@ waiting:
 			}
 		case <-grace:
 			mu.Lock()
-			right := metaHaveMatch(out, title, year, adultOK)
+			right := metaHaveMatchKind(out, title, year, adultOK, wantKind)
 			mu.Unlock()
 			if right {
 				break waiting
@@ -576,7 +782,7 @@ waiting:
 			continue
 		}
 		seen[key] = true
-		c.score = titleScore(title, year, c)
+		c.score = titleScoreKind(title, year, c, wantKind)
 		if c.score < 0 {
 			continue
 		}
@@ -597,11 +803,15 @@ const metaGoodScore = 70
 // metaHaveMatch reports whether one of the candidates is the title that was asked for. It decides whether a
 // search stops at the grace or keeps waiting for the slower sources.
 func metaHaveMatch(cs []metaCandidate, title string, year int, adultOK bool) bool {
+	return metaHaveMatchKind(cs, title, year, adultOK, "")
+}
+
+func metaHaveMatchKind(cs []metaCandidate, title string, year int, adultOK bool, wantKind string) bool {
 	for _, c := range cs {
 		if c.Adult && !adultOK {
 			continue
 		}
-		if titleScore(title, year, c) >= metaGoodScore {
+		if titleScoreKind(title, year, c, wantKind) >= metaGoodScore {
 			return true
 		}
 	}
@@ -622,22 +832,61 @@ func metaFetch(ctx context.Context, providers []metaProvider, c metaCandidate, a
 		return nil, errMetaNoMatch
 	}
 	m := &mediaMeta{Kind: c.Kind, Title: c.Title, Year: c.Year, Poster: c.Poster, Adult: c.Adult}
-	if err := src.Meta(ctx, c, m); err != nil {
+	if err := src.Meta(withMetaSource(ctx, c.Source), c, m); err != nil {
 		return nil, err
 	}
 	m.Sources = append(m.Sources, c.Source)
 	// Enrichment runs one provider at a time, in registry order: the first provider that has a field
-	// keeps it, so a re-run gives the same record.
+	// keeps it, so a re-run gives the same record. Each enricher's deadline is derived from the
+	// caller's context, never from the previous enricher's: deriving from a context that was just
+	// cancelled left every enricher after the first (ratings, artwork) with a dead context.
 	for _, p := range providers {
 		if p.Name() == c.Source {
 			continue
 		}
-		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		_ = p.Enrich(ctx, m)
+		ectx, cancel := context.WithTimeout(withMetaSource(ctx, p.Name()), 20*time.Second)
+		_ = p.Enrich(ectx, m)
 		cancel()
 	}
 	mergeMeta(m)
 	return m, nil
+}
+
+// metaFetchFirst fills the record from the best candidate that answers, trying the best three
+// distinct candidates before giving up, as the guide promises. One provider being down (or one
+// record being gone) must not fail a title eleven other candidates could have filled; the failure
+// is cached for metaFailRetry, so a single dead lead used to blank the card for ten minutes.
+func metaFetchFirst(ctx context.Context, providers []metaProvider, cands []metaCandidate, adultOK bool) (metaCandidate, *mediaMeta, error) {
+	if len(cands) == 0 {
+		return metaCandidate{}, nil, errMetaNoMatch
+	}
+	seen := map[string]bool{}
+	var lastErr error
+	tried := 0
+	for _, c := range cands {
+		if tried >= 3 {
+			break
+		}
+		key := c.Source + "|" + c.ID
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		tried++
+		m, err := metaFetch(ctx, providers, c, adultOK)
+		if err == nil {
+			if tried > 1 {
+				sailLogC("META", "candidate %s/%s filled the record after %d tries", c.Source, c.ID, tried)
+			}
+			return c, m, nil
+		}
+		lastErr = err
+		sailLogC("META", "candidate %s/%s could not fill the record: %v", c.Source, c.ID, err)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return cands[0], nil, lastErr
 }
 
 // mergeMeta applies the per-field best-choice rule after every provider had its say: ratings are
@@ -694,8 +943,60 @@ func (m *mediaMeta) episodeFor(fileName string) *metaEpisode {
 	return nil
 }
 
+// metaLeadSources are the providers a candidate may come from: the ones that can lead a match.
+// Ratings/artwork-only providers are absent, as is anything the client invents.
+var metaLeadSources = map[string]bool{
+	"cinemeta": true, "tvmaze": true, "myanimelist": true, "anilist": true,
+	"tmdb": true, "tvdb": true, "omdb": true,
+	"theporndb": true, "extra": true, // the adult source, under either name it ships with
+}
+
+// validMetaCandidate checks a candidate that arrived from the page before its source, kind or id is
+// used to build a provider address or its poster is stored. The id itself may hold the separators
+// providers use; every provider escapes it as one address segment when it asks.
+func validMetaCandidate(c metaCandidate) bool {
+	if !metaLeadSources[c.Source] {
+		return false
+	}
+	if c.Kind != "movie" && c.Kind != "series" {
+		return false
+	}
+	if id := strings.TrimSpace(c.ID); id == "" || len(id) > 256 || strings.ContainsAny(id, " \t\r\n\x00") {
+		return false
+	}
+	if len(c.Title) > 500 || len(c.Year) > 16 || len(c.Date) > 32 {
+		return false
+	}
+	for _, s := range c.Sources {
+		if !metaLeadSources[s] {
+			return false
+		}
+	}
+	if c.Poster != "" {
+		u, err := url.Parse(c.Poster)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// metaLookupOff reports whether metadata lookup is turned off. The manual search and pick honour it
+// too: off means nothing is looked up, not only that the automatic card stays away.
+func (a *App) metaLookupOff() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.state.NoMetaLookup
+}
+
 // metaPick replaces the cached match for a torrent with a candidate the user chose by hand.
 func (a *App) metaPick(hash, name string, c metaCandidate, adultOK bool) (*mediaMeta, error) {
+	if a.metaLookupOff() {
+		return nil, errors.New("metadata lookup is turned off in Settings")
+	}
+	if !isTorrentHash(hash) || !validMetaCandidate(c) || (c.Adult && !adultOK) {
+		return nil, errors.New("invalid metadata candidate")
+	}
 	a.mu.Lock()
 	dir := a.dir
 	a.mu.Unlock()
@@ -706,7 +1007,7 @@ func (a *App) metaPick(hash, name string, c metaCandidate, adultOK bool) (*media
 	if err != nil {
 		return nil, err
 	}
-	metaCacheWrite(dir, hash, &metaCacheEntry{Query: name, Candidate: c, Meta: m, Adult: adultOK})
+	metaCacheWrite(dir, hash, &metaCacheEntry{Query: name, Candidate: c, Meta: m, Adult: adultOK, Keys: metaKeySet(keys), Manual: true})
 	return m, nil
 }
 
@@ -762,17 +1063,15 @@ func (a *App) metaAdultOK() bool {
 // them. An adult name is asked of the adult source first, with the name's own words and a check that the
 // answer really is this video; an ordinary release goes to the ordinary sources exactly as before.
 func metaFind(ctx context.Context, keys metaKeys, rel releaseName, raw string, adultOK bool) ([]metaCandidate, int, int, bool, string) {
-	if sceneLookupApplies(rel) && adultOK && keys.ThePornDB != "" {
-		cs, answered, asked, unreachable, used := metaFindScene(ctx, keys, rel, raw)
-		if len(cs) > 0 || answered > 0 {
-			// The scene source answered, so a scene name is its to resolve: a film database cannot know
-			// this video, and a wrong match is worse than an empty card.
-			return cs, answered, asked, unreachable, used
+	if sceneLookupApplies(rel) {
+		// Route by type: an adult-shaped name is asked ONLY of the adult source, never sent to
+		// ordinary providers; an ordinary title is never sent to the adult source (below).
+		if !adultOK || keys.ThePornDB == "" {
+			return nil, 0, 0, false, rel.Title
 		}
+		return metaFindScene(ctx, keys, rel, raw)
 	}
-	// The same provider set the search box uses. It used to be built with adult results off, so an adult
-	// name with no site or date in it never reached the adult source here while the search box found it.
-	cands, answered, asked, unreachable := metaSearch(ctx, metaProviders(keys, adultOK), raw, rel.Title, rel.Year, adultOK)
+	cands, answered, asked, unreachable := metaSearch(ctx, metaProviders(keys, false), raw, rel.Title, rel.Year, adultOK)
 	return cands, answered, asked, unreachable, rel.Title
 }
 
@@ -801,10 +1100,10 @@ func metaFindScene(ctx context.Context, keys metaKeys, rel releaseName, raw stri
 			continue
 		}
 		if picked, ok := scenePick(rel, cs); ok {
-			sailLogC("META", "scene %q asked %q: %d of %d candidate(s) are this video", raw, q, len(picked), len(cs))
+			sailLogC("META", "scene query: %d of %d candidate(s) are this video", len(picked), len(cs))
 			return picked, answered, asked, unreachable, q
 		}
-		sailLogC("META", "scene %q asked %q: none of %d candidate(s) is this video", raw, q, len(cs))
+		sailLogC("META", "scene query: none of %d candidate(s) is this video", len(cs))
 	}
 	return nil, answered, asked, unreachable, rel.AdultName()
 }
@@ -816,6 +1115,9 @@ func metaSearchRaw(ctx context.Context, providers []metaProvider, raw, title str
 	var out []metaCandidate
 	answered, asked, unreachable := 0, 0, false
 	for _, p := range providers {
+		if isEnrichOnly(p) {
+			continue
+		}
 		asked++
 		cs, err := metaSearchOne(ctx, p, raw, title, 0)
 		if err != nil {
@@ -977,7 +1279,18 @@ func sceneQueries(rel releaseName, raw string) []string {
 		seen[strings.ToLower(s)] = true
 		out = append(out, s)
 	}
-	add(rel.AdultName())
+	// Title alone first: live case "[Site] Performer - Sneaky Mom 2 (05.05.2018) rq" returned
+	// 0 as performer+title+rq and 8 as the bare title. Then title+site, title+performer, full name.
+	if rel.SceneTitle != "" {
+		add(rel.SceneTitle)
+		if rel.Site != "" {
+			add(rel.SceneTitle + " " + strings.Join(strings.Fields(strings.ReplaceAll(rel.Site, ".", " ")), " "))
+		}
+		if rel.Performers != "" {
+			add(rel.SceneTitle + " " + rel.Performers)
+		}
+	}
+	add(cleanAdultQuery(rel.AdultName()))
 	site := strings.Join(strings.Fields(strings.ReplaceAll(rel.Site, ".", " ")), " ")
 	if site != "" {
 		if rel.Date != "" {
@@ -1012,3 +1325,31 @@ func (a *App) metaRefreshPlayer(hash string) {
 	}
 	a.refreshPnJSON(hash, st.File)
 }
+
+// cleanAdultQuery strips quality shorthand (rq/hq/lq/mq) that providers do not know.
+func cleanAdultQuery(s string) string {
+	var out []string
+	for _, w := range strings.Fields(s) {
+		switch strings.ToLower(w) {
+		case "rq", "hq", "lq", "mq":
+			continue
+		}
+		out = append(out, w)
+	}
+	return strings.Join(out, " ")
+}
+
+// Recent identical searches are deduped: the picker re-asked the same query several times in
+// seconds (live log), each time hitting every provider. Cache 20s, keyed by title/year/providers.
+type metaSearchCacheEntry struct {
+	at          time.Time
+	cands       []metaCandidate
+	answered    int
+	asked       int
+	unreachable bool
+}
+
+var metaSearchCache = struct {
+	sync.Mutex
+	m map[string]metaSearchCacheEntry
+}{m: map[string]metaSearchCacheEntry{}}

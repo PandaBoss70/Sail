@@ -27,6 +27,7 @@ type releaseName struct {
 	Adult      bool
 	Site       string
 	Performers string
+	SceneTitle string // adult scene title alone, split from performers at the spaced dash
 	Date       string
 	// Rest is everything after the site and the release date, in the order the site wrote it: the film
 	// words, the cast, or the cast and then the film words. It is what the search is asked with, because
@@ -69,6 +70,7 @@ var (
 	reYearToken  = regexp.MustCompile(`^(19|20)\d{2}$`)
 	reAdultMark  = regexp.MustCompile(`(?i)(^|[^a-z])xxx([^a-z]|$)`)
 	reAdultDate  = regexp.MustCompile(`\b(\d{2})[.\-](\d{2})[.\-](\d{2})\b`)
+	reAdultDate4 = regexp.MustCompile(`\b(\d{2})[.\-](\d{2})[.\-](\d{4})\b`)
 	// A site or studio stands in front of the title in adult file names: bracketed, as a host name, or
 	// before a spaced dash. Each shape is matched on its own so the title in the middle stays the title.
 	reLeadBracket = regexp.MustCompile(`^[\[\(\{]([^\]\)\}]{1,40})[\]\)\}]`)
@@ -126,7 +128,19 @@ func parseReleaseName(name string) releaseName {
 	// A site in front of a real title is a studio-style adult release only when the name says so another
 	// way too: the adult mark, a release date, or a host-style address. A bare bracketed or dashed prefix
 	// is also what an uploader tag looks like, and that must not turn an ordinary release adult.
-	studioMark := hostSite || marked || reAdultDate.MatchString(base)
+	studioMark := hostSite || reAdultDate.MatchString(base) || reAdultDate4.MatchString(base) || (marked && !regexp.MustCompile(`(?i)^xxx[ ._-]+(19|20)\d{2}\b`).MatchString(base))
+	if studioMark && site != "" {
+		// "Performer - Scene Title (date) rq": split at the spaced dash before separators are
+		// normalized away, so performers and title stay separate fields.
+		if i := strings.Index(base, " - "); i > 0 {
+			r.Performers = strings.TrimSpace(base[:i])
+			t := base[i+3:]
+			t = reAdultDate4.ReplaceAllString(t, " ")
+			t = reAdultDate.ReplaceAllString(t, " ")
+			t = reBracketed.ReplaceAllString(t, " ")
+			r.SceneTitle = cleanAdultQuery(strings.Join(strings.Fields(normalizeRelease(t)), " "))
+		}
+	}
 	// Bracket groups are dropped, but a group that holds a tag, a year or a season marker is kept as
 	// a token, because that is where the quality or the episode often sits: [1080p], (2021), [S01E01].
 	var kept []string
@@ -140,15 +154,29 @@ func parseReleaseName(name string) releaseName {
 		}
 		return " "
 	})
+	for _, k := range kept {
+		if reSeasonEp.MatchString(k) || reAltEp.MatchString(k) {
+			s = s + " " + k // [S01E01] is an episode marker, not bracket junk
+		}
+	}
 	r.Adult = studioMark
 	if r.Adult {
+		// Full dates first: "[Site] Performer - Title (05.05.2018) rq" (live case).
+		if m := reAdultDate4.FindStringSubmatchIndex(s); m != nil {
+			r.Date = s[m[2]:m[3]] + "." + s[m[4]:m[5]] + "." + s[m[6]:m[7]][2:]
+			r.Year, _ = strconv.Atoi(s[m[6]:m[7]])
+			s = s[:m[0]] + " " + s[m[1]:]
+			r.Scene = true
+		}
 		// Site, release date, performers: the first token is the site, a numeric group is the date, and
 		// what is left between the date and the tags is the cast.
-		if m := reAdultDate.FindStringSubmatchIndex(s); m != nil {
-			r.Date = s[m[2]:m[3]] + "." + s[m[4]:m[5]] + "." + s[m[6]:m[7]]
-			s = s[:m[0]] + " " + s[m[1]:]
-			// A site, a release date and the cast is a scene release, mark or no mark.
-			r.Scene = true
+		if r.Date == "" {
+			if m := reAdultDate.FindStringSubmatchIndex(s); m != nil {
+				r.Date = s[m[2]:m[3]] + "." + s[m[4]:m[5]] + "." + s[m[6]:m[7]]
+				s = s[:m[0]] + " " + s[m[1]:]
+				// A site, a release date and the cast is a scene release, mark or no mark.
+				r.Scene = true
+			}
 		}
 	}
 	// Season and episode come out first. Everything after the marker is the episode's own name and
@@ -209,9 +237,22 @@ func parseReleaseName(name string) releaseName {
 	cut := len(titleTokens)
 	for i, t := range titleTokens {
 		lt := strings.ToLower(t)
+		if lt == "web" {
+			// "Charlotte's Web" is a title; WEB is a source only next to DL/Rip/a codec or after quality.
+			next := ""
+			if i+1 < len(titleTokens) {
+				next = strings.ToLower(titleTokens[i+1])
+			}
+			if next != "dl" && next != "rip" && !tagCodec[next] && !tagAudio[next] {
+				continue
+			}
+		}
 		if isReleaseTag(lt) {
 			cut = i
 			break
+		}
+		if reYearToken.MatchString(lt) && i+1 < len(titleTokens) && reYearToken.MatchString(strings.ToLower(titleTokens[i+1])) {
+			continue // year in the title itself ("Blade Runner 2049 2017"): the second year is the release year
 		}
 		if reYearToken.MatchString(lt) && hasWord(titleTokens[:i]) {
 			r.Year, _ = strconv.Atoi(lt)
@@ -221,7 +262,8 @@ func parseReleaseName(name string) releaseName {
 	}
 	var title []string
 	for _, t := range titleTokens[:cut] {
-		if tagNoise[strings.ToLower(t)] {
+		lt := strings.ToLower(t)
+		if tagNoise[lt] && !(lt == "xxx" && len(title) == 0) && lt != "final" && lt != "complete" && lt != "extended" && lt != "director" && lt != "directors" && lt != "cut" {
 			continue
 		}
 		title = append(title, t)
@@ -258,6 +300,16 @@ func parseReleaseName(name string) releaseName {
 		}
 	}
 	if r.Adult {
+		// "[Site] Alena Croft - Sneaky Mom 2 rq": performers before the spaced dash, scene title
+		// after it, quality shorthand (rq/hq/lq/mq) dropped. Title becomes the scene title alone,
+		// which is what providers answer (live: bare title 8 candidates, full string 0).
+		if r.SceneTitle != "" {
+			r.Title = r.SceneTitle
+			r.Rest = r.SceneTitle
+			r.Scene = true
+			return r
+		}
+		r.Title = cleanAdultQuery(r.Title)
 		words := strings.Fields(r.Title)
 		if r.Site == "" && len(words) > 0 {
 			// No site in front: the first word is the site, which on these sites is also the series word,
@@ -300,7 +352,7 @@ func (r releaseName) AdultName() string {
 func hasWord(tokens []string) bool {
 	for _, t := range tokens {
 		lt := strings.ToLower(t)
-		if !isReleaseTag(lt) && !tagNoise[lt] {
+		if !isReleaseTag(lt) && (!tagNoise[lt] || lt == "xxx") {
 			return true
 		}
 	}

@@ -48,8 +48,25 @@ const (
 	inspectAnnounceBudget = 4 * time.Second
 )
 
-// announceOnce asks one tracker about one torrent and reports what came back. It is the same request the
-// Trackers tab makes: it only asks the tracker to count the swarm, so it works before the file list is known.
+// announceNumWant is how many peers one of Sail's own tracker announces asks for. It used to be 0,
+// which tells the tracker to return no peers at all: the Trackers tab could show hundreds of seeders
+// while probePeers/topUpPeers had literally nobody to hand to a torrent that had lost its connections,
+// and "asked its trackers for peers again" changed nothing for minutes at a time.
+const announceNumWant = 50
+
+// announceRequestFor builds Sail's own tracker announce. It announces as the real client (its peer id
+// and listen port) and asks for peers, so the answer can be handed straight to the torrent.
+func announceRequestFor(u string, ih [20]byte, left int64, port uint16, peerID [20]byte, ctx context.Context) tracker.Announce {
+	a := tracker.Announce{TrackerUrl: u, Context: ctx}
+	a.Request.InfoHash = ih
+	a.Request.Left = left
+	a.Request.NumWant = announceNumWant
+	a.Request.Port = port
+	a.Request.PeerId = peerID
+	return a
+}
+
+// announceOnce asks one tracker about one torrent and reports what came back, peers included.
 func announceOnce(u string, ih [20]byte, left int64, port uint16, peerID [20]byte) (seeds, leechers int, peers []torrent.PeerInfo, took time.Duration, err error) {
 	return announceOnceWithin(u, ih, left, port, peerID, announceBudget)
 }
@@ -58,12 +75,7 @@ func announceOnce(u string, ih [20]byte, left int64, port uint16, peerID [20]byt
 func announceOnceWithin(u string, ih [20]byte, left int64, port uint16, peerID [20]byte, within time.Duration) (seeds, leechers int, peers []torrent.PeerInfo, took time.Duration, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), within)
 	defer cancel()
-	a := tracker.Announce{TrackerUrl: u, Context: ctx}
-	a.Request.InfoHash = ih
-	a.Request.Left = left
-	a.Request.NumWant = 0
-	a.Request.Port = port
-	a.Request.PeerId = peerID
+	a := announceRequestFor(u, ih, left, port, peerID, ctx)
 	started := time.Now()
 	r, err := a.Do()
 	took = time.Since(started)
@@ -94,7 +106,12 @@ func announcePeers(ps []tracker.Peer) []torrent.PeerInfo {
 // logTrackers asks every tracker of a torrent, one line each, so the log says which tracker was asked, what
 // it answered and how long it took. It runs while Inspect waits, so it never delays the file list.
 func (e *torrentEngine) logTrackers(hash string, t *torrent.Torrent, out *announceOutcome) {
-	urls := trackerList(t)
+	var urls []string
+	for _, u := range trackerList(t) {
+		if announceableTracker(u) {
+			urls = append(urls, u)
+		}
+	}
 	short := hash
 	if len(short) > 12 {
 		short = short[:12]
@@ -111,13 +128,24 @@ func (e *torrentEngine) logTrackers(hash string, t *torrent.Torrent, out *announ
 		wg.Add(1)
 		go func(u string) {
 			defer wg.Done()
-			seeds, leechers, _, took, err := announceOnceWithin(u, t.InfoHash(), left, port, announcePeerID(), inspectAnnounceBudget)
+			seeds, leechers, peers, took, err := announceOnceWithin(u, t.InfoHash(), left, port, announcePeerID(), inspectAnnounceBudget)
 			if err != nil {
 				sailLogC("TORRENT", "inspect %s: tracker %s gave no answer in %d ms: %s", short, u, took.Milliseconds(), shortErr(err))
 				out.record(false, 0)
 				return
 			}
-			sailLogC("TORRENT", "inspect %s: tracker %s answered %d seeder(s), %d leecher(s) in %d ms", short, u, seeds, leechers, took.Milliseconds())
+			// The peers in the answer go to the torrent and to the probe cache, not in the bin:
+			// they are often the only addresses Sail has when Watch is pressed seconds later.
+			if len(peers) > 0 {
+				t.AddPeers(peers)
+				e.mu.Lock()
+				e.rememberPeersLocked(hash, peers)
+				e.mu.Unlock()
+			}
+			trackerProbes.Lock()
+			trackerProbes.m[hash+" "+u] = &trackerProbe{at: time.Now(), ok: true, seeds: seeds, leechers: leechers, peers: peers}
+			trackerProbes.Unlock()
+			sailLogC("TORRENT", "inspect %s: tracker %s answered %d seeder(s), %d leecher(s), %d peer(s) in %d ms", short, u, seeds, leechers, len(peers), took.Milliseconds())
 			out.record(true, seeds)
 		}(u)
 	}
@@ -191,4 +219,276 @@ func magnetNoPeerMessage(answered, failed, seeds, dhtNodes int, dhtKnown bool) s
 	default:
 		return fmt.Sprintf("The trackers report %d seeder(s) but no peer connection was made, so peer traffic looks blocked on this network.", seeds)
 	}
+}
+
+// peerRecoverySummary is what one recovery attempt actually did, for the log and for tests. The old
+// top-up only re-added tracker addresses the library already had (a merge, not an announce) and handed
+// over peers from probes that had asked for none, so a torrent at 0 peers stayed there while the log
+// claimed its trackers had been asked again.
+type peerRecoverySummary struct {
+	Reason           string
+	KnownReadded     int // known/probe peers handed back to the torrent before announcing
+	TrackersAsked    int
+	TrackersAnswered int
+	PeersFound       int // distinct peers the trackers returned
+	PeersAdded       int // of those, newly added to the torrent
+	DHTKicked        bool
+	Skipped          string // why nothing was done, when that is the case
+}
+
+// peerRecoveryState single-flights recovery per torrent. A request that arrives while one is running
+// (trackers were just added, say) marks the torrent to run once more with the new list instead of
+// being lost.
+var peerRecoveryState = struct {
+	sync.Mutex
+	running map[string]bool
+	again   map[string]string
+	dhtAt   map[string]time.Time
+}{running: map[string]bool{}, again: map[string]string{}, dhtAt: map[string]time.Time{}}
+
+// recoverPeersAsync starts peer recovery in the background. force bypasses the throttle (the user just
+// added trackers, or playback is starting); otherwise attempts for one torrent are at most one per
+// minInterval. It reports whether an attempt was started or queued.
+func (e *torrentEngine) recoverPeersAsync(hash, reason string, force bool) bool {
+	minInterval := 45 * time.Second
+	if force {
+		minInterval = 0
+	}
+	return e.recoverPeersThrottled(hash, reason, minInterval)
+}
+
+func (e *torrentEngine) recoverPeersThrottled(hash, reason string, minInterval time.Duration) bool {
+	if hash == "" {
+		return false
+	}
+	peerRecoveryState.Lock()
+	if peerRecoveryState.running[hash] {
+		peerRecoveryState.again[hash] = reason
+		peerRecoveryState.Unlock()
+		return true
+	}
+	peerTopUpAt.Lock()
+	last := peerTopUpAt.m[hash]
+	if minInterval > 0 && time.Since(last) < minInterval {
+		peerTopUpAt.Unlock()
+		peerRecoveryState.Unlock()
+		return false
+	}
+	peerTopUpAt.m[hash] = time.Now()
+	peerTopUpAt.Unlock()
+	peerRecoveryState.running[hash] = true
+	peerRecoveryState.Unlock()
+	go func() {
+		for {
+			e.recoverPeers(hash, reason)
+			peerRecoveryState.Lock()
+			next, queued := peerRecoveryState.again[hash]
+			delete(peerRecoveryState.again, hash)
+			if !queued {
+				delete(peerRecoveryState.running, hash)
+				peerRecoveryState.Unlock()
+				return
+			}
+			reason = next
+			peerTopUpAt.Lock()
+			peerTopUpAt.m[hash] = time.Now()
+			peerTopUpAt.Unlock()
+			peerRecoveryState.Unlock()
+		}
+	}()
+	return true
+}
+
+// rememberPeersLocked merges peers into the torrent's known-peer memory (caller holds e.mu), so a
+// swarm that drops to zero can be re-dialled from addresses that demonstrably worked, and a storage
+// move/re-add carries them over. Capped so the memory cannot grow without bound.
+func (e *torrentEngine) rememberPeersLocked(hash string, peers []torrent.PeerInfo) {
+	if len(peers) == 0 {
+		return
+	}
+	if e.lastPeers == nil {
+		e.lastPeers = map[string][]torrent.PeerInfo{}
+	}
+	seen := map[string]bool{}
+	var merged []torrent.PeerInfo
+	for _, p := range append(append([]torrent.PeerInfo{}, peers...), e.lastPeers[hash]...) {
+		if p.Addr == nil {
+			continue
+		}
+		k := p.Addr.String()
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		merged = append(merged, p)
+		if len(merged) >= maxRecoverPeers {
+			break
+		}
+	}
+	e.lastPeers[hash] = merged
+}
+
+// knownPeersSnapshot is every peer address Sail remembers for a torrent: currently connected, handed
+// to it earlier, and remembered from before a pause/drop. Connected peers are remembered on the way
+// past, which is what makes mid-stream recovery possible after they all leave.
+func (e *torrentEngine) knownPeersSnapshot(hash string, t *torrent.Torrent) []torrent.PeerInfo {
+	var connected []torrent.PeerInfo
+	if t != nil {
+		for _, c := range t.PeerConns() {
+			if c.RemoteAddr != nil {
+				connected = append(connected, torrent.PeerInfo{Addr: c.RemoteAddr})
+			}
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.rememberPeersLocked(hash, connected)
+	seen := map[string]bool{}
+	var out []torrent.PeerInfo
+	for _, group := range [][]torrent.PeerInfo{connected, e.addedPeers[hash], e.lastPeers[hash]} {
+		for _, p := range group {
+			if p.Addr == nil || seen[p.Addr.String()] {
+				continue
+			}
+			seen[p.Addr.String()] = true
+			out = append(out, p)
+			if len(out) >= maxRecoverPeers {
+				return out
+			}
+		}
+	}
+	return out
+}
+
+// recoverPeers is one real peer-discovery attempt for a torrent that is missing data: hand back every
+// known peer, kick a fresh DHT announce, and announce to every usable tracker ourselves asking for
+// peers (the library's own announce may be backed off for minutes, and re-adding tracker addresses it
+// already has announces nothing). It never holds the engine lock over the network.
+func (e *torrentEngine) recoverPeers(hash, reason string) peerRecoverySummary {
+	sum := peerRecoverySummary{Reason: reason}
+	e.mu.Lock()
+	t := e.find(hash)
+	paused := e.paused[hash]
+	local := e.local
+	client := e.client
+	e.mu.Unlock()
+	if t == nil {
+		sum.Skipped = "torrent not ready"
+		return sum
+	}
+	// A magnet still waiting for its file list has no info yet; it needs discovery most of all.
+	// Skipping it here left Inspect with one tracker ask and then silence while peers dropped to 0.
+	if paused {
+		sum.Skipped = "paused"
+		return sum
+	}
+	if !local && t.Info() != nil && t.BytesMissing() == 0 {
+		sum.Skipped = "complete"
+		return sum
+	}
+	// 1. Known peers first: they are the fastest way back and need no tracker at all.
+	known := e.knownPeersSnapshot(hash, t)
+	if peers := probePeers(t, maxRecoverPeers); len(peers) > 0 {
+		known = append(known, peers...)
+	}
+	if len(known) > 0 {
+		sum.KnownReadded = t.AddPeers(known)
+	}
+	if local {
+		// Tests: loopback only, no DHT and no tracker traffic.
+		sum.Skipped = "local test engine"
+		return sum
+	}
+	if t.Stats().ActivePeers >= 10 && reason != "trackers added" && reason != "trackers set" && reason != "force reannounce" {
+		sum.Skipped = "enough peers connected"
+		return sum
+	}
+	priv := torrentIsPrivate(t)
+	// 2. DHT: a fresh announce/get_peers walk. The library's own DHT announcer is timeboxed to
+	// 15 minutes per round, so a swarm lost mid-stream otherwise waits for that round to end.
+	peerRecoveryState.Lock()
+	dhtDue := time.Since(peerRecoveryState.dhtAt[hash]) >= time.Minute
+	if dhtDue {
+		peerRecoveryState.dhtAt[hash] = time.Now()
+	}
+	peerRecoveryState.Unlock()
+	if !priv && client != nil && dhtDue {
+		for _, s := range client.DhtServers() {
+			if _, stop, err := t.AnnounceToDht(s); err == nil {
+				sum.DHTKicked = true
+				go func(stop func()) {
+					time.Sleep(45 * time.Second)
+					stop()
+				}(stop)
+			}
+		}
+	}
+	// 3. Trackers: announce ourselves, in parallel, asking for peers, and hand what comes back to
+	// the torrent. Private torrents are left to the library's own announce to their tracker.
+	if !priv {
+		var urls []string
+		for _, u := range trackerList(t) {
+			if announceableTracker(u) && len(urls) < maxTorrentTrackers {
+				urls = append(urls, u)
+			}
+		}
+		sum.TrackersAsked = len(urls)
+		if len(urls) > 0 {
+			left := t.Length() - t.BytesCompleted()
+			if left <= 0 {
+				left = 1 // size unknown yet (magnet): announce as a leecher, never a seeder
+			}
+			port := announcePort()
+			peerID := announcePeerID()
+			sem := make(chan struct{}, 8)
+			var wg sync.WaitGroup
+			var mu sync.Mutex
+			found := map[string]torrent.PeerInfo{}
+			for _, u := range urls {
+				wg.Add(1)
+				go func(u string) {
+					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					seeds, leechers, peers, _, err := announceOnceWithin(u, t.InfoHash(), left, port, peerID, 6*time.Second)
+					// Keep the Trackers tab/probe cache honest with this answer too.
+					res := &trackerProbe{at: time.Now()}
+					if err != nil {
+						res.msg, res.detail = friendlyTrackerErr(err), shortErr(err)
+					} else {
+						res.ok, res.seeds, res.leechers, res.peers = true, seeds, leechers, peers
+					}
+					trackerProbes.Lock()
+					trackerProbes.m[hash+" "+u] = res
+					trackerProbes.Unlock()
+					if err != nil {
+						return
+					}
+					mu.Lock()
+					sum.TrackersAnswered++
+					for _, p := range peers {
+						if p.Addr != nil {
+							found[p.Addr.String()] = p
+						}
+					}
+					mu.Unlock()
+				}(u)
+			}
+			wg.Wait()
+			if len(found) > 0 {
+				peers := make([]torrent.PeerInfo, 0, len(found))
+				for _, p := range found {
+					peers = append(peers, p)
+				}
+				sum.PeersFound = len(peers)
+				sum.PeersAdded = t.AddPeers(peers)
+				e.mu.Lock()
+				e.rememberPeersLocked(hash, peers)
+				e.mu.Unlock()
+			}
+		}
+	}
+	sailLogC("TORRENT", "peer recovery %s (%s): %d connected, known peers re-added %d, trackers answered %d of %d with %d peer(s) (%d new), dht kicked %v",
+		hash, reason, t.Stats().ActivePeers, sum.KnownReadded, sum.TrackersAnswered, sum.TrackersAsked, sum.PeersFound, sum.PeersAdded, sum.DHTKicked)
+	return sum
 }

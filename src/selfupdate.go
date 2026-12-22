@@ -41,8 +41,10 @@ type SailRelease struct {
 	SHA256  string `json:"sha256"`
 	Size    int64  `json:"size"`
 	Notes   string `json:"notes"`
-	Sums    string `json:"-"`
-	SumsURL string `json:"-"`
+	// Prerelease is true for a beta/pre-release build; the UI labels it clearly before download.
+	Prerelease bool   `json:"prerelease"`
+	Sums       string `json:"-"`
+	SumsURL    string `json:"-"`
 }
 
 type sailProviderRelease struct {
@@ -111,7 +113,7 @@ func selectSailRelease(raw []sailProviderRelease) (SailRelease, bool, bool) {
 		if r.Draft || !ok || !strings.HasPrefix(r.Page, "https://github.com/"+sailRepo+"/releases/") {
 			continue
 		}
-		rel := SailRelease{Tag: r.Tag, Version: strings.TrimPrefix(r.Tag, "v"), Page: r.Page, Notes: sailNotesText(r.Body)}
+		rel := SailRelease{Tag: r.Tag, Version: strings.TrimPrefix(r.Tag, "v"), Page: r.Page, Notes: sailNotesText(r.Body), Prerelease: r.Prerelease || strings.Contains(r.Tag, "-beta")}
 		for _, a := range r.Assets {
 			if a.Name == "SHA256SUMS.txt" && trustedSailAssetURL(a.URL, r.Tag) && a.Size > 0 && a.Size <= 16384 {
 				rel.SumsURL = a.URL

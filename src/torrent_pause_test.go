@@ -51,7 +51,7 @@ func TestPauseClosesPeersAndStopsTransfer(t *testing.T) {
 	}
 	e.mu.Lock()
 	lt := e.find(got.Hash)
-	lt.AddPeers([]torrent.PeerInfo{{Addr: seeder.ListenAddrs()[0], Trusted: true}})
+	lt.AddPeers([]torrent.PeerInfo{localSeederPeer(seeder)})
 	e.mu.Unlock()
 	if err := e.Start(got.Hash, map[int]bool{}, ""); err != nil {
 		t.Fatal(err)

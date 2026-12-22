@@ -2464,6 +2464,9 @@ func TestFakeStreamToolFailureAndCancelPublishNothing(t *testing.T) {
 // A verifier process (or a child it leaves behind) must not be able to write the file it is checking: not through the
 // descriptor it inherits, and not by reopening it through /dev/fd.
 func TestStreamVerifierCannotWriteTheFileItChecks(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permissions are not enforced for the super user, so the verifier can write regardless")
+	}
 	a, rt, j, out, final := streamFixture(t)
 	want, _ := os.ReadFile(filepath.Join(out, "clip.mkv"))
 	log := filepath.Join(t.TempDir(), "writes.log")

@@ -22,7 +22,7 @@ func TestFailedMetaLookupIsRetriedAfterTheWindow(t *testing.T) {
 	cinemetaBase, tvmazeBase, jikanBase, anilistBase = srv.URL, srv.URL, srv.URL, srv.URL
 
 	a := testApp(t)
-	hash := "0123456789abcdef0123456789abcdef01234567"
+	hash := "7123456789abcdef0123456789abcdef01234567"
 	metaCacheWrite(a.dir, hash, &metaCacheEntry{Query: "Some.Show.S01E01", Failed: true})
 	if e := a.metaLookup(hash, "Some.Show.S01E01", false); e == nil || !e.Failed {
 		t.Fatalf("a fresh failure should be served from the record, got %+v", e)
@@ -50,12 +50,14 @@ func TestMetaLookupRecordsNoAnswerReason(t *testing.T) {
 	cinemetaBase, tvmazeBase, jikanBase, anilistBase = srv.URL, srv.URL, srv.URL, srv.URL
 
 	a := testApp(t)
-	hash := "0123456789abcdef0123456789abcdef01234567"
+	hash := "8123456789abcdef0123456789abcdef01234567"
 	if e := a.metaLookup(hash, "Some.Show.S01E01.1080p", false); e == nil || !e.Pending {
 		t.Fatalf("the first look runs in the background, got %+v", e)
 	}
 	var rec *metaCacheEntry
-	for i := 0; i < 200; i++ {
+	// The wait must outlast a provider deadline (8-10 s) plus scheduling on a busy machine; the
+	// old 10 s window raced the deadline itself and flaked in full-suite runs.
+	for i := 0; i < 600; i++ {
 		if rec = metaCacheRead(a.dir, hash); rec != nil && rec.Failed {
 			break
 		}

@@ -44,6 +44,11 @@ func (a *App) parallel(ctx context.Context, j *Job) (bool, error) {
 	if e == nil {
 		resp.Body.Close()
 	}
+	if e == nil && resp.StatusCode == 200 && nonIdentityContentEncoding(resp) {
+		// The advertised length is the compressed length, not the file's. One stream
+		// decides: it refuses a compressed body with a clear error.
+		return false, nil
+	}
 	if e != nil || resp.StatusCode != 200 || resp.ContentLength < 0 {
 		// Many servers refuse HEAD (405/403/501). Ask for the first byte instead; a 206 reply names the full size.
 		probe, pe := http.NewRequestWithContext(ctx, "GET", j.URL, nil)
@@ -61,7 +66,7 @@ func (a *App) parallel(ctx context.Context, j *Job) (bool, error) {
 		io.CopyN(io.Discard, pr.Body, 2)
 		pr.Body.Close()
 		var rs, re, rt int64
-		if pr.StatusCode != 206 || pr.Request == nil {
+		if pr.StatusCode != 206 || pr.Request == nil || nonIdentityContentEncoding(pr) {
 			return false, nil
 		}
 		if _, se := fmt.Sscanf(pr.Header.Get("Content-Range"), "bytes %d-%d/%d", &rs, &re, &rt); se != nil || rs != 0 || re != 0 || rt <= 0 {
@@ -100,11 +105,12 @@ func (a *App) parallel(ctx context.Context, j *Job) (bool, error) {
 	oldModified := j.Modified
 	oldTotal := j.Total
 	oldSegments := j.SegmentCount
+	overwriteDest := j.OverwriteDestination
 	a.mu.Unlock()
 	if st, e := os.Stat(part); e == nil && st.Size() > 0 {
 		return false, nil
 	}
-	if _, e := os.Stat(final); e == nil {
+	if _, e := os.Stat(final); e == nil && !overwriteDest {
 		return true, errors.New("destination already exists")
 	}
 	if e = os.MkdirAll(filepath.Dir(part), 0700); e != nil {
@@ -234,10 +240,13 @@ func (a *App) parallel(ctx context.Context, j *Job) (bool, error) {
 				r.Header.Set("Accept-Encoding", "identity")
 				setDownloadUserAgent(r, userAgent)
 				r.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+				// If-Range, not If-Match: a per-node ETag that differs from the probe's
+				// then answers 200 (detected below as unsupported) instead of failing
+				// the whole attempt with 412.
 				if useModified {
 					r.Header.Set("If-Range", lastMod)
 				} else {
-					r.Header.Set("If-Match", etag)
+					r.Header.Set("If-Range", etag)
 				}
 				res, e := client.Do(r)
 				if e != nil {
@@ -252,10 +261,22 @@ func (a *App) parallel(ctx context.Context, j *Job) (bool, error) {
 					return errRangeUnsupported
 				}
 				if res.StatusCode != 206 {
-					if (res.StatusCode == 429 || res.StatusCode == 503) && count > 1 {
-						learnHostLimit(res.Request.URL.Hostname(), count/2, time.Now())
-						sailLogC("DOWNLOAD", "download: the server refused %d connections (HTTP %d); fewer are used for this host for a while", count, res.StatusCode)
+					if res.StatusCode == 429 || res.StatusCode == 503 {
+						if count > 1 {
+							learnHostLimit(res.Request.URL.Hostname(), count/2, time.Now())
+							sailLogC("DOWNLOAD", "download: the server refused %d connections (HTTP %d); fewer are used for this host for a while", count, res.StatusCode)
+						}
+						// Rate-limited is not "ranges unsupported": falling back to one
+						// stream would immediately ask the same server again and ignore
+						// Retry-After. Propagate a transient error so the retry policy
+						// waits as the server asked; kept segments resume then.
+						return transientHTTPError{Code: res.StatusCode, RetryAfter: res.Header.Get("Retry-After")}
 					}
+					return errRangeUnsupported
+				}
+				if nonIdentityContentEncoding(res) {
+					// Compressed segment bytes are not file bytes. One stream decides
+					// and refuses a compressed body with a clear error.
 					return errRangeUnsupported
 				}
 				var rs, re, rt int64
@@ -353,7 +374,9 @@ func (a *App) parallel(ctx context.Context, j *Job) (bool, error) {
 					}
 				}
 				var extra [1]byte
-				n, e := res.Body.Read(extra[:])
+				// Through segBody, so a server that sends the exact range but then holds
+				// the body open is cut off by the stall guard instead of hanging here.
+				n, e := segBody.Read(extra[:])
 				if n != 0 || e != io.EOF {
 					return errRangeUnsupported
 				}
@@ -370,13 +393,25 @@ func (a *App) parallel(ctx context.Context, j *Job) (bool, error) {
 	close(errs)
 	var first error
 	unsupported := false
+	rateLimited := false
 	for e := range errs {
 		if e == errRangeUnsupported {
 			unsupported = true
 		}
+		var transient transientHTTPError
+		if errors.As(e, &transient) {
+			// A rate limit outranks every other segment outcome: no in-line fallback
+			// to one stream against the same server (see the segment 429/503 above).
+			rateLimited = true
+			first = e
+			continue
+		}
 		if first == nil || errors.Is(first, context.Canceled) {
 			first = e
 		}
+	}
+	if rateLimited {
+		unsupported = false
 	}
 	if ctx.Err() != nil {
 		return true, ctx.Err()

@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"net/http"
 	"io"
+	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -100,7 +100,10 @@ func checkOpenSubKey(ctx context.Context, key string) string {
 	switch {
 	case resp.StatusCode == 403:
 		return keyInvalid
-	case resp.StatusCode == 429 || resp.StatusCode >= 500:
+	case resp.StatusCode == 400 || resp.StatusCode == 429 || resp.StatusCode >= 500:
+		// 401 stays valid: the key was accepted and only the account login is missing, which is
+		// how this service answers a good key for a file it will not hand over. A 400 is the
+		// request itself being refused, which proves nothing about the key either way.
 		return keyUnreachable
 	}
 	return keyValid

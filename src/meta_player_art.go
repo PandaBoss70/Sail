@@ -35,6 +35,9 @@ func episodeLabel(name string) string {
 // with no picture at all gets a frame from the middle of the video, so the loading screen of a title nothing
 // could dress is never blank.
 func (a *App) preparePlayerArt(hash string, cur int) {
+	if a.metaLookupOff() {
+		return // off means nothing is looked up or fetched, artwork included
+	}
 	a.mu.Lock()
 	dir := a.dir
 	a.mu.Unlock()
@@ -100,6 +103,9 @@ func (a *App) playerArtCached(hash string) (bg, logo string) {
 // metaArtworkBGRA downloads one artwork address into the disk cache and converts it to the raw pixels the
 // player's overlay reads.
 func metaArtworkBGRA(ctx context.Context, stateDir, raw string) (string, error) {
+	if p := metaArtworkPath(stateDir, raw) + ".bgra"; func() bool { st, err := os.Stat(p); return err == nil && !st.IsDir() }() {
+		return p, nil // already converted: no fetch, so no allowlist question
+	}
 	if err := metaImageFetch(ctx, stateDir, raw); err != nil {
 		return "", err
 	}
@@ -172,6 +178,9 @@ func (a *App) capturePnThumbs(hash string, cur int) {
 // neighbour that has not been downloaded at all, so the frame is the picture the provider holds for exactly
 // that episode, which is also the one the card names. False when the metadata has no still for it.
 func (a *App) stillThumb(hash string, idx int) bool {
+	if a.metaLookupOff() {
+		return false
+	}
 	e := a.torrentEngine()
 	if e == nil {
 		return false

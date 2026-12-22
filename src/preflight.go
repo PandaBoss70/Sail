@@ -293,13 +293,10 @@ func (a *App) decideDownloadQueueEffect(w http.ResponseWriter, id, action, folde
 			fail(e)
 			return
 		}
-		if replaceDest {
-			// The user chose Overwrite: the old file goes only now, after every other check passed.
-			if e := os.Remove(dest); e != nil && !os.IsNotExist(e) {
-				fail(errors.New("The existing file could not be replaced"))
-				return
-			}
-		}
+		// The user chose Overwrite, but the existing file is not removed here: a queued or
+		// scheduled download may fail or be cancelled long before it finishes, and the old
+		// file must survive until the new one is actually published. The choice is recorded
+		// on the job (OverwriteDestination) and publish replaces the file at the last moment.
 		rollbackCLI := a.stateRollback()
 		old := *j
 		if replaced != nil {
@@ -326,6 +323,7 @@ func (a *App) decideDownloadQueueEffect(w http.ResponseWriter, id, action, folde
 		j.Description = description
 		j.CategoryID = categoryID
 		j.QueueID = queue.ID
+		j.OverwriteDestination = replaceDest
 		j.Name = name
 		if j.IsVideo {
 			j.VideoName = videoBaseName(name)
@@ -456,6 +454,37 @@ func (a *App) clearPendingVideoView(id string) {
 	a.videoPendingMu.Lock()
 	defer a.videoPendingMu.Unlock()
 	if a.pendingVideoView == id {
+		a.pendingVideoURL, a.pendingVideoTitle, a.pendingVideoView = "", "", ""
+	}
+}
+
+// clearPendingVideoURL frees the waiting candidate once it has been consumed (a format was chosen and the
+// download entry exists). Without this the candidate kept blocking every later video until the quality window
+// happened to close, even though its work was done. Only an exact address match frees it, so choosing a format
+// for one video never drops a different candidate that arrived meanwhile.
+func (a *App) clearPendingVideoURL(url string) {
+	if url == "" {
+		return
+	}
+	a.videoPendingMu.Lock()
+	defer a.videoPendingMu.Unlock()
+	if a.pendingVideoURL == url {
+		a.pendingVideoURL, a.pendingVideoTitle, a.pendingVideoView = "", "", ""
+	}
+}
+
+// clearPendingVideoFailed frees the waiting candidate when its own quality window could not list any formats
+// for it (unsupported site, no playable formats, tool failure). The window stays open showing the error and the
+// address, so the user can retry there, but the dead candidate no longer refuses the next video sent from the
+// browser. The view id must match: a manual inspection in the main window, or a stale window, must not free a
+// candidate another window is showing.
+func (a *App) clearPendingVideoFailed(view, url string) {
+	if view == "" || url == "" {
+		return
+	}
+	a.videoPendingMu.Lock()
+	defer a.videoPendingMu.Unlock()
+	if a.pendingVideoView == view && a.pendingVideoURL == url {
 		a.pendingVideoURL, a.pendingVideoTitle, a.pendingVideoView = "", "", ""
 	}
 }

@@ -29,7 +29,7 @@ function renderList(){const body=el('trRows');body.replaceChildren();
   const n=h('td','tr-name');const w=h('div','tr-nm');w.append(ic(i,16),h('span','',t.name));n.append(w);n.title=t.name;r.append(n);
   c(fmt(t.size),'num').dataset.sortValue=String(t.size);
   const p=h('td','tr-prog');const bar=h('div','tr-bar');const shown=t.status==='checking'?(t.checkProgress||0):t.progress;const fill=h('i');fill.style.width=Math.round(shown*100)+'%';bar.append(fill);p.append(bar,h('span','',Math.round(shown*100)+'%'));r.append(p);
-  c(T(l)+(t.stream==='temp'?' · '+T('Streaming'):'')+(t.noUpload&&t.status!=='paused'?' · '+T('Upload off'):''));c(rate(t.downSpeed),'num').dataset.sortValue=String(t.downSpeed||0);c(rate(t.upSpeed),'num').dataset.sortValue=String(t.upSpeed||0);c(eta(t.eta),'num').dataset.sortValue=String(t.eta>0?t.eta:Number.MAX_SAFE_INTEGER);c(t.seeds+' / '+t.peers,'num').dataset.sortValue=String(t.seeds*100000+t.peers);
+  (()=>{const st=T(l)+(t.stream==='temp'?' · '+T('Streaming'):'')+(t.noUpload&&t.status!=='paused'?' · '+T('Upload off'):'');const d=c(st,'tr-status');d.title=st})();c(rate(t.downSpeed),'num').dataset.sortValue=String(t.downSpeed||0);c(rate(t.upSpeed),'num').dataset.sortValue=String(t.upSpeed||0);c(eta(t.eta),'num').dataset.sortValue=String(t.eta>0?t.eta:Number.MAX_SAFE_INTEGER);c(t.seeds+' / '+t.peers,'num').dataset.sortValue=String(t.seeds*100000+t.peers);
   r.onclick=()=>{sel=t.hash;render()};r.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();sel=t.hash;render();menu(e.clientX,e.clientY,t)};body.append(r)}
  if(!body.children.length){const r=h('tr');const d=h('td','tr-empty',T('No torrents here yet. Paste a magnet link above or press Add torrent.'));d.colSpan=8;r.append(d);body.append(r)}}
 const ACT={'Force start':'force-start','Force stop':'force-stop','Stop seeding':'seeding-off','Start seeding':'seeding-on','Open folder':'open-folder','Recheck':'recheck','Start':'start','Stop':'stop','Remove...':'remove'};
@@ -107,7 +107,7 @@ function renderDetails(){const d=el('trDetails');d.replaceChildren();const t=lis
   const g=h('div','tr-graph');g.innerHTML='<svg viewBox="0 0 '+W+' '+Ht+'" preserveAspectRatio="none" width="100%" height="'+Ht+'"><line x1="0" x2="'+W+'" y1="'+(Ht/2)+'" y2="'+(Ht/2)+'" class="gl"/><polyline points="'+pts(0)+'" class="gd"/><polyline points="'+pts(1)+'" class="gu"/></svg>';
   const lg=h('div','tr-legend');const d1=h('span','tr-lg d',T('Download')+' '+rate(t.downSpeed)),d2=h('span','tr-lg u',T('Upload')+' '+rate(t.upSpeed)),d3=h('span','meta',T('Peak')+' '+rate(mx));lg.append(d1,d2,d3);box.append(g,lg)}
  d.append(box)}
-function render(){renderSide();renderList();renderDetails()}
+function render(){if(!sel||!list.some(t=>t.hash===sel)){const first=list.find(x=>match(x,filter))||list[0];sel=first?first.hash:null}renderSide();renderList();renderDetails();const tb=el('trRows')&&el('trRows').closest('table');if(tb&&typeof applyTableLayout==='function')applyTableLayout(tb)}
 // The list is polled while the tab is open. A reply that is identical to the one before it would rebuild the same
 // rows, so the page keeps the drawing it already has and re-renders only when something actually changed.
 let lastList='';
@@ -187,7 +187,7 @@ function drawMetaRows(rows,files,poster){
   row.append(tx);
   if(target&&target.parentNode)target.after(row);else rows.append(row)}
 }
-function metaPickDialog(hash,name,box,r){
+function metaPickDialog(hash,name,box,r,onPick){
  const d=el('trLocDialog'),b=el('trLocBody');b.replaceChildren();
  b.append(h('h2','',T('Pick the right title')),h('p','tr-title',name));
  const inp=h('input');inp.dir='auto';inp.placeholder=T('Search titles...');inp.value=(r.query)||(r.meta&&r.meta.title)||name;
@@ -196,7 +196,7 @@ function metaPickDialog(hash,name,box,r){
   for(const c of cs){const bt=h('button','tr-meta-cand');
    if(c.poster){const img=document.createElement('img');img.alt='';img.loading='lazy';img.src=metaImg(c.poster);bt.append(img)}
    const tx=h('div');tx.append(h('b','',c.title+(c.year?' ('+c.year+')':'')),h('span','meta',(c.sources&&c.sources.length?c.sources.join(', '):c.source)+' · '+(c.kind==='movie'?T('Movie'):T('Series'))));bt.append(tx);
-   bt.onclick=async()=>{bt.disabled=true;try{const rr=await call('meta-pick',{Hash:hash,Name:name,Candidate:c});d.close();drawMeta(box,hash,name,rr)}catch(e){toast(SailLocale.errorText(e.message),true);bt.disabled=false}};
+   bt.onclick=async()=>{bt.disabled=true;try{const rr=await call('meta-pick',{Hash:hash,Name:name,Candidate:c});d.close();if(onPick)onPick(rr);else drawMeta(box,hash,name,rr)}catch(e){toast(SailLocale.errorText(e.message),true);bt.disabled=false}};
    list.append(bt)}};
  const go=async()=>{list.replaceChildren(h('p','meta',T('Looking up the title...')));try{const rr=await call('meta-search',{Query:inp.value.trim(),Hash:hash});show(rr.candidates||[],rr.adultoff)}catch(e){list.replaceChildren(h('p','meta',SailLocale.errorText(e.message)))}};
  inp.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();go()}};
@@ -215,10 +215,10 @@ window.openTrackerEditor=function(t){const d=el('trTrkDialog'),b=el('trTrkBody')
  const box=h('div','tr-trk');b.append(box);
  const draw=()=>{box.replaceChildren();list.forEach(u=>{const r=h('div','tr-trk-row');const k=st[u];const s=h('span','tr-st '+(k&&k.ok?'ok':k?'bad':''));if(k)s.append(ic(k.message==='Checking'?'clock':k.ok?'check':'alert',15),h('span','',T(k.message==='Checking'?'Checking':k.ok?'Working':'Not working')));else s.append(h('span','meta','-'));const n=h('span','code',u);n.dir='ltr';const x=h('button','',T('Remove'));x.onclick=()=>{list=list.filter(v=>v!==u);draw()};r.append(n,s,x);box.append(r)})};draw();
  const row=h('div','tr-add');const inp=h('textarea');inp.rows=3;inp.dir='ltr';inp.spellcheck=false;inp.placeholder=T('Paste tracker addresses, one per line or separated by spaces');const ad=h('button','',T('Add'));
- const add=()=>{const toks=inp.value.split(/[\s,]+/).filter(Boolean);if(!toks.length)return;let ok=0,bad=0;for(const v of toks){if(/^(https?|udp):\/\/[^\s\/]+/i.test(v)&&!list.includes(v)){list.push(v);ok++}else bad++}inp.value='';draw();toast(T('Added')+' '+ok+(bad?' · '+T('Skipped (invalid or already in the list)')+' '+bad:''),ok===0)};
+ const add=async()=>{if(!inp.value.trim())return;try{const r=await call('add-trackers',{Hash:t.hash,TrackerText:inp.value});inp.value='';toast(T('Added')+' '+(r.added||0)+((r.rejected&&r.rejected.length)?' · '+T('Skipped')+' '+r.rejected.length+': '+r.rejected.map(x=>x.reason).join(', '):''));refresh()}catch(e){toast(String(e.message||e),true)}};
  ad.onclick=add;row.append(inp,ad);b.append(row);
  const a=h('div','actions');const sv=h('button','primary',T('Save'));const cx=h('button','',T('Cancel'));cx.onclick=()=>d.close();
- sv.onclick=async()=>{try{await call('set-trackers',{Hash:t.hash,Trackers:list});d.close();toast(T('Trackers saved'));refresh()}catch(e){toast(String(e.message||e),true)}};
+ sv.onclick=async()=>{try{await call('set-trackers',{Hash:t.hash,Trackers:list,TrackerText:inp.value});d.close();toast(T('Trackers saved'));refresh()}catch(e){toast(String(e.message||e),true)}};
  a.append(sv,cx);b.append(a);d.showModal()};
 const VIDEO=/\.(mkv|mp4|avi|webm|mov|m4v|ts|wmv|flv|mpg|mpeg)$/i;
 // bigVideo is the file the Watch and Stream buttons open. A season pack opens its first episode, in the torrent's
@@ -253,7 +253,7 @@ function askStream(t){if(asking)return;asking=true;const d=el('trLocDialog');con
  const fin=()=>{asking=false;d.close();refresh()};
  k.onclick=async()=>{try{await call('stream-keep',{Hash:t.hash,Dir:fp.inp.value.trim()});fin()}catch(e){toast(SailLocale.errorText(e.message),true)}};
  del.onclick=async()=>{try{await call('stream-delete',{Hash:t.hash});fin()}catch(e){toast(SailLocale.errorText(e.message),true)}};
- a.append(k,del);b.append(a);d.addEventListener('cancel',e=>e.preventDefault(),{once:true});d.showModal()}
+ a.append(k,del);b.append(a);d.addEventListener('cancel',e=>e.preventDefault(),{once:true});d.addEventListener('close',()=>{asking=false},{once:true});try{d.showModal()}catch(e){asking=false}}
 window.torrentsOpenAdd=function(info){add=info;let d=el('trAddDialog');let b=el('trAddBody');
  if(AUX()){const ls=[];b=el('auxContent');d={close(){ls.splice(0).forEach(f=>f());closeAuxiliaryView()},addEventListener(e,f){if(e==='close')ls.push(f)},showModal(){}};window.addEventListener('pagehide',()=>{ls.splice(0).forEach(f=>{try{f()}catch(e){}})},{once:true})}
  b.replaceChildren();
@@ -351,9 +351,9 @@ function init(){
  const inspect=d=>{if(!AUX()&&!window.SAIL_TORRENT_SAMPLE&&typeof state!=='undefined'&&state&&state.desktop){call('add-window',d).then(r=>{if(!r||!r.window)queue.push(d),pump()}).catch(()=>{queue.push(d);pump()});return}queue.push(d);pump()};
  if(AUX()){(async()=>{const box=el('auxContent');// The file list can take up to a minute and a half to arrive. An empty window in that time looks like a
 // broken window, so it says what it is waiting for from the first moment and counts the seconds.
-const wait=h('p','muted',T('Getting torrent info...'));box.replaceChildren(h('h2','',T('Add torrent')),wait);
-const t0=Date.now();const tick=setInterval(()=>{const n=Math.max(1,Math.round((Date.now()-t0)/1000));wait.textContent=T('Getting torrent info...')+' ('+n+'s)'},1000);
-try{for(let i=0;i<50&&!(typeof state!=='undefined'&&state);i++)await new Promise(r=>setTimeout(r,100));try{await refresh()}catch(e){}const p=await call('pending',{Name:auxID});const info=await call('inspect',p);clearInterval(tick);window.torrentsOpenAdd(info)}catch(e){clearInterval(tick);box.replaceChildren(h('h2','',T('Add torrent')),h('p','muted',SailLocale.errorText(e.message)))}})();return}
+const wait=h('p','muted',T('Getting torrent info...'));
+const attempt=async()=>{box.replaceChildren(h('h2','',T('Add torrent')),wait);const t1=Date.now();const tick=setInterval(()=>{const n=Math.max(1,Math.round((Date.now()-t1)/1000));wait.textContent=T('Getting torrent info...')+' ('+n+'s)'},1000);
+try{for(let i=0;i<50&&!(typeof state!=='undefined'&&state);i++)await new Promise(r=>setTimeout(r,100));try{await refresh()}catch(e){}const p=await call('pending',{Name:auxID});const info=await call('inspect',p);clearInterval(tick);window.torrentsOpenAdd(info)}catch(e){clearInterval(tick);const retry=h('button','primary',T('Resume / retry'));retry.onclick=attempt;box.replaceChildren(h('h2','',T('Add torrent')),h('p','muted',SailLocale.errorText(e.message)),retry)}};attempt();})();return}
  // A dropped .torrent file can wait two seconds; this used to run every 0.7 seconds for the whole session.
  if(!window.SAIL_TORRENT_SAMPLE)setInterval(async()=>{try{const r=await call('inbox');if(r&&r.items&&r.items.length){tab('torrents');r.items.forEach(inspect)}}catch(e){}},2000);
  const addFile=async f=>{if(f.size>10485760){toast(T('Torrent file is too large'),true);return}const buf=new Uint8Array(await f.arrayBuffer());let bin='';for(let i=0;i<buf.length;i+=8192)bin+=String.fromCharCode.apply(null,buf.subarray(i,i+8192));inspect({TorrentB64:btoa(bin)})};

@@ -36,6 +36,9 @@ func TestSelectSailRelease(t *testing.T) {
 	if !ok || rel.Tag != "v9.0.0-beta.9" || !newer || rel.SumsURL == "" {
 		t.Fatal(rel.Tag, newer, ok)
 	}
+	if !rel.Prerelease {
+		t.Fatal("prerelease release must be flagged so the UI can label it before download")
+	}
 	raw[1].Draft = true
 	if rel, _, _ = selectSailRelease(raw); rel.Tag != "v0.8.0-beta.6" {
 		t.Fatal("draft used")

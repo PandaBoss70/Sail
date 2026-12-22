@@ -142,8 +142,9 @@ func TestSubtitleResultsAreGroupedByLanguageWithTheirNames(t *testing.T) {
 	}
 }
 
-// One row per distinct subtitle: the same provider and language with the same name is one row, and a result with
-// no name is dropped rather than shown as a blank line.
+// One row per distinct subtitle: the same provider, language, provider id and name is one row, a different
+// upload carrying the same name is its own row, and a result with no name is dropped rather than shown as a
+// blank line.
 func TestDedupeSubCandsDropsRepeatsAndUnnamed(t *testing.T) {
 	in := []subCand{
 		{Service: "subdl", Lang: "ar", Name: "Movie.2019.ar.one", ID: "1"},
@@ -154,13 +155,13 @@ func TestDedupeSubCandsDropsRepeatsAndUnnamed(t *testing.T) {
 		{Service: "subdl", Lang: "en", Name: "Movie.2019.ar.one"},
 	}
 	got := dedupeSubCands(in)
-	if len(got) != 3 {
+	if len(got) != 4 {
 		t.Fatalf("kept %d rows: %+v", len(got), got)
 	}
-	if got[0].ID != "1" {
-		t.Fatalf("the first occurrence should win, got id %q", got[0].ID)
+	if got[0].ID != "1" || got[1].ID != "9" {
+		t.Fatalf("same name, different provider id must both stay, got %+v", got)
 	}
-	if got[1].Service != "subsource" || got[2].Lang != "en" {
+	if got[2].Service != "subsource" || got[3].Lang != "en" {
 		t.Fatalf("a different provider or language is a different subtitle: %+v", got)
 	}
 }

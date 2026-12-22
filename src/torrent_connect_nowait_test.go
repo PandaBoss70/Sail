@@ -8,6 +8,12 @@ import (
 // The window asks for these on every state request. While the engine is starting or restoring, the lock is held, and
 // waiting on it there leaves the whole page blank until the engine comes up. Both must answer at once instead.
 func TestConnectabilityAndPortAnswerWhileTheEngineLockIsHeld(t *testing.T) {
+	// The busy-lock answer comes from the last measurement any engine made, which an earlier test in the
+	// same run may have filled in. Start from "nothing measured yet" and put it back afterwards.
+	oldView, oldPort := lastConnView.Load(), lastListenPort.Load()
+	lastConnView.Store(nil)
+	lastListenPort.Store(0)
+	defer func() { lastConnView.Store(oldView); lastListenPort.Store(oldPort) }()
 	e := &torrentEngine{}
 	e.mu.Lock()
 	done := make(chan struct{})
@@ -36,6 +42,9 @@ func TestConnectabilityAndPortAnswerWhileTheEngineLockIsHeld(t *testing.T) {
 
 // The same through the call the state route makes.
 func TestTorrentConnectViewAnswersWhileTheEngineLockIsHeld(t *testing.T) {
+	oldView := lastConnView.Load()
+	lastConnView.Store(nil)
+	defer lastConnView.Store(oldView)
 	e := &torrentEngine{}
 	a := &App{torrents: e}
 	e.mu.Lock()

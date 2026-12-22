@@ -17,6 +17,7 @@ func sailDataDir(exeDir string) (string, error) {
 	}
 	dir := filepath.Join(exeDir, "SailData")
 	migrateSailData(dir)
+	adoptInstalledData(dir, installedDataCandidates())
 	return dir, nil
 }
 

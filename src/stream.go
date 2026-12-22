@@ -151,6 +151,7 @@ func (a *App) streamAdd(w http.ResponseWriter, rawURL, name string) {
 	acceptance := "stream:" + rawURL
 	for _, existing := range a.state.Jobs {
 		if existing.RequestID == acceptance && existing.URL == rawURL && existing.Status != "complete" && existing.Status != "canceled" {
+			a.clearPendingVideoURL(rawURL)
 			jsonOut(w, map[string]string{"id": existing.ID})
 			return
 		}
@@ -164,6 +165,7 @@ func (a *App) streamAdd(w http.ResponseWriter, rawURL, name string) {
 		http.Error(w, e.Error(), 400)
 		return
 	}
+	a.clearPendingVideoURL(rawURL)
 	jsonOut(w, map[string]string{"id": j.ID})
 }
 

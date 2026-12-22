@@ -10,7 +10,7 @@ import (
 func TestPanelRowsAreClampedToTheirColumn(t *testing.T) {
 	for _, want := range []string{
 		"local function fit(str)",
-		`str:sub(1, maxc - 3) .. "..."`,
+		`utf8_cut(str, maxc - 3) .. "..."`, // clamped without splitting a multi-byte character
 		"clip(%d,%d,%d,%d)",
 		"text(x0 + 14 * L.s + xoff, y + 11 * L.s, 15 * L.s, txc(ncol), shown, 7, clip)",
 	} {
@@ -22,7 +22,8 @@ func TestPanelRowsAreClampedToTheirColumn(t *testing.T) {
 
 // The downloaded-subtitle block was pasted several times, so one file was added several times over: several
 // copies of the same cues, and more than one could be drawn. There is one handler now, and a pick removes the
-// previous external track first so exactly one subtitle renders.
+// previous external track once the new one has loaded and been selected, so exactly one subtitle renders and
+// a failed pick keeps the subtitle that was on screen.
 func TestOnlyOneSubtitleIsAppliedAtATime(t *testing.T) {
 	if n := strings.Count(mpvLuaScript, "local function load_downloaded_subs()"); n != 1 {
 		t.Fatalf("%d copies of the downloaded-subtitle handler", n)
@@ -33,11 +34,17 @@ func TestOnlyOneSubtitleIsAppliedAtATime(t *testing.T) {
 	if n := strings.Count(mpvLuaScript, "mp.add_periodic_timer(2, load_downloaded_subs)"); n != 1 {
 		t.Fatalf("%d copies of the subtitle timer", n)
 	}
-	if n := strings.Count(mpvLuaScript, "local function drop_external_subs()"); n != 1 {
+	if n := strings.Count(mpvLuaScript, "local function drop_external_subs(keep)"); n != 1 {
 		t.Fatalf("%d copies of drop_external_subs", n)
 	}
-	if n := strings.Count(mpvLuaScript, "drop_external_subs()"); n != 4 {
-		t.Fatalf("drop_external_subs is called %d times, want 3 calls and 1 definition", n)
+	// The previous external track is removed only after the new one loads (add_sub_url, sparing the
+	// track just selected), so a failed pick keeps the subtitle that was on screen. The one bare
+	// call left is the embedded-track pick, which needs no loading.
+	if n := strings.Count(mpvLuaScript, "drop_external_subs()"); n != 1 {
+		t.Fatalf("drop_external_subs() bare calls %d, want 1 (embedded pick only)", n)
+	}
+	if !strings.Contains(mpvLuaScript, `if ok then drop_external_subs(mp.get_property_number("sid")) end`) {
+		t.Fatal("the old external subtitle must be dropped only after the new one loads")
 	}
 	// the list of already-downloaded files never selects a track by itself
 	if strings.Contains(mpvLuaScript, `"sub-add", path, first and "select"`) {
@@ -174,10 +181,15 @@ func TestPositionIsOnlyRestoredOnItsOwnFile(t *testing.T) {
 	}
 }
 
-// The arrow starts the neighbour at its own beginning: the saved position of the episode being left never follows
-// it, and a file opened again later keeps its own place.
-func TestHopStartsTheNeighbourAtItsBeginning(t *testing.T) {
-	if n := strings.Count(mpvLuaScript, "ep_mem[url] = nil"); n != 2 {
-		t.Fatalf("the hop clears the neighbour's remembered position %d times, want 2 (next and previous)", n)
+// The arrow starts a never-visited neighbour at its own beginning, and a neighbour visited
+// before resumes at its own remembered position: the hop must not delete the target's memory
+// (that made Next-then-Prev restart the previous episode at zero and the memory dead code),
+// while the episode being left is saved under its own key.
+func TestHopRestoresTheNeighboursRememberedPosition(t *testing.T) {
+	if n := strings.Count(mpvLuaScript, "ep_mem[url] = nil"); n != 0 {
+		t.Fatalf("the hop clears the neighbour's remembered position %d times, want 0", n)
+	}
+	if n := strings.Count(mpvLuaScript, "save_here()"); n < 2 {
+		t.Fatalf("the hop saves the episode being left %d times, want next and previous", n)
 	}
 }

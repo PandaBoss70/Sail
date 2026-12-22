@@ -10,7 +10,8 @@ import (
 // single read gets no data for stallLimit, the connection is closed and the read fails with a timeout error, which
 // the retry policy treats as retryable. The limit applies only while a read is waiting on the network, never while
 // Sail itself is pausing for a speed limit or writing to disk.
-const stallLimit = 60 * time.Second
+// A variable only so a test can shorten the wait; production never changes it.
+var stallLimit = 60 * time.Second
 
 type stallError struct{}
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -36,7 +38,49 @@ func retryableTransferError(err error) bool {
 		return true
 	}
 	var n net.Error
-	return errors.As(err, &n) && n.Timeout()
+	if errors.As(err, &n) && n.Timeout() {
+		return true
+	}
+	return offlineTransferError(err)
+}
+
+// offlineTransferError reports a failure that says the network itself was not there: a temporary
+// name-resolution failure, a refused connection, or no route to the host. Those are exactly what a
+// scheduled download meets when it fires while the computer is offline, so they retry within the
+// same bounded policy. A name that does not exist, a certificate failure, an auth refusal and a
+// cancellation are not this and never retry through here.
+func offlineTransferError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		// IsNotFound means the name really does not exist; retrying cannot fix that.
+		return dns.IsTemporary || dns.IsTimeout
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) {
+		return true
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		switch uintptr(errno) {
+		// Refused, network/host unreachable and network down: POSIX values, then the
+		// Windows (Winsock) values for the same conditions.
+		case 111, 101, 113, 100, 10061, 10051, 10065, 10050:
+			return true
+		}
+	}
+	s := strings.ToLower(err.Error())
+	for _, phrase := range []string{
+		"connection refused", "actively refused",
+		"network is unreachable", "host is unreachable", "no route to host", "network is down",
+		"temporary failure in name resolution", "server misbehaving",
+	} {
+		if strings.Contains(s, phrase) {
+			return true
+		}
+	}
+	return false
 }
 
 // Caller holds mu. A direct file retries a few times by default (defaultRetryAttempts); a download can switch

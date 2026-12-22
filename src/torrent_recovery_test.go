@@ -307,7 +307,7 @@ func TestUnreachableTrackersAreDropped(t *testing.T) {
 	}
 	for _, u := range []string{
 		"udp://tracker.opentrackr.org:1337/announce",
-		"https://tracker.torrent.eu.org:451/announce",
+		"https://tracker.example.org:451/announce",
 	} {
 		if !validTrackerURL(u) {
 			t.Errorf("%q was rejected", u)

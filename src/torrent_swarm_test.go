@@ -60,7 +60,7 @@ func TestEngineLocalSwarm(t *testing.T) {
 	}
 	e.mu.Lock()
 	lt := e.find(got.Hash)
-	lt.AddPeers([]torrent.PeerInfo{{Addr: seeder.ListenAddrs()[0], Trusted: true}})
+	lt.AddPeers([]torrent.PeerInfo{localSeederPeer(seeder)})
 	e.mu.Unlock()
 	skip := map[int]bool{}
 	for i, f := range got.Files {
@@ -146,7 +146,7 @@ func TestEngineLocalSwarm(t *testing.T) {
 		t.Fatal("old file still there")
 	}
 	e.mu.Lock()
-	e.find(got.Hash).AddPeers([]torrent.PeerInfo{{Addr: seeder.ListenAddrs()[0], Trusted: true}})
+	e.find(got.Hash).AddPeers([]torrent.PeerInfo{localSeederPeer(seeder)})
 	e.mu.Unlock()
 	ok := false
 	for k := 0; k < 100 && !ok; k++ {

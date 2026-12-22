@@ -60,7 +60,7 @@ func streamSwarmPeer(t *testing.T) (e *torrentEngine, hash string, idx int, data
 	if err != nil {
 		t.Fatal(err)
 	}
-	peer = torrent.PeerInfo{Addr: seeder.ListenAddrs()[0], Trusted: true}
+	peer = localSeederPeer(seeder)
 	e.AddPeers(got.Hash, []torrent.PeerInfo{peer})
 	for i, f := range got.Files {
 		if filepath.Base(f.Path) == "movie.mkv" {

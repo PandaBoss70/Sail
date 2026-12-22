@@ -86,6 +86,9 @@ func (a *App) videoAPI(w http.ResponseWriter, r *http.Request) {
 		AudioOnly  bool
 		VideoStart string
 		VideoEnd   string
+		// View is the quality window asking for the format list, when there is one. It lets a failed
+		// inspection free exactly the candidate that window was showing (see clearPendingVideoFailed).
+		View string
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 8192)
 	if e := json.NewDecoder(r.Body).Decode(&q); e != nil {
@@ -140,20 +143,25 @@ func (a *App) videoAPI(w http.ResponseWriter, r *http.Request) {
 				msg = msg[len(msg)-1800:]
 			}
 			sailLogC("VIDEO", "tool yt-dlp video information failed: %v | %s", e, msg)
+			a.clearPendingVideoFailed(q.View, q.URL)
 			http.Error(w, friendlyVideoError(msg), 400)
 			return
 		}
 		var info VideoInfo
 		if e = json.Unmarshal(out, &info); e != nil {
+			a.clearPendingVideoFailed(q.View, q.URL)
 			http.Error(w, "Invalid media metadata", 400)
 			return
 		}
 		if reason := unsupportedVideoMetadata(info); reason != "" {
+			a.clearPendingVideoFailed(q.View, q.URL)
 			http.Error(w, reason, 400)
 			return
 		}
 		choices, e := buildVideoChoices(info)
 		if e != nil {
+			// No playable formats at all (empty format list): same dead candidate as an unsupported site.
+			a.clearPendingVideoFailed(q.View, q.URL)
 			http.Error(w, e.Error(), 400)
 			return
 		}
@@ -166,6 +174,7 @@ func (a *App) videoAPI(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	for _, existing := range a.state.Jobs {
 		if existing.RequestID == acceptance && existing.URL == q.URL {
+			a.clearPendingVideoURL(q.URL)
 			jsonOut(w, map[string]string{"id": existing.ID})
 			a.mu.Unlock()
 			return
@@ -187,6 +196,7 @@ func (a *App) videoAPI(w http.ResponseWriter, r *http.Request) {
 	// Recheck under the mutation lock for simultaneous identical requests.
 	for _, existing := range a.state.Jobs {
 		if existing.RequestID == acceptance && existing.URL == q.URL {
+			a.clearPendingVideoURL(q.URL)
 			jsonOut(w, map[string]string{"id": existing.ID})
 			return
 		}
@@ -206,6 +216,7 @@ func (a *App) videoAPI(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, e.Error(), 400)
 		return
 	}
+	a.clearPendingVideoURL(q.URL)
 	jsonOut(w, map[string]string{"id": j.ID})
 }
 func (a *App) videoDownload(ctx context.Context, j *Job) error {
@@ -496,7 +507,9 @@ func friendlyVideoError(msg string) string {
 	case strings.Contains(s, "not a bot") || strings.Contains(s, "sign in to confirm"):
 		return "The source requires sign-in or human verification. No confirmed downloadable video was found. Do not retry automatically."
 	case strings.Contains(s, "unsupported url"):
-		return "This source or video page type is not currently supported."
+		return "This site is not supported by the video tool. If the link is a direct file, add it as a normal download instead."
+	case strings.Contains(s, "429") || strings.Contains(s, "too many requests"):
+		return "The source is rate-limiting downloads (HTTP 429). Wait a while and retry; partial data is kept."
 	case strings.Contains(s, "private video") || strings.Contains(s, "not available") || strings.Contains(s, "unavailable"):
 		return "The video is unavailable to the tool or requires access. No download has been confirmed."
 	case strings.Contains(s, "ffmpeg") || strings.Contains(s, "ffprobe"):

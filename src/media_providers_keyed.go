@@ -87,7 +87,17 @@ func (p tmdbProvider) Meta(ctx context.Context, c metaCandidate, m *mediaMeta) e
 		return errors.New("bad id")
 	}
 	kind, id := parts[0], parts[1]
-	u := tmdbBase + "/" + kind + "/" + id + "?api_key=" + url.QueryEscape(p.key) + "&append_to_response=images,external_ids&include_image_language=en,null"
+	// Search stores a series as "series:<id>" (Sail's kind word), but TMDB's endpoint is /tv/<id>:
+	// asking for /series/<id> 404s, so a TMDB series could never lead a match.
+	apiKind := kind
+	switch kind {
+	case "movie":
+	case "series", "tv":
+		apiKind = "tv"
+	default:
+		return errors.New("bad id")
+	}
+	u := tmdbBase + "/" + apiKind + "/" + url.PathEscape(id) + "?api_key=" + url.QueryEscape(p.key) + "&append_to_response=images,external_ids&include_image_language=en,null"
 	b, _, err := metaGet(ctx, u, nil, 4<<20)
 	if err != nil {
 		return err
@@ -155,12 +165,12 @@ func (p tmdbProvider) Meta(ctx context.Context, c metaCandidate, m *mediaMeta) e
 		m.Adult = true
 	}
 	// episodes, one call per season (ordinary shows have a handful)
-	if kind == "tv" && len(m.Episodes) == 0 {
+	if apiKind == "tv" && len(m.Episodes) == 0 {
 		for _, s := range r.Seasons {
 			if s.Number < 1 {
 				continue
 			}
-			su := tmdbBase + "/tv/" + id + "/season/" + fmt.Sprint(s.Number) + "?api_key=" + url.QueryEscape(p.key)
+			su := tmdbBase + "/tv/" + url.PathEscape(id) + "/season/" + fmt.Sprint(s.Number) + "?api_key=" + url.QueryEscape(p.key)
 			sb, _, err := metaGet(ctx, su, nil, 4<<20)
 			if err != nil {
 				continue
@@ -205,8 +215,11 @@ var mdblistNames = map[string]string{
 	"rogerebert": "Roger Ebert", "commonsense": "Common Sense",
 }
 
+func (mdblistProvider) enrichOnly() bool { return true }
+
 func (p mdblistProvider) Search(ctx context.Context, title string, year int) ([]metaCandidate, error) {
-	// MDBList matches by IMDb id; title search is left to the other providers.
+	// MDBList matches by IMDb id; title search is left to the other providers. enrichOnly keeps
+	// this empty success from counting as a source that answered.
 	return nil, nil
 }
 
@@ -352,9 +365,14 @@ func (p *tvdbProvider) Meta(ctx context.Context, c metaCandidate, m *mediaMeta) 
 		return err
 	}
 	kind, id := parts[0], parts[1]
-	path := "/series/" + id + "/extended"
-	if kind == "movie" {
-		path = "/movies/" + id + "/extended"
+	var path string
+	switch kind {
+	case "series":
+		path = "/series/" + url.PathEscape(id) + "/extended"
+	case "movie":
+		path = "/movies/" + url.PathEscape(id) + "/extended"
+	default:
+		return errors.New("bad id")
 	}
 	b, _, err := metaGet(ctx, tvdbBase+path, map[string]string{"Authorization": "Bearer " + tok}, 4<<20)
 	if err != nil {
@@ -424,7 +442,10 @@ func (p *tvdbProvider) Enrich(ctx context.Context, m *mediaMeta) error { return 
 
 type fanartProvider struct{ key string }
 
+func (fanartProvider) enrichOnly() bool { return true }
+
 func (p fanartProvider) Search(ctx context.Context, title string, year int) ([]metaCandidate, error) {
+	// Artwork only; enrichOnly keeps this empty success from counting as a source that answered.
 	return nil, nil
 }
 
@@ -456,9 +477,9 @@ func (p fanartProvider) Enrich(ctx context.Context, m *mediaMeta) error {
 	var u string
 	switch {
 	case m.Kind == "movie" && m.IMDbID != "":
-		u = fanartBase + "/movies/" + m.IMDbID + "?api_key=" + url.QueryEscape(p.key)
+		u = fanartBase + "/movies/" + url.PathEscape(m.IMDbID) + "?api_key=" + url.QueryEscape(p.key)
 	case m.TVDBID != "":
-		u = fanartBase + "/tv/" + m.TVDBID + "?api_key=" + url.QueryEscape(p.key)
+		u = fanartBase + "/tv/" + url.PathEscape(m.TVDBID) + "?api_key=" + url.QueryEscape(p.key)
 	default:
 		return nil
 	}
@@ -518,6 +539,23 @@ func (p fanartProvider) Enrich(ctx context.Context, m *mediaMeta) error {
 
 type omdbProvider struct{ key string }
 
+// omdbAnswerError reads OMDb's own verdict: it answers HTTP 200 with Response:"False" and an Error
+// text for a bad key, a used-up limit and a title it does not know. Only the last is an honest
+// empty answer (notFound); the rest are errors, so a wrong key is never shown as "no such title".
+func omdbAnswerError(response, errText string) (notFound bool, err error) {
+	if !strings.EqualFold(response, "False") {
+		return false, nil
+	}
+	e := strings.ToLower(errText)
+	if strings.Contains(e, "not found") {
+		return true, nil
+	}
+	if errText == "" {
+		errText = "the service refused the request"
+	}
+	return false, fmt.Errorf("omdb: %s", errText)
+}
+
 func (p omdbProvider) Search(ctx context.Context, title string, year int) ([]metaCandidate, error) {
 	u := omdbBase + "?apikey=" + url.QueryEscape(p.key) + "&s=" + url.QueryEscape(title)
 	if year > 0 {
@@ -535,9 +573,16 @@ func (p omdbProvider) Search(ctx context.Context, title string, year int) ([]met
 			Type   string `json:"Type"`
 			Poster string `json:"Poster"`
 		} `json:"Search"`
+		Response string `json:"Response"`
+		Error    string `json:"Error"`
 	}
 	if json.Unmarshal(b, &r) != nil {
 		return nil, errors.New("bad answer")
+	}
+	if notFound, err := omdbAnswerError(r.Response, r.Error); err != nil {
+		return nil, err
+	} else if notFound {
+		return nil, nil
 	}
 	var out []metaCandidate
 	for _, x := range r.Search {
@@ -570,9 +615,16 @@ func (p omdbProvider) Meta(ctx context.Context, c metaCandidate, m *mediaMeta) e
 			Source string `json:"Source"`
 			Value  string `json:"Value"`
 		} `json:"Ratings"`
+		Response string `json:"Response"`
+		Error    string `json:"Error"`
 	}
 	if json.Unmarshal(b, &r) != nil {
 		return errors.New("bad answer")
+	}
+	if _, err := omdbAnswerError(r.Response, r.Error); err != nil {
+		return err
+	} else if strings.EqualFold(r.Response, "False") {
+		return errors.New("omdb: not found")
 	}
 	if m.Title == "" {
 		m.Title = r.Title

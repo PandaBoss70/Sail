@@ -100,31 +100,54 @@ end
 mp.register_script_message("sail-aspect", function(what)
   if what == "reset" then ai = 1 else ai = (ai % #aspects) + 1 end
   apply_aspect()
+  mp.commandv("script-message", "sail-aspect-sync", tostring(ai))
+end)
+-- The skin's aspect panel applies the shape itself and reports it here, so the A key cycles
+-- from the shape on screen instead of from wherever it last was. This message used to be
+-- sent into the void: panel and key each kept their own idea of the current shape.
+mp.register_script_message("sail-aspect-set", function(val)
+  local idx = { auto = 1, ["16:9"] = 2, ["4:3"] = 3, ["21:9"] = 4, ["1:1"] = 5, fill = 6 }
+  if idx[val] then ai = idx[val] end
 end)
 
 -- Subtitles from the web: U asks Sail for the next subtitle it found for this video (Sail uses the keys from Settings).
 local subk = tonumber(opts.subk) or 0
+-- The U key steps through this file's results from the start: a position carried over from the
+-- episode before would skip this episode's first options (or run past its end).
+mp.register_event("file-loaded", function() subk = tonumber(opts.subk) or 0 end)
 local subbusy = false
--- One subtitle on screen at a time: every external subtitle Sail added is removed before another is added, so a
--- repeat add can never leave two sets of cues stacked on top of each other.
-local function drop_external_subs()
+local subgen = 0 -- one pick at a time wins: a newer pick supersedes an older one still loading
+-- One subtitle on screen at a time. The old external subtitle is removed only after the new one has loaded and
+-- been selected, so a failed pick leaves the subtitle that was on screen instead of none. keep is the track id
+-- to spare (the one just selected); nil removes every external subtitle.
+local function drop_external_subs(keep)
   local tl = mp.get_property_native("track-list") or {}
   for _, t in ipairs(tl) do
-    if t.type == "sub" and t.external then mp.commandv("sub-remove", tostring(t.id)) end
+    if t.type == "sub" and t.external and t.id ~= keep then mp.commandv("sub-remove", tostring(t.id)) end
   end
+end
+-- add_sub_url loads and selects one subtitle file. done(ok) runs only if this pick is still the latest; a
+-- superseded pick's late answer changes nothing (the newer pick removes it on its own success).
+local function add_sub_url(url, title, done)
+  subgen = subgen + 1
+  local gen = subgen
+  subbusy = true
+  mp.command_native_async({ name = "sub-add", url = url, flags = "select", title = title }, function(ok)
+    if gen ~= subgen then return end
+    subbusy = false
+    if ok then drop_external_subs(mp.get_property_number("sid")) end
+    done(ok)
+  end)
 end
 local function try_sub(k, wrapped, title)
   -- The row the user picked carries the subtitle's real name; Sail downloads that file now, and the track is
   -- titled with the same name the panel showed.
   if not title or title == "" then title = "Online " .. tostring(k + 1) end
-  drop_external_subs()
-  mp.command_native_async({ name = "sub-add", url = opts.sub .. "/" .. tostring(k) .. "/sub", flags = "select", title = title }, function(ok, res, err)
-    subbusy = false
+  add_sub_url(opts.sub .. "/" .. tostring(k) .. "/sub", title, function(ok)
     if ok then
       subk = k + 1
       mp.osd_message("Subtitles: option " .. tostring(k + 1), 2)
     elseif not wrapped and k > 0 then
-      subbusy = true
       try_sub(0, true)
     else
       mp.osd_message("No subtitles found. Check the keys in Sail Settings.", 3)
@@ -691,8 +714,17 @@ mp.register_event("file-loaded", function()
   -- player ask for a range that does not exist, and the stream answers 416 "invalid range: failed to overlap".
   local dur = mp.get_property_number("duration", 0) or 0
   if m.pos and m.pos > 2 and (dur <= 0 or m.pos < dur - 5) then mp.set_property_number("time-pos", m.pos) end
-  if m.sid then mp.set_property("sid", m.sid) end
-  if m.aid then mp.set_property("aid", m.aid) end
+  -- A remembered track id is only restored when this file really has that track: an external
+  -- subtitle's id from the episode before names nothing (or the wrong track) here.
+  local function track_exists(id, kind)
+    if not id or id == "no" then return false end
+    for _, t in ipairs(mp.get_property_native("track-list") or {}) do
+      if t.type == kind and tostring(t.id) == tostring(id) then return true end
+    end
+    return false
+  end
+  if track_exists(m.sid, "sub") then mp.set_property("sid", m.sid) end
+  if track_exists(m.aid, "audio") then mp.set_property("aid", m.aid) end
 end)
 mp.register_script_message("sail-next", function()
   -- The neighbour is the one Sail wrote down last, not the one this launch started with: after a hop the launch
@@ -704,10 +736,10 @@ mp.register_script_message("sail-next", function()
     return
   end
   save_here()
-  -- The next episode starts at its own beginning: the position just saved belongs to the episode being left, and
-  -- nothing about it may follow the arrow. A file that is opened again later keeps its own place, which is why the
-  -- memory is per file rather than cleared altogether.
-  ep_mem[url] = nil
+  -- The next episode starts at its own beginning the first time it is opened. If it was
+  -- visited before, its own remembered position is restored on load: deleting the target's
+  -- memory here (as this used to) made Next-then-Prev restart the previous episode at zero
+  -- and the whole per-episode memory dead code.
   mp.osd_message("Next episode...", 2)
   mp.commandv("loadfile", url, "replace")
 end)
@@ -716,20 +748,20 @@ end)
 mp.register_script_message("sail-sub-pick", function(kind, id, name)
   name = name or ""
   if kind == "emb" then
+    subgen = subgen + 1 -- a pick still loading must not override this choice when it lands
+    subbusy = false
     drop_external_subs()
     mp.set_property_number("sid", tonumber(id) or -1)
   elseif kind == "net" then
     if opts.sub == "" then return end
     local k = tonumber(id)
     if not k then return end
-    subbusy = true
     mp.osd_message("Loading subtitle...", 10)
     try_sub(k, true, name)
   elseif kind == "tor" then
     if opts.subfile == "" then return end
-    drop_external_subs()
     local title = name ~= "" and name or id
-    mp.command_native_async({ name = "sub-add", url = opts.subfile .. "/" .. id, flags = "select", title = title }, function(ok)
+    add_sub_url(opts.subfile .. "/" .. id, title, function(ok)
       if not ok then mp.osd_message("That subtitle file could not be read from the torrent", 3) end
     end)
   end
@@ -742,7 +774,6 @@ mp.register_script_message("sail-prev", function()
     return
   end
   save_here()
-  ep_mem[url] = nil
   mp.osd_message("Previous episode...", 2)
   mp.commandv("loadfile", url, "replace")
 end)
@@ -852,6 +883,17 @@ func writeSubPanelNow(dir string, langs []string, files []mpvSubFile) error {
 // writeMpvSubsFileNote is writeMpvSubsFile with the search note ("none"/"error") the panel shows, and it
 // writes atomically: the skin re-reads this file while the player runs.
 func writeMpvSubsFileNote(dir string, langs []string, files []mpvSubFile, online map[string][]mpvSubOnline, note string) error {
+	// Empty means empty, never JSON null: on an episode hop the previous episode's rows must be replaced by
+	// nothing, and a null left the skin showing (and offering) the old episode's subtitles.
+	if langs == nil {
+		langs = []string{}
+	}
+	if files == nil {
+		files = []mpvSubFile{}
+	}
+	if online == nil {
+		online = map[string][]mpvSubOnline{}
+	}
 	m := map[string]interface{}{"user_langs": langs, "torrent_files": files, "online": online, "note": note}
 	b, err := json.Marshal(m)
 	if err != nil {

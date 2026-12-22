@@ -48,8 +48,12 @@ func (a *App) publishOrdinaryHandleBound(ctx context.Context, j *Job, f *os.File
 	if e := os.MkdirAll(filepath.Dir(final), 0700); e != nil {
 		return e
 	}
-	if _, e := os.Lstat(final); e == nil {
-		return fmt.Errorf("Destination already exists. The finished download was kept at %s", f.Name())
+	overwrite := a.overwriteApplies(j, final)
+	if info, e := os.Lstat(final); e == nil {
+		if !overwrite || !info.Mode().IsRegular() {
+			return fmt.Errorf("Destination already exists. The finished download was kept at %s", f.Name())
+		}
+		// The old file stays until the link below; only then is it moved aside.
 	} else if !os.IsNotExist(e) {
 		return e
 	}
@@ -94,6 +98,15 @@ func (a *App) publishOrdinaryHandleBound(ctx context.Context, j *Job, f *os.File
 		a.mu.Unlock()
 		return e
 	}
+	backup := ""
+	if overwrite {
+		if backup, e = moveAsideForOverwrite(final); e != nil {
+			j.PublishReceipt = old
+			a.save()
+			a.mu.Unlock()
+			return e
+		}
+	}
 	e = linkStage(f, final)
 	if e != nil && isCrossDevice(e) {
 		// The long copy and hash run without the global lock; cancel and pause are checked again before the link.
@@ -118,6 +131,7 @@ func (a *App) publishOrdinaryHandleBound(ctx context.Context, j *Job, f *os.File
 		}
 	}
 	if e != nil {
+		restoreMovedAside(backup, final)
 		j.PublishReceipt = old
 		a.save() // best effort: the receipt must not point at a file that was never published
 		a.mu.Unlock()
@@ -129,7 +143,10 @@ func (a *App) publishOrdinaryHandleBound(ctx context.Context, j *Job, f *os.File
 	e = a.commitPublished(ctx, j, p)
 	a.mu.Unlock()
 	if e != nil {
-		return e // final is published; the receipt stays for crash replay by hash
+		return e // final is published; the receipt stays for crash replay by hash, and the moved-aside old file stays for recovery
+	}
+	if backup != "" {
+		os.Remove(backup)
 	}
 	for _, cb := range afterCommit {
 		cb(p)
@@ -232,6 +249,12 @@ func (a *App) settleIntentReceipt(ctx context.Context, j *Job, final string) (bo
 		return false, e
 	}
 	if e := verifyPublished(ctx, r.Final, r); e != nil {
+		if a.overwriteApplies(j, r.Final) {
+			// The file at the destination is still the old one the user chose to
+			// overwrite: the interrupted publish never replaced it. Nothing was
+			// published, so the caller publishes again and replaces it at the link.
+			return false, nil
+		}
 		return false, fmt.Errorf("A file at the destination does not match the finished download. Both were kept: %w", e)
 	}
 	a.mu.Lock()

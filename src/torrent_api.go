@@ -138,6 +138,7 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		Action, Magnet, TorrentB64, Hash, Dir string
 		Delete, DeleteTorrent                 bool
 		Trackers                              []string
+		TrackerText                           string // raw pasted tracker list, as copied from the internet
 		Name, How                             string
 		Down, Up                              int64
 		On                                    bool
@@ -301,6 +302,10 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		jsonOut(w, map[string]bool{"ok": true})
 	case "meta-lookup":
+		if !isTorrentHash(q.Hash) {
+			http.Error(w, "Invalid torrent", 400)
+			return
+		}
 		e := a.metaLookup(q.Hash, q.Name, a.metaAdultOK())
 		if e == nil {
 			jsonOut(w, map[string]interface{}{"off": true})
@@ -318,6 +323,15 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		jsonOut(w, map[string]interface{}{"found": true, "candidate": e.Candidate, "meta": e.Meta, "query": e.SceneQuery, "files": a.metaFilesFor(q.Hash, e.Meta)})
 	case "meta-search":
+		// Off means nothing is looked up, the manual search included.
+		if a.metaLookupOff() {
+			http.Error(w, "Metadata lookup is turned off in Settings", 403)
+			return
+		}
+		if q.Hash != "" && !isTorrentHash(q.Hash) {
+			http.Error(w, "Invalid torrent", 400)
+			return
+		}
 		keys := loadMetaKeys(a.dir)
 		// A pasted release name is read the same way the automatic lookup reads it: the title and year come
 		// out of it, and a site-date-cast name also gets the adult source's several readings.
@@ -335,12 +349,27 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		// One row per title: the same series found at five providers is one entry with the providers under it,
 		// not five rows the user has to tell apart by provider name.
+		if len(cands) > 0 && q.Hash != "" {
+			// Manual search found what the automatic lookup missed: drop its cached failure so the
+			// card re-looks-up instead of showing "no match" for the rest of the retry window.
+			if e := metaCacheRead(a.dir, q.Hash); e != nil && e.Failed {
+				os.Remove(filepath.Join(metaCacheDir(a.dir), q.Hash+".json"))
+			}
+		}
 		cands = mergeMetaCandidates(cands)
 		if cands == nil {
 			cands = []metaCandidate{}
 		}
 		jsonOut(w, map[string]interface{}{"candidates": cands, "adultoff": len(cands) == 0 && (rel.Adult || rel.Scene) && !a.metaAdultOK()})
 	case "meta-pick":
+		if a.metaLookupOff() {
+			http.Error(w, "Metadata lookup is turned off in Settings", 403)
+			return
+		}
+		if !isTorrentHash(q.Hash) || !validMetaCandidate(q.Candidate) || (q.Candidate.Adult && !a.metaAdultOK()) {
+			http.Error(w, "Invalid metadata candidate", 400)
+			return
+		}
 		m, err := a.metaPick(q.Hash, q.Name, q.Candidate, a.metaAdultOK())
 		if err != nil {
 			http.Error(w, err.Error(), 502)
@@ -618,21 +647,45 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		jsonOut(w, map[string]string{"name": name, "torrentB64": base64.StdEncoding.EncodeToString(b)})
-	case "set-trackers":
-		if err := e.SetTrackers(q.Hash, q.Trackers); err != nil {
-			http.Error(w, err.Error(), 400)
+	case "set-trackers", "add-trackers":
+		// Trackers may be a list of addresses, one pasted blob in Trackers[0], and/or the raw
+		// textarea in TrackerText. The reply always carries the accepted/rejected breakdown so
+		// the window can say "added 18, skipped 2 (duplicate / Tor-only)" instead of the old
+		// blanket "no valid tracker address" that rejected a whole pasted list.
+		inputs := append([]string{}, q.Trackers...)
+		if strings.TrimSpace(q.TrackerText) != "" {
+			inputs = append(inputs, q.TrackerText)
+		}
+		var res trackerParseResult
+		var err error
+		if q.Action == "set-trackers" {
+			res, err = e.SetTrackersReport(q.Hash, inputs)
+		} else {
+			res, err = e.AddTrackersReport(q.Hash, inputs)
+		}
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(400)
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{
+				"ok": false, "error": err.Error(),
+				"accepted": res.Accepted, "rejected": res.Rejected,
+			})
 			return
 		}
-		jsonOut(w, map[string]bool{"ok": true})
+		jsonOut(w, map[string]interface{}{
+			"ok": true, "accepted": res.Accepted, "rejected": res.Rejected,
+			"added": len(res.Accepted), "skipped": len(res.Rejected),
+		})
 	case "trackers-refresh":
 		e.ResetTrackerProbes(q.Hash)
+		// Refreshing the tab on a peerless torrent is also a request for peers: re-announce.
+		e.recoverPeersThrottled(q.Hash, "trackers refreshed", 15*time.Second)
 		jsonOut(w, map[string]bool{"ok": true})
-	case "add-trackers":
-		if err := e.AddTrackers(q.Hash, q.Trackers); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
-		jsonOut(w, map[string]bool{"ok": true})
+	case "stream-closed":
+		// Whether a stream-only torrent is waiting for Keep/Delete, for a window that missed
+		// the list poll carrying streamClosed.
+		temp, closed := e.streamClosedPending(q.Hash)
+		jsonOut(w, map[string]bool{"ok": true, "temp": temp, "closed": closed})
 	case "move":
 		if err := e.MoveInQueue(q.Hash, q.How); err != nil {
 			http.Error(w, err.Error(), 400)
@@ -664,10 +717,11 @@ func (a *App) torrentRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		jsonOut(w, map[string]bool{"ok": true})
 	case "reannounce":
-		if err := e.Relocate(q.Hash, "", false); err != nil {
-			http.Error(w, err.Error(), 400)
-			return
-		}
+		// A real re-announce (known peers + DHT kick + tracker announce asking for peers),
+		// not the old drop-and-re-add, which threw away the peer set and reset every file
+		// priority — including a stream-only torrent's skipped episodes.
+		e.ResetTrackerProbes(q.Hash)
+		e.recoverPeersAsync(q.Hash, "force reannounce", true)
 		jsonOut(w, map[string]bool{"ok": true})
 	case "set-location":
 		dir := strings.TrimSpace(q.Dir)

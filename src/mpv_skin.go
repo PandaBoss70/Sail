@@ -159,13 +159,32 @@ local function rrect_o(x0, y0, x1, y1, r, t, style)
   A:round_rect_ccw(x0 + t, y0 + t, x1 - t, y1 - t, math.max(0.1, r - t))
   A:draw_stop()
 end
+-- Every string drawn here can carry a torrent file name, an episode title or a subtitle name.
+-- Braces and backslashes in one of those are ASS override syntax, not text: unescaped, a name
+-- like "{\\fs60}Show" restyles the whole overlay and a stray "}" breaks the event. Escape at
+-- the one door all text passes through, the same way the controls script's menu does.
+local function ass_escape(str)
+  return (tostring(str or ""):gsub("\\", "/"):gsub("[{}]", ""):gsub("%c", " "))
+end
+-- utf8_cut truncates to at most n bytes without splitting a multi-byte character: byte
+-- truncation used to cut Arabic titles mid-character and draw replacement glyphs.
+local function utf8_cut(str, n)
+  if #str <= n then return str end
+  local cut = n
+  while cut > 0 do
+    local b = str:byte(cut + 1)
+    if not b or b < 0x80 or b >= 0xC0 then break end
+    cut = cut - 1
+  end
+  return str:sub(1, cut)
+end
 local function text(x, y, size, style, str, align, opts)
   A:new_event(); A:pos(x, y)
-  A:append(string.format("{\\an%d\\fs%s\\fn%s\\bord0\\shad0%s}", align or 7, size, FONT, opts or "") .. style .. str)
+  A:append(string.format("{\\an%d\\fs%s\\fn%s\\bord0\\shad0%s}", align or 7, size, FONT, opts or "") .. style .. ass_escape(str))
 end
 local function vtext(x, y, size, style, str, align, opts)
   A:new_event(); A:pos(x, y)
-  A:append(string.format("{\\an%d\\fs%s\\fn%s\\bord1.5\\3c&H000000&\\3a&H78&\\shad0%s}", align or 7, size, FONT, opts or "") .. style .. str)
+  A:append(string.format("{\\an%d\\fs%s\\fn%s\\bord1.5\\3c&H000000&\\3a&H78&\\shad0%s}", align or 7, size, FONT, opts or "") .. style .. ass_escape(str))
 end
 local function circle(cx, cy, r, style, seg)
   seg = seg or 20
@@ -495,7 +514,7 @@ local function row2(x0, x1, y, name, sub, o)
   local maxc = math.max(4, math.floor(textw / (7.2 * L.s)))
   local function fit(str)
     if type(str) ~= "string" or #str <= maxc then return str end
-    return str:sub(1, maxc - 3) .. "..."
+    return utf8_cut(str, maxc - 3) .. "..."
   end
   local clip = string.format("\\clip(%d,%d,%d,%d)", math.floor(x0), math.floor(y), math.floor(x1), math.floor(y + rh))
   -- A name that does not fit scrolls inside its own row while the pointer rests on it, so the whole text can be
@@ -689,6 +708,7 @@ local function panel_aspect()
     {name = "16:9", id = "ar:16:9"},
     {name = "4:3", id = "ar:4:3"},
     {name = "21:9", id = "ar:21:9"},
+    {name = "1:1", id = "ar:1:1"},
     {name = "Fill", sub = "Crop to fit screen", id = "ar:fill"},
   }
   local x1 = L.w - 76 * s
@@ -709,7 +729,6 @@ local function panel_more()
     {icon = "pin", name = "Always on top", key = "T", id = "more:ontop"},
     {icon = "info", name = "Video info", key = "I", id = "more:vinfo"},
     {icon = "download", name = "Stream and download info", id = "more:sinfo"},
-    {icon = "gear", name = "Settings", id = "more:settings"},
   }
   local x1 = L.w - 28 * s
   local x0 = x1 - 380 * s
@@ -1204,17 +1223,17 @@ local function render_impl()
         text(tx0 + 12 * s, ty0 + (ty1 - ty0) / 2 - 8 * s, 13 * s, txc(C.muted), ph, 7, "\fsp1")
       end
       text(tx0 + 4 * s, ty1 + 10 * s, 12 * s, txc(C.muted), label, 7, "\fsp1")
-      if #headline > maxc then headline = headline:sub(1, maxc - 1) .. "   " end
+      if #headline > maxc then headline = utf8_cut(headline, maxc - 1) .. "   " end
       text(tx0 + 4 * s, ty1 + 10 * s + 22 * s, 15 * s, txc(C.text), headline, 7)
       local ey = ty1 + 10 * s + 22 * s + 20 * s
       if sub_h > 0 then
-        if #subname > maxc then subname = subname:sub(1, maxc - 1) .. "   " end
+        if #subname > maxc then subname = utf8_cut(subname, maxc - 1) .. "   " end
         text(tx0 + 4 * s, ey - 3 * s, 11 * s, txc(C.muted), subname, 7, "\fsp1")
         ey = ey + sub_h
       end
       if ep ~= "" then
         local ept = ep
-        if #ept > maxc then ept = ept:sub(1, maxc - 1) .. "   " end
+        if #ept > maxc then ept = utf8_cut(ept, maxc - 1) .. "   " end
         text(tx0 + 4 * s, ey, 13 * s, txc(C.mint), ept, 7)
         ey = ey + 20 * s
       end
@@ -1393,6 +1412,7 @@ local function unlock_reset()
   for _, k in ipairs(LOCK_BLOCK) do mp.remove_key_binding(lock_block_name(k)) end
 end
 local hit_at
+local apply_drag -- defined with the input handlers below; the mouse observer calls it while a slider is held
 mp.observe_property("mouse-pos", "native", function(_, m)
   if not m then return end
   if state.demo then return end
@@ -1402,6 +1422,12 @@ mp.observe_property("mouse-pos", "native", function(_, m)
   local moved = dx >= 3 or dy >= 3
   state.mouse.x, state.mouse.y = m.x or -1, m.y or -1
   if state.locked then render() return end
+  -- A held slider follows the mouse: the press applied the click position, and every move after it applies the
+  -- new one (seeks throttled inside apply_drag). Without this, dragging seek/volume/speed did nothing.
+  if (state.seek_drag or state.vol_drag or state.speed_drag) and apply_drag then
+    apply_drag(true)
+    render()
+  end
   if moved then
     state.last_move = mp.get_time()
     if not state.visible then show() else state.last_show = mp.get_time(); arm_hide() end
@@ -1446,16 +1472,24 @@ local function seek_clamp(t)
   if t < 0 then return 0 end
   return t
 end
-local function apply_drag()
+-- throttle_seek is set while the mouse moves with the seek bar held: an exact seek per mouse event floods the
+-- player, so moves seek at most ten times a second. The press and the release always apply at once.
+apply_drag = function(throttle_seek)
   local mx = state.mouse.x
   for _, hb in ipairs(state.hit) do
     if hb[5] == "seek" and state.seek_drag then
+      local now = mp.get_time()
+      if throttle_seek and state.last_drag_seek and now - state.last_drag_seek < 0.1 then
+        -- too soon after the last drag seek; the release applies the final position
+      else
+      state.last_drag_seek = now
       local frac = math.max(0, math.min(1, (mx - hb[1]) / (hb[3] - hb[1])))
       local dur = propn("duration", 0)
       if dur > 0 then
         mp.commandv("seek", string.format("%.2f", seek_clamp(frac * dur)), "absolute", "exact")
       else
         mp.commandv("seek", frac * 100, "absolute-percent", "exact")
+      end
       end
     elseif hb[5] == "vol" and state.vol_drag then
       mp.commandv("set", "volume", tostring(math.floor(math.max(0, math.min(1, (mx - hb[1]) / (hb[3] - hb[1]))) * 100)))
@@ -1464,13 +1498,23 @@ local function apply_drag()
     end
   end
 end
-local function do_skip(dir)
+local SKIP_STEPS = {5, 10, 20, 30}
+local function do_skip(dir, fixed)
   local now = mp.get_time()
   local sk = state.skip
-  -- One press is one step of the advertised amount, always. Presses used to add up and grow the step, so the
-  -- number on screen and the distance moved could disagree; holding the button still repeats the step.
-  sk.streak = 0
-  sk.step = SKIP_BASE
+  -- Repeated presses in the same direction within the streak window grow the step
+  -- (5, 10, 20, 30 s) as the guide promises; a pause or a direction change starts again at
+  -- the base step. Shift+arrow passes a fixed 15 s. The flash always shows the step taken.
+  if fixed then
+    sk.streak = 0
+    sk.step = fixed
+  elseif sk.dir == dir and now - sk.last <= SKIP_WINDOW then
+    sk.streak = math.min(sk.streak + 1, #SKIP_STEPS - 1)
+    sk.step = SKIP_STEPS[sk.streak + 1]
+  else
+    sk.streak = 0
+    sk.step = SKIP_BASE
+  end
   sk.dir = dir
   sk.last = now
   local cur = propn("time-pos", 0)
@@ -1504,10 +1548,41 @@ local function skip_hold_start(dir)
   local timer
   timer = mp.add_periodic_timer(SKIP_HOLD_EVERY, function()
     if hold.timer ~= timer or state.locked then skip_hold_stop() return end
-    if not do_skip(dir) then skip_hold_stop() end
+    -- Holding repeats the step the press took; it does not climb the accelerating ladder.
+    if not do_skip(dir, state.skip.step) then skip_hold_stop() end
   end)
   hold.timer = timer
 end
+-- Video / stream info for the More menu, drawn with mpv's own OSD text (the same door the
+-- aspect and picture messages use). These rows used to send script messages nothing handled.
+local function show_video_info()
+  local w = propn("video-params/w", 0)
+  local h = propn("video-params/h", 0)
+  local lines = {prop("media-title", prop("filename", ""))}
+  if w > 0 and h > 0 then lines[#lines + 1] = string.format("%dx%d  %s  %.3g fps", w, h, prop("video-codec", ""), propn("container-fps", 0)) end
+  local ac = prop("audio-codec", "")
+  if ac ~= "" then lines[#lines + 1] = "Audio: " .. ac end
+  lines[#lines + 1] = fmt_time(propn("time-pos", 0)) .. " / " .. fmt_time(propn("duration", 0))
+  mp.osd_message(table.concat(lines, "\n"), 4)
+end
+local function show_stream_info()
+  local lines = {}
+  local raw = readfile(saildir() .. "/sail-progress.json")
+  local t = raw and parsejson(raw) or nil
+  if type(t) == "table" and type(t.loaded) == "number" then
+    lines[#lines + 1] = string.format("Downloaded: %d%% of this file", math.floor(t.loaded * 100 + 0.5))
+  end
+  local buffered = propn("demuxer-cache-time", 0) - propn("time-pos", 0)
+  if buffered > 0 then lines[#lines + 1] = string.format("Buffered ahead: %s", fmt_time(buffered)) end
+  if #lines == 0 then lines[1] = "No stream information yet" end
+  mp.osd_message(table.concat(lines, "\n"), 4)
+end
+-- The A key cycles aspect in the controls script; it tells the skin which shape is on so the
+-- panel's selected row and the key never disagree.
+mp.register_script_message("sail-aspect-sync", function(i)
+  local n = tonumber(i)
+  if n and n >= 1 and n <= 6 then state.aspect_sel = n end
+end)
 local function click(id)
   if id == "lock" then toggle_lock() return end
   if state.locked then return end
@@ -1572,9 +1647,8 @@ local function click(id)
     mp.commandv("script-message", "sail-aspect-set", val)
   elseif id == "more:shot" then mp.commandv("screenshot", "window")
   elseif id == "more:ontop" then mp.commandv("cycle", "ontop")
-  elseif id == "more:vinfo" then mp.commandv("script-message", "sail-video-info")
-  elseif id == "more:sinfo" then mp.commandv("script-message", "sail-stream-info")
-  elseif id == "more:settings" then mp.commandv("script-message", "sail-open-settings")
+  elseif id == "more:vinfo" then show_video_info()
+  elseif id == "more:sinfo" then show_stream_info()
   end
 end
 mp.add_key_binding("mouse_btn0", "sail-osc-click", function(e)
@@ -1606,6 +1680,8 @@ mp.add_key_binding("mouse_btn0", "sail-osc-click", function(e)
     render()
   elseif e.event == "up" then
     skip_hold_stop()
+    -- Land exactly where the mouse was let go, even if the last move's seek was throttled away.
+    if state.seek_drag or state.vol_drag or state.speed_drag then apply_drag() end
     state.seek_drag = false; state.vol_drag = false; state.speed_drag = false
     state.pressed_id = nil
     render()
@@ -1630,6 +1706,8 @@ mp.add_key_binding("q", "sail-quit-key", function() mp.commandv("quit") end)
 mp.add_key_binding("SPACE", "sail-play-pause", function() if state.locked then return end mp.commandv("cycle", "pause") end, {repeatable = true})
 mp.add_key_binding("LEFT", "sail-skip-left", function() if state.locked then return end do_skip(-1) end, {repeatable = true})
 mp.add_key_binding("RIGHT", "sail-skip-right", function() if state.locked then return end do_skip(1) end, {repeatable = true})
+mp.add_key_binding("Shift+LEFT", "sail-skip-left-big", function() if state.locked then return end do_skip(-1, 15) end, {repeatable = true})
+mp.add_key_binding("Shift+RIGHT", "sail-skip-right-big", function() if state.locked then return end do_skip(1, 15) end, {repeatable = true})
 mp.add_key_binding("UP", "sail-vol-up", function() if state.locked then return end mp.commandv("add", "volume", "5"); vol_flash() end, {repeatable = true})
 mp.add_key_binding("DOWN", "sail-vol-down", function() if state.locked then return end mp.commandv("add", "volume", "-5"); vol_flash() end, {repeatable = true})
 local function wheel_scroll_panel(dir)
@@ -1698,10 +1776,12 @@ local function read_subfeed()
   local raw = readfile(dir .. "/sail-subs.json")
   local t = raw and parsejson(raw) or nil
   if type(t) ~= "table" then return end
+  -- A missing or null field clears the rows: after a hop the file describes the new episode, and keeping the
+  -- previous episode's online/torrent rows left them displayed and pickable for the wrong video.
   if type(t.user_langs) == "table" and #t.user_langs > 0 then state.user_langs = t.user_langs end
-  if type(t.torrent_files) == "table" then state.torrent_files = t.torrent_files end
-  if type(t.online) == "table" then state.online = t.online end
-  if type(t.note) == "string" then state.sub_note = t.note end
+  state.torrent_files = type(t.torrent_files) == "table" and t.torrent_files or {}
+  state.online = type(t.online) == "table" and t.online or {}
+  state.sub_note = type(t.note) == "string" and t.note or ""
 end
 mp.register_event("file-loaded", function()
   skip_hold_stop()

@@ -29,3 +29,11 @@ th{position:relative}
 /* A column header wraps rather than losing letters when the panel is narrow. */
 .download-table th{white-space:normal;line-height:1.25}
 .download-table th button{white-space:normal}
+
+html,body{overflow-x:hidden}
+
+/* Build 5.1: no cell text ever paints over its neighbour (live: torrent Status overlapped). */
+table td,table th{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:0}
+table td.tr-name,table td .tr-nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tr-status{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[dir=rtl] .col-grip{right:auto;left:-3px}

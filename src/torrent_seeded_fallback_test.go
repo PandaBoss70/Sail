@@ -25,7 +25,7 @@ func TestNextPlayableVideoSkipsEverythingButVideo(t *testing.T) {
 func TestNextSeededVideoDoesNotWaitForASingleVideoTorrent(t *testing.T) {
 	e, hash, idx, _, _ := streamSwarm(t)
 	began := time.Now()
-	if got := e.nextSeededVideo(hash, idx, 5*time.Second); got != idx {
+	if got, ok := e.nextSeededVideo(hash, idx, 5*time.Second); got != idx || !ok {
 		t.Fatalf("file %d, want %d", got, idx)
 	}
 	if waited := time.Since(began); waited > time.Second {
@@ -44,7 +44,7 @@ func TestProbeStreamOnceRunsOncePerFile(t *testing.T) {
 	}
 	e.streams[hash] = &torrentStreamState{File: idx}
 	e.mu.Unlock()
-	if got := e.probeStreamOnce(hash, idx, time.Second); got != idx {
+	if got, ok := e.probeStreamOnce(hash, idx, time.Second); got != idx || !ok {
 		t.Fatalf("first probe returned %d", got)
 	}
 	e.mu.Lock()
@@ -54,7 +54,7 @@ func TestProbeStreamOnceRunsOncePerFile(t *testing.T) {
 		t.Fatal("the window must be remembered for this file")
 	}
 	began := time.Now()
-	if got := e.probeStreamOnce(hash, idx, 5*time.Second); got != idx {
+	if got, ok := e.probeStreamOnce(hash, idx, 5*time.Second); got != idx || !ok {
 		t.Fatalf("second probe returned %d", got)
 	}
 	if waited := time.Since(began); waited > time.Second {

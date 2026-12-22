@@ -93,6 +93,9 @@ func TestRemoveWithDeleteLeavesTheSharedFolderAlone(t *testing.T) {
 
 // A file that cannot be deleted has to be reported with its path and the reason, not dropped silently.
 func TestRemoveReportsFilesItCannotDelete(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permissions are not enforced for the super user, so the delete cannot be made to fail")
+	}
 	save := t.TempDir()
 	data := makeTestTorrent(t, t.TempDir())
 	e := &torrentEngine{dir: t.TempDir(), local: true}

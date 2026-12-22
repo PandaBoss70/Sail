@@ -139,3 +139,33 @@ func TestParseReleaseNameDropsASeasonPackMarker(t *testing.T) {
 		t.Fatalf("an episode name must keep its episode, got %d", r.Episode)
 	}
 }
+
+// Messy real-world shapes: site brackets, quality/codec/group tails, bracketed episode,
+// title words that look like tags, year-in-title, and adult site/performer order.
+func TestParseReleaseNameMessyShapes(t *testing.T) {
+	cases := []struct {
+		in, title    string
+		year, season int
+		ep           int
+		adult        bool
+		site         string
+	}{
+		{"[www.example-tracker.com] Some.Movie.2023.1080p.WEB-DL.DDP5.1.H.264-GRP.mkv", "Some Movie", 2023, 0, 0, false, ""},
+		{"Charlottes.Web.2006.720p.BluRay.x264-GRP", "Charlottes Web", 2006, 0, 0, false, ""},
+		{"Blade.Runner.2049.2017.2160p.WEB-DL.HEVC-GRP", "Blade Runner 2049", 2017, 0, 0, false, ""},
+		{"Final.Destination.Bloodlines.2025.1080p.WEBRip.x265-GRP", "Final Destination Bloodlines", 2025, 0, 0, false, ""},
+		{"My.Show.[S01E01].1080p.WEB.h264-GRP", "My Show", 0, 1, 1, false, ""},
+		{"xXx.2002.1080p.BluRay.x264-GRP", "xXx", 2002, 0, 0, false, ""},
+		{"StudioName.25.01.15.Performer.One.And.Performer.Two.XXX.1080p.MP4-GRP", "StudioName Performer One And Performer Two", 0, 0, 0, true, "StudioName"},
+		{"site.example.com - Scene Title Words XXX 720p", "Scene Title Words", 0, 0, 0, true, "site.example.com"},
+	}
+	for _, c := range cases {
+		r := parseReleaseName(c.in)
+		if r.Title != c.title || r.Year != c.year || r.Season != c.season || r.Episode != c.ep || r.Adult != c.adult || (c.site != "" && r.Site != c.site) {
+			t.Errorf("%q: got title=%q year=%d s=%d e=%d adult=%v site=%q rest=%q", c.in, r.Title, r.Year, r.Season, r.Episode, r.Adult, r.Site, r.Rest)
+		}
+	}
+	if r := parseReleaseName("StudioName.25.01.15.Performer.One.And.Performer.Two.XXX.1080p.MP4-GRP"); r.Date != "25.01.15" || r.Performers != "Performer One And Performer Two" {
+		t.Errorf("adult fields: date=%q performers=%q", r.Date, r.Performers)
+	}
+}
