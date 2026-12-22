@@ -96,6 +96,9 @@ func TestAuditFixJobCancelAndQueueSliceRollback(t *testing.T) {
 	}
 }
 func TestAuditFixQualitySaveFailureRetry(t *testing.T) {
+	if _, e := os.Stat(filepath.Join("/usr/local/bin", "yt-dlp")); e != nil {
+		t.Skip("video tools are not installed in /usr/local/bin on this machine")
+	}
 	a := testApp(t)
 	t.Setenv("SAIL_VIDEO_TOOLS", "/usr/local/bin")
 	token := cacheVideoInspection(a, "https://example.test/media", []VideoChoice{{ID: "v0", Label: "240p", Format: "all", FormatIDs: []string{"v"}}})

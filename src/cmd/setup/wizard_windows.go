@@ -487,6 +487,9 @@ func runWizard(dir string) error {
 	x, y := (int(sw)-int(ww))/2, (int(sh)-int(wh))/2
 	hw, _, _ := user32.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16(say(lang, "title")))),
 		style, uintptr(x), uintptr(y), uintptr(ww), uintptr(wh), 0, 0, inst, 0)
+	if hw == 0 {
+		return errors.New("the Setup window could not be created")
+	}
 	wz.hwnd = syscall.Handle(hw)
 	ex := uintptr(0x200 | wsChild | wsTabstop) // ES_AUTOHSCROLL
 	r, _, _ := user32.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(u16("EDIT"))), uintptr(unsafe.Pointer(u16(dir))),
@@ -538,7 +541,7 @@ type browseInfo struct {
 // pickFolder asks the Windows shell for a folder. It returns "" when the user cancels, and never blocks the
 // window it belongs to: the shell owns the dialog.
 func pickFolder(owner syscall.Handle, title string) string {
-	ole32.NewProc("CoInitializeEx").Call(0, 2) // apartment threaded, harmless if it is already initialised
+	ole32.NewProc("CoInitializeEx").Call(0, 2)                                         // apartment threaded, harmless if it is already initialised
 	bi := browseInfo{Owner: owner, Title: u16(title), Flags: 0x0001 | 0x0010 | 0x0040} // folders only, edit box, new folder
 	var pidl uintptr
 	r, _, _ := shell32.NewProc("SHBrowseForFolderW").Call(uintptr(unsafe.Pointer(&bi)))

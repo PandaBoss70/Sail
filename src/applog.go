@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -176,27 +177,209 @@ func sailLogC(component, format string, args ...interface{}) {
 // sailLog writes one line to the application log under the general APP tag.
 func sailLog(format string, args ...interface{}) { sailLogC("APP", format, args...) }
 
-// readAppLog returns the previous and current log, newest last.
-func readAppLog(dir string) string {
-	var out strings.Builder
-	for _, n := range []string{appLogName + ".1", appLogName} {
-		if b, e := os.ReadFile(filepath.Join(dir, n)); e == nil {
-			out.Write(b)
+// The Developer Log view shows only the newest lines. Handing the page the whole previous and current
+// log (about 2 MB once the file has rotated) left the text box blank in the window even though the file
+// on disk was full, and Refresh repeated the same oversized reply. Copy log still copies everything.
+const (
+	appLogViewBytes = 256 << 10
+	appLogViewLines = 1500
+)
+
+// cleanLogText makes log text safe to show and to copy. Lines Sail writes itself are masked before they
+// are written, but standard error is captured into the same file without masking, and an older log may
+// predate a masking rule, so the text is masked again on the way out. Bytes that are not valid UTF-8 and
+// control characters other than tab and newline are removed: either one can make the page render the
+// whole log as nothing.
+func cleanLogText(s string) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
+	s = strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+	s = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || r >= 0x20 {
+			return r
+		}
+		return -1
+	}, s)
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		// Masking is not stable for an already-hidden query: it would grow a second "(query hidden)".
+		line = strings.ReplaceAll(line, "?(query hidden)", "?\x00query-hidden\x00")
+		lines[i] = strings.ReplaceAll(maskSecrets(line), "\x00query-hidden\x00", "(query hidden)")
+	}
+	return strings.Join(lines, "\n")
+}
+
+// readAppLogTailBytes returns at most the last maxBytes of one log file, starting at a line boundary.
+func readAppLogTailBytes(path string, maxBytes int64) (string, bool, error) {
+	f, e := os.Open(path)
+	if e != nil {
+		return "", false, e
+	}
+	defer f.Close()
+	st, e := f.Stat()
+	if e != nil {
+		return "", false, e
+	}
+	start := st.Size() - maxBytes
+	truncated := start > 0
+	if start < 0 {
+		start = 0
+	}
+	b := make([]byte, st.Size()-start)
+	if _, e := f.ReadAt(b, start); e != nil && e != io.EOF {
+		return "", truncated, e
+	}
+	text := string(b)
+	if truncated {
+		// The first line is cut in half; drop it rather than show a fragment.
+		if i := strings.IndexByte(text, '\n'); i >= 0 {
+			text = text[i+1:]
+		} else {
+			text = ""
 		}
 	}
-	text := out.String()
-	mem := appLogMemFor(dir)
-	if len(mem) == 0 {
-		return text
-	}
-	newest := mem[len(mem)-1]
-	if strings.Contains(text, newest) {
-		return text
-	}
+	return text, truncated, nil
+}
+
+func capLogLines(text string, maxLines int) (string, bool) {
 	if text == "" {
-		return "The log file is empty, so this session's lines are shown from memory:\n" + strings.Join(mem, "\n") + "\n"
+		return text, false
 	}
-	return text + "\n(the log file did not keep up; this session's lines follow)\n" + strings.Join(mem, "\n") + "\n"
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	if len(lines) <= maxLines {
+		return text, false
+	}
+	return strings.Join(lines[len(lines)-maxLines:], "\n") + "\n", true
+}
+
+// appLogDirFor picks the folder the log view reads. It is the app's data folder, unless that folder has
+// no log file and the folder lines are actually being written to does: reading the wrong folder used to
+// show an empty log with no explanation while sail.log sat full in the other one.
+func appLogDirFor(dir string) string {
+	appLogMu.Lock()
+	live := appLogDir
+	appLogMu.Unlock()
+	if live == "" || live == dir {
+		return dir
+	}
+	if dir == "" {
+		return live
+	}
+	if _, e := os.Stat(filepath.Join(dir, appLogName)); e != nil {
+		if _, e := os.Stat(filepath.Join(live, appLogName)); e == nil {
+			return live
+		}
+	}
+	return dir
+}
+
+// readAppLog returns the previous and current log, newest last.
+func readAppLog(dir string) string {
+	text, _ := readAppLogMode(dir, false)
+	return text
+}
+
+// readAppLogTail returns the newest lines for the Developer Log view, and whether older lines were left out.
+func readAppLogTail(dir string) (string, bool) {
+	return readAppLogMode(dir, true)
+}
+
+func readAppLogMode(dir string, tail bool) (string, bool) {
+	var out strings.Builder
+	truncated := false
+	if tail {
+		text, cut, e := readAppLogTailBytes(filepath.Join(dir, appLogName), appLogViewBytes)
+		if e != nil && !os.IsNotExist(e) {
+			out.WriteString("(the log file could not be read: " + e.Error() + ")\n")
+		}
+		truncated = cut
+		if strings.Count(text, "\n") < appLogViewLines {
+			// A short current file (just rotated, or a fresh start) still has its history in the previous one.
+			old, oldCut, oe := readAppLogTailBytes(filepath.Join(dir, appLogName+".1"), appLogViewBytes-int64(len(text)))
+			if oe == nil && old != "" {
+				truncated = truncated || oldCut
+				out.WriteString(old)
+				if !strings.HasSuffix(old, "\n") {
+					out.WriteString("\n")
+				}
+			}
+		}
+		out.WriteString(text)
+	} else {
+		for _, n := range []string{appLogName + ".1", appLogName} {
+			b, e := os.ReadFile(filepath.Join(dir, n))
+			if e == nil {
+				out.Write(b)
+			} else if !os.IsNotExist(e) {
+				out.WriteString("(the log file " + n + " could not be read: " + e.Error() + ")\n")
+			}
+		}
+	}
+	text := cleanLogText(out.String())
+	mem := appLogMemFor(dir)
+	if len(mem) > 0 {
+		newest := cleanLogText(mem[len(mem)-1])
+		if !strings.Contains(text, newest) {
+			if tail && len(mem) > appLogViewLines {
+				mem = mem[len(mem)-appLogViewLines:]
+			}
+			joined := cleanLogText(strings.Join(mem, "\n")) + "\n"
+			if strings.TrimSpace(text) == "" {
+				text = "The log file is empty, so this session's lines are shown from memory:\n" + joined
+			} else {
+				if !strings.HasSuffix(text, "\n") {
+					text += "\n"
+				}
+				text += "\n(the log file did not keep up; this session's lines follow)\n" + joined
+			}
+		}
+	}
+	if tail {
+		var cut bool
+		text, cut = capLogLines(text, appLogViewLines)
+		truncated = truncated || cut
+	}
+	if strings.TrimSpace(text) == "" {
+		// Never hand the page an empty log: a blank box looks like the feature is broken and says
+		// nothing about where the file is or whether it exists.
+		where := filepath.Join(dir, appLogName)
+		if dir == "" {
+			where = appLogName
+		}
+		return "No log lines yet. Sail writes its log to " + where + ". If that file has lines in it, choose Refresh log; if it does not, use Open log folder and check the file there.\n", truncated
+	}
+	if tail && truncated {
+		text = "(showing the newest lines; Copy log copies the whole log)\n" + text
+	}
+	return text, truncated
+}
+
+// A browser extension holding an old connection link asks for state every 1.5 seconds and is refused
+// with 404 every time. Logging each refusal filled the log with hundreds of identical lines and pushed
+// the lines that matter out of it, so refusals are logged at most once a minute, with a count.
+var wrongTokenLog struct {
+	sync.Mutex
+	last       time.Time
+	suppressed int
+}
+
+// wrongTokenPath reports whether a refused path starts with a token-shaped segment, which is what a
+// saved connection link from another Sail copy or install looks like.
+func wrongTokenPath(path string) bool {
+	seg, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	return connectionTokenPattern.MatchString(seg)
+}
+
+func wrongTokenLogDue(now time.Time) (bool, int) {
+	wrongTokenLog.Lock()
+	defer wrongTokenLog.Unlock()
+	if wrongTokenLog.last.IsZero() || now.Sub(wrongTokenLog.last) >= time.Minute {
+		n := wrongTokenLog.suppressed
+		wrongTokenLog.suppressed = 0
+		wrongTokenLog.last = now
+		return true, n
+	}
+	wrongTokenLog.suppressed++
+	return false, 0
 }
 
 type statusWriter struct {
@@ -219,7 +402,7 @@ func (s *statusWriter) Write(b []byte) (int, error) {
 	return s.ResponseWriter.Write(b)
 }
 
-var quietRoutes = map[string]bool{"extension-log": true, "state": true, "view-loaded": true, "language": false, "download-quota-status": true, "grabber": true, "credentials": true, "app-log": true}
+var quietRoutes = map[string]bool{"extension-log": true, "state": true, "view-loaded": true, "language": false, "download-quota-status": true, "grabber": true, "credentials": true, "app-log": true, "torrents": true, "tools": true}
 
 // loggedHandler records each request to the program's own interface and from the browser extension.
 func (a *App) loggedHandler(w http.ResponseWriter, r *http.Request) {
@@ -261,6 +444,15 @@ func (a *App) loggedHandler(w http.ResponseWriter, r *http.Request) {
 	line := sprintf("%s %s %s -> %d (%d ms)", who, r.Method, route, sw.code, time.Since(start).Milliseconds())
 	if sw.code >= 400 {
 		line += " " + strings.TrimSpace(sw.body.String())
+	}
+	if route == "(wrong token)" {
+		due, suppressed := wrongTokenLogDue(time.Now())
+		if !due {
+			return
+		}
+		if suppressed > 0 {
+			line += sprintf(" (%d similar refused requests in the last minute were not logged)", suppressed)
+		}
 	}
 	sailLogC(comp, "%s", line)
 }

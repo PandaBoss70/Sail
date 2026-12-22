@@ -25,7 +25,7 @@ import (
 //go:embed payload.zip
 var payload []byte
 
-var version = "0.9.0 Beta build 2" // set by the packaging script with -ldflags -X
+var version = "0.10.0 Beta build 5" // set by the packaging script with -ldflags -X
 
 const uninstallKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\Sail`
 
@@ -129,6 +129,11 @@ func install() error {
 		return errors.New("LOCALAPPDATA is not set")
 	}
 	dir := installDir()
+	// The Sail-styled wizard is the installer UI; the MessageBox flow below is only a fallback if the
+	// wizard window cannot be created.
+	if err := runWizard(dir); err == nil {
+		return nil
+	}
 	if box(title, say(lang, "install", "{version}", version, "{dir}", dir), 0x1|0x20) != 1 {
 		return nil
 	}
@@ -254,15 +259,17 @@ func makeShortcut(lnk, target, workDir string) (err error) {
 	if hr, _, _ := ole32.NewProc("CoCreateInstance").Call(uintptr(unsafe.Pointer(&clsid)), 0, 1, uintptr(unsafe.Pointer(&iidLink)), uintptr(unsafe.Pointer(&link))); hr != 0 || link == 0 {
 		return fmt.Errorf("the shell could not create a shortcut (0x%x)", hr)
 	}
-	vt := func(obj uintptr) *[22]uintptr { return (*[22]uintptr)(unsafe.Pointer(*(*uintptr)(unsafe.Pointer(obj)))) }
+	vt := func(obj uintptr) *[22]uintptr {
+		return (*[22]uintptr)(unsafe.Pointer(*(*uintptr)(unsafe.Pointer(obj))))
+	}
 	defer syscall.SyscallN(vt(link)[2], link) // Release
 	str := func(s string) uintptr { p, _ := syscall.UTF16PtrFromString(s); return uintptr(unsafe.Pointer(p)) }
 	if hr, _, _ := syscall.SyscallN(vt(link)[20], link, str(target)); hr != 0 { // SetPath
 		return fmt.Errorf("shortcut target refused (0x%x)", hr)
 	}
-	syscall.SyscallN(vt(link)[9], link, str(workDir))      // SetWorkingDirectory
-	syscall.SyscallN(vt(link)[7], link, str("Sail"))       // SetDescription
-	syscall.SyscallN(vt(link)[17], link, str(target), 0)   // SetIconLocation
+	syscall.SyscallN(vt(link)[9], link, str(workDir))    // SetWorkingDirectory
+	syscall.SyscallN(vt(link)[7], link, str("Sail"))     // SetDescription
+	syscall.SyscallN(vt(link)[17], link, str(target), 0) // SetIconLocation
 	var file uintptr
 	if hr, _, _ := syscall.SyscallN(vt(link)[0], link, uintptr(unsafe.Pointer(&iidFile)), uintptr(unsafe.Pointer(&file))); hr != 0 || file == 0 {
 		return fmt.Errorf("the shell could not save the shortcut (0x%x)", hr)
@@ -317,12 +324,23 @@ func removeRun(dir, self string) error {
 			os.Remove(filepath.Join(p, "Sail.lnk"))
 		}
 	}
+	// Only files Setup itself installed are removed. Anything else the user kept in the folder
+	// (downloaded files included) is left untouched, and the folder then stays.
+	known := map[string]bool{}
+	for _, n := range []string{"Sail.exe", "Uninstall.exe", "sail-portable.txt", "Browser-Extension", "LICENSE", "README.md", "CHANGELOG.md", "SECURITY.md", "THIRD_PARTY.md", "SOURCE-OFFER.txt", "INSTALL-AND-CONNECT.md"} {
+		known[strings.ToLower(n)] = true
+	}
 	entries, _ := os.ReadDir(dir)
 	for _, en := range entries {
-		if strings.EqualFold(en.Name(), "SailData") && !deleteData {
+		if strings.EqualFold(en.Name(), "SailData") {
+			if deleteData {
+				os.RemoveAll(filepath.Join(dir, en.Name()))
+			}
 			continue
 		}
-		os.RemoveAll(filepath.Join(dir, en.Name()))
+		if known[strings.ToLower(en.Name())] {
+			os.RemoveAll(filepath.Join(dir, en.Name()))
+		}
 	}
 	os.Remove(dir) // only succeeds when empty (SailData kept means it stays)
 	registry.DeleteKey(registry.CURRENT_USER, uninstallKey)

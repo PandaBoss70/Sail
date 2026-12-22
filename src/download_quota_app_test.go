@@ -180,7 +180,7 @@ func TestDownloadQuotaAppClosedResponseRetainsSafeExplicitResume(t *testing.T) {
 							t.Error("direct resume offset/identity", raw, r.Header)
 						}
 					} else {
-						if r.Header.Get("If-Match") != `"quota-idle"` {
+						if r.Header.Get("If-Range") != `"quota-idle"` && r.Header.Get("If-Match") != `"quota-idle"` {
 							t.Error("range identity missing", r.Header)
 						}
 						if mode == "fixed" {

@@ -99,6 +99,16 @@ chrome.storage.onChanged.addListener(c => { if (c.connection) probeConnection();
 // boundary kept meeting the connection the server had just closed.
 chrome.alarms.create('sail-probe', { periodInMinutes: 2 });
 chrome.alarms.onAlarm.addListener(a => { if (a.name === 'sail-probe') probeConnection(); });
+// Request failures are reported into Sail's log. The state poll runs every 1.5 seconds, so a Sail that
+// is busy or closing turned one timeout into a stream of identical error lines. Each kind of failure
+// for a path is reported at most once a minute; the request itself still fails and is retried as before.
+const apiReportAt = new Map();
+function reportApiFailure(where, e) {
+  const now = Date.now();
+  if (now - (apiReportAt.get(where) || 0) < 60000) return;
+  apiReportAt.set(where, now);
+  SailLocale.report(where, e);
+}
 async function api(base, path, data, retried) {
   let r;
   try {
@@ -113,7 +123,7 @@ async function api(base, path, data, retried) {
   });
   } catch (e) {
     noteFailure(e);
-    SailLocale.report('request ' + path + ' failed', e);
+    reportApiFailure('request ' + path + ' failed', e);
     // One retry on the port where Sail answers now, if it moved inside its block.
     let moved = '';
     try { if (!retried) moved = await sailRediscover(); } catch (e2) {}
@@ -130,7 +140,7 @@ async function api(base, path, data, retried) {
       try { if (!retried) moved = await sailRediscover(); } catch (e2) {}
       if (moved && typeof moved === 'string' && moved !== base) { if (path === 'state') linkRefused = false; return api(moved, path, data, true); }
     }
-    SailLocale.report('request ' + path + ' refused (' + r.status + ')', e);
+    reportApiFailure('request ' + path + ' refused (' + r.status + ')', e);
     throw e;
   }
   noteSuccess();

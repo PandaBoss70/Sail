@@ -212,7 +212,8 @@ function statusLabel(status) {
 // Every table in the app sorts when a column header is clicked: the first click groups identical values
 // together in ascending order, the second reverses those groups, the third goes back to the table's own order.
 // The choice is kept per table and re-applied whenever rows change, so a redraw never loses it.
-const tableSorts = new Map();
+const tableSorts = new Map((() => { try { return Object.entries(JSON.parse(localStorage.getItem('sail.tableSorts.v1') || '{}')) } catch (e) { return [] } })());
+function tableSortSave() { try { localStorage.setItem('sail.tableSorts.v1', JSON.stringify(Object.fromEntries(tableSorts))) } catch (e) {} }
 const SORT_SIZE = { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12, kib: 1024, mib: 1048576, gib: 1073741824, tib: 1099511627776 };
 function tableSortKey(table) {
   if (table.dataset.sailSort) return table.dataset.sailSort;
@@ -239,6 +240,8 @@ function sortableValue(cell) {
   const raw = cell.dataset.sortValue !== undefined ? cell.dataset.sortValue : cell.textContent;
   const text = String(raw).replace(/[\u2066\u2069]/g, '').trim().replace(/\s+/g, ' ');
   const rank = statusRank(text.toLowerCase());
+  const dm = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/.exec(text);
+  if (dm) return Date.UTC(+dm[1], +dm[2] - 1, +dm[3], +(dm[4] || 0), +(dm[5] || 0), +(dm[6] || 0));
   if (rank !== undefined) return rank;
   const m = /^(-?[\d.,]+)\s*([a-z%]*)(?:\/s)?$/i.exec(text);
   if (m) {
@@ -321,6 +324,7 @@ function cycleTableSort(cell) {
   if (!current || current.index !== index) tableSorts.set(key, { index, dir: 'asc' });
   else if (current.dir === 'asc') tableSorts.set(key, { index, dir: 'desc' });
   else tableSorts.delete(key);
+  tableSortSave();
   sortTableRows(table);
   return true;
 }
@@ -405,7 +409,7 @@ function applyTableLayout(table) {
   table.style.tableLayout = 'fixed';
   if (!table.style.width) table.style.width = '100%';
   for (const cell of cells) addColumnGrip(cell);
-  bindColumnReorder(cell_of(table));
+  for (const cell of cells) bindColumnReorder(cell);
 }
 function cell_of(table) { return table.rows[0] || null }
 function addColumnGrip(th) {
@@ -423,7 +427,7 @@ function startColumnResize(e, th) {
   const key = th.dataset.col;
   const startX = e.clientX, startWidth = th.getBoundingClientRect().width;
   const move = ev => {
-    const width = Math.max(60, Math.round(startWidth + ev.clientX - startX));
+    const rtl = document.documentElement.dir === 'rtl'; const width = Math.max(60, Math.round(startWidth + (rtl ? startX - ev.clientX : ev.clientX - startX)));
     const layout = tableLayoutOf(table);
     layout.w[key] = width;
     for (const row of [...table.rows]) { const cell = row.cells[[...th.parentNode.cells].indexOf(th)]; if (cell && row === th.parentNode) cell.style.width = width + 'px' }
@@ -507,7 +511,7 @@ async function setDownloadColumnVisible(key, visible) {
   await refresh();
 }
 document.addEventListener('contextmenu', e => {
-  const th = e.target instanceof Element ? e.target.closest('th') : null;
+  const th = e.target instanceof Element ? e.target.closest('th, td') : null;
   const table = th && th.closest('table');
   if (!table || table.dataset.sailLayout === 'off' || table.rows[0].cells.length < 2) return;
   e.preventDefault();
@@ -1301,7 +1305,10 @@ async function refresh() {
         }
       }
     });
-    if (state.pendingVideoURL && state.pendingVideoURL !== lastVideo) {
+    // A quality window adopts only the candidate it was opened for (its view id). A candidate that failed
+    // inspection is freed server-side, so a newer video can arrive while this window is still open showing
+    // the error; without the view check this window would steal the new candidate and inspect it too.
+    if (state.pendingVideoURL && state.pendingVideoURL !== lastVideo && (auxKind !== 'quality' || state.pendingVideoView === auxID)) {
       lastVideo = state.pendingVideoURL;
       if (auxKind === 'quality' || !state.desktop) {
         el('videoURL').value = state.pendingVideoURL;
@@ -1482,6 +1489,7 @@ function qualityLabel(c,full){const label=c.audioOnly?st("Audio only, MP3"):full
 function qualityRow(c,full){const group=text('div','quality-choice','');button(group,qualityLabel(c,full),()=>addVideoChoice(c.id));if(c.audioOnly)group.append(text('p','muted',st('MP3 conversion uses the selected source audio. Encoding cannot improve the source quality.')));else if(!c.hasAudio)group.append(text('p','muted',st('Video only; audio is not confirmed for this format.')));return group}
 function renderQualityChoices(choices){
   const box=el('qualityButtons');box.replaceChildren();
+  if(!choices.length){box.append(text('p','error',st('No confirmed playable source formats are available.')));return}
   const audio=choices.filter(c=>c.audioOnly),video=choices.filter(c=>!c.audioOnly);
   const best=new Map();
   for(const c of video){const k=c.height>0?String(c.height):'x'+c.id;const cur=best.get(k);if(!cur||(c.fps||0)>(cur.fps||0)||((c.fps||0)===(cur.fps||0)&&(qualityRank(c)<qualityRank(cur)||(qualityRank(c)===qualityRank(cur)&&(c.estSize||0)>0&&!(cur.estSize>0)))))best.set(k,c)}
@@ -1490,20 +1498,24 @@ function renderQualityChoices(choices){
   for(const c of audio)box.append(qualityRow(c,false));
   if(video.length>main.length){const d=document.createElement('details');d.className='quality-advanced';const s=document.createElement('summary');s.textContent=st('Advanced formats');d.append(s);d.append(text('p','muted',st('Every available video format with its codec and ID. Most people do not need these.')));for(const c of [...video].sort((x,y)=>(y.height||0)-(x.height||0)||qualityRank(x)-qualityRank(y)))d.append(qualityRow(c,true));box.append(d)}
 }
+let inspectVideoBusy=false;
 el('inspectVideo').onclick = async () => {
+  if(inspectVideoBusy)return;
+  inspectVideoBusy=true;
   videoInspection=null;
   el('videoStatus').textContent = st("Inspecting source...");
   el('qualityButtons').replaceChildren();
   const requestedURL=el('videoURL').value.trim();
   try {
-    const r = await api('video-info', {URL:requestedURL});
-    if(el('videoURL').value.trim()!==requestedURL)return;
+    const r = await api('video-info', {URL:requestedURL,View:auxKind==='quality'?auxID:''});
+    if(el('videoURL').value.trim()!==requestedURL){el('videoStatus').textContent='';return}
     videoInspection={url:r.inspectedURL||requestedURL,token:r.inspection};
     el('videoStatus').textContent = r.title || st("Title unavailable");
     el('videoName').value = r.title || el('videoName').value;
     el('nameSource').textContent = st("Review the title before adding.");
     renderQualityChoices(r.choices||[]);
-  } catch (e) {el('videoStatus').textContent = SailLocale.errorText(e.message);}
+  } catch (e) {if(el('videoURL').value.trim()===requestedURL)el('videoStatus').textContent = SailLocale.errorText(e.message);}
+  finally{inspectVideoBusy=false}
 };
 const manifestHintKeys={"direct": "Connects directly from this computer because no proxy applies. Reads one HLS or DASH playlist over HTTPS with Sail itself and lists its variants. It starts no download and does not use the stream tool.", "consent": "A saved proxy applies, so Sail asks you first. The site name, and the name of any site it redirects to, is looked up on this computer, and your proxy is asked to connect to the address. Reads one HLS or DASH playlist over HTTPS with Sail itself and lists its variants. It starts no download and does not use the stream tool.", "consent-socks5h": "A saved SOCKS5h proxy normally looks up names itself. To review through it, Sail asks you first and you must tick a separate box to look names up on this computer instead, for the site and any site it redirects to. Reads one HLS or DASH playlist over HTTPS with Sail itself and lists its variants. It starts no download and does not use the stream tool.", "refused": "A saved proxy applies and this review cannot use it, so it is unavailable. Choose Direct in Direct-file proxy settings to use it. Reads one HLS or DASH playlist over HTTPS with Sail itself and lists its variants. It starts no download and does not use the stream tool."};
 const manifestNoProxyKey='A site on your No-proxy list is refused here, because this review never connects around your proxy.';
@@ -1560,18 +1572,43 @@ el('addStream').onclick=async()=>{
   if(streamBusy)return;
   streamBusy=true;
   try{
-    const r=await action('stream-add',{URL:el('videoURL').value.trim(),Name:el('videoName').value});
-    if(r){await refresh();if(!state.desktop)openReview(r.id);else{const opened=await action('review-window',{ID:r.id});if(!opened||!auxKind)tab('downloads')}}
-  }finally{streamBusy=false}
+    // Same rule as choosing a format: the review window is not gated on a state refresh.
+    const r=await api('stream-add',{URL:el('videoURL').value.trim(),Name:el('videoName').value});
+    if(!state||!state.desktop){await refresh();openReview(r.id)}
+    else{try{await api('review-window',{ID:r.id});if(auxKind==='quality')closeAuxiliaryView();else if(!auxKind)tab('downloads')}catch(e){toast(SailLocale.errorText(e.message),true)}refresh()}
+  }catch(e){toast(SailLocale.errorText(e.message),true)}
+  finally{streamBusy=false}
 };
 let videoChoiceBusy=false;
 async function addVideoChoice(id) {
  if(videoChoiceBusy)return;
-  if(!videoInspection||videoInspection.url!==el('videoURL').value.trim()){el('qualityButtons').replaceChildren();return}
+  if(!videoInspection||videoInspection.url!==el('videoURL').value.trim()){el('qualityButtons').replaceChildren();el('videoStatus').textContent=st('Inspect this URL again before choosing a format.');return}
   videoChoiceBusy=true;
+  const buttons=[...el('qualityButtons').querySelectorAll('button')];
+  buttons.forEach(b=>b.disabled=true);
   try {
-  const r = await action('video-add', {URL:videoInspection.url,Inspection:videoInspection.token,ChoiceID:id,Name:el('videoName').value,VideoStart:el('videoStart').value,VideoEnd:el('videoEnd').value});
-  if (r) {await refresh();if(!state.desktop)openReview(r.id);else {const opened=await action('review-window',{ID:r.id});if(opened&&auxKind==='quality'){closeAuxiliaryView();}else if(!auxKind)tab('downloads');}}
+  // api(), not action(): action() awaits a full state refresh before returning, and the review window was
+  // gated on that refresh. In the reported log video-add succeeded and no review-window request ever
+  // followed, so choosing a format opened nothing. Open the review first; refresh is cosmetic here.
+  const r = await api('video-add', {URL:videoInspection.url,Inspection:videoInspection.token,ChoiceID:id,Name:el('videoName').value,VideoStart:el('videoStart').value,VideoEnd:el('videoEnd').value});
+  if(!state||!state.desktop){await refresh();buttons.forEach(b=>b.disabled=false);openReview(r.id);return}
+  try{
+    await api('review-window',{ID:r.id});
+  }catch(e){
+    // The entry exists and is awaiting review in the main window; say so instead of silently staying put.
+    // Buttons come back so the same choice can be clicked again (the add is idempotent) to retry the window.
+    el('videoStatus').textContent=SailLocale.errorText(e.message);
+    toast(SailLocale.errorText(e.message),true);
+    buttons.forEach(b=>b.disabled=false);
+    refresh();
+    return;
+  }
+  if(auxKind==='quality')closeAuxiliaryView();else tab('downloads');
+  refresh();
+ }catch(e){
+  el('videoStatus').textContent=SailLocale.errorText(e.message);
+  toast(SailLocale.errorText(e.message),true);
+  buttons.forEach(b=>b.disabled=false);
  }finally{videoChoiceBusy=false}
 }
 
@@ -1694,7 +1731,7 @@ el('updateCheck').onclick=async()=>{
     updateLatest=r.outcome==='newer'?r:null;
     const t=el('updateStatus');
     if(r.outcome==='newer')updateShowDialog(r);
-    if(r.outcome==='newer')t.textContent=st('A newer version is available: {latest}. This version: {version}.').replace('{latest}',r.latest.version).replace('{version}',r.current)+(r.latest.size?' ('+size(r.latest.size)+')':'');
+    if(r.outcome==='newer')t.textContent=updateOfferText(r);
     else if(r.outcome==='pending')t.textContent=st('Version {v0} is published, but its package is not ready or cannot be verified yet. Nothing to download. Try again later.',{v0:r.pendingVersion});
     else if(r.outcome==='nopackage')t.textContent=st('Version {v0} is published, but it has no package Sail can verify yet. Try again later.',{v0:r.pendingVersion});
     else if(r.outcome==='none')t.textContent=st('No Sail release has been published yet.');
@@ -1729,8 +1766,9 @@ function updateDialogSet(mode,line){
   el('updateDialogCancel').textContent=st(mode==='ready'?'Not now':'Cancel');
   if(line!==undefined)el('updateDialogLine').textContent=line;
 }
+const updateOfferText=r=>st('A newer version is available: {latest}. This version: {version}.').replace('{latest}',r.latest.version).replace('{version}',r.current)+(r.latest.prerelease?' '+st('This is a prerelease (beta), not a final release.'):'')+(r.latest.size?' ('+size(r.latest.size)+')':'');
 function updateShowDialog(r){
-  updateDialogSet('offer',st('A newer version is available: {latest}. This version: {version}.').replace('{latest}',r.latest.version).replace('{version}',r.current)+(r.latest.size?' ('+size(r.latest.size)+')':''));
+  updateDialogSet('offer',updateOfferText(r));
   el('updateDialogHead').textContent=st("What's new in {v0}",{v0:r.latest.version});
   el('updateDialogNotes').textContent=r.latest.notes||st('No release notes were published for this version.');
   updateWarned=updateRunningCount()>0;
@@ -1757,7 +1795,7 @@ async function updateAutoCheck(){
     const r=await updateCheckResult(true);
     if(r.skipped||r.outcome!=='newer')return;
     updateLatest=r;updateShowVersion();updateButtons(false,false);
-    el('updateStatus').textContent=st('A newer version is available: {latest}. This version: {version}.').replace('{latest}',r.latest.version).replace('{version}',r.current)+(r.latest.size?' ('+size(r.latest.size)+')':'');
+    el('updateStatus').textContent=updateOfferText(r);
     if(r.latest.tag!==updateDismissed&&!document.querySelector('dialog[open]')){updatePopupOffer();updateShowDialog(r)}
   }catch(e){}
 }
@@ -2336,15 +2374,35 @@ var LOGIN_RETRY_ENABLED = false;
   };
 }
 
+let logViewLoading = false;
 async function loadLogView() {
   const view = el('logView'), status = el('logStatus');
-  if (!view) return;
+  if (!view || logViewLoading) return;
+  logViewLoading = true;
+  const refresh = el('refreshLog');
+  if (refresh) refresh.disabled = true;
   try {
-    const r = await api('app-log');
-    el('logPath').textContent = r.Path;
-    view.value = r.Text;
-    view.scrollTop = view.scrollHeight;
-  } catch (e) { status.textContent = SailLocale.errorText(e.message); }
+    // The newest lines only: the whole log is about 2 MB once it has rotated, and putting that in
+    // this box left it blank. Copy log still copies everything.
+    const r = await api('app-log?tail=1');
+    if (r.Path) el('logPath').textContent = r.Path;
+    // Never leave the box blank: an empty reply, or one without text, is shown as what it is.
+    view.value = (r.Text && String(r.Text).trim()) ? r.Text : 'Sail returned no log lines. Use Open log folder to check the log file, then choose Refresh log.';
+    status.textContent = '';
+    // Scroll after the box is on screen. Setting scrollTop while Show log is still closed measures
+    // a hidden box and can leave the opened log scrolled past its last line, looking empty.
+    requestAnimationFrame(() => { view.scrollTop = view.scrollHeight; });
+  } catch (e) {
+    const message = SailLocale.errorText(e.message);
+    status.textContent = message;
+    if (!view.value) view.value = 'The log could not be loaded: ' + message;
+  } finally {
+    logViewLoading = false;
+    if (refresh) refresh.disabled = false;
+  }
 }
 if (el('refreshLog')) el('refreshLog').onclick = loadLogView;
+// Opening Show log loads the log. It used to load only when the Developer Log tab was opened, so
+// expanding it later showed whatever that first load had left behind, including nothing.
+if (el('logDetails')) el('logDetails').addEventListener('toggle', e => { if (e.target.open) loadLogView(); });
 (function(){const v=el('updateVersion');if(!v)return;let n=0,t=0;v.addEventListener('click',()=>{const now=Date.now();if(now-t>1500)n=0;t=now;n++;if(n>=10){n=0;adultRevealed=true;applyMetaAdultGate();v.style.transition='opacity .25s';v.style.opacity='.25';setTimeout(()=>{v.style.opacity=''},300)}})})();
