@@ -2081,7 +2081,6 @@
   "All the tools Sail needs were found.": "Omnia instrumenta quibus Sail eget inventa sunt.",
   "Check tools again": "Instrumenta iterum inspice",
   "Copy file name": "Nomen fasciculi transcribe",
-  "Copy link": "Nexum transcribe",
   "Copy link address": "Inscriptionem nexus transcribe",
   "Copy text": "Textum transcribe",
   "Copy title": "Titulum transcribe",
@@ -2482,5 +2481,9 @@
   "Not listening on the port yet.": "Portus nondum auscultatur.",
   "Checked locally from incoming peer connections, not by an outside test.": "Localiter ex conexionibus parum inbound probatur, non experimento forinseco.",
   "Listening, no incoming connection yet": "Auscultat, nondum conexio inbound",
-  "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.": "Portus auscultatur, sed nullus par adhuc se coniunxit. Hoc normale est cum nihil deponitur; transmissio itineratoris aut murus ignis etiam causa esse potest."
+  "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.": "Portus auscultatur, sed nullus par adhuc se coniunxit. Hoc normale est cum nihil deponitur; transmissio itineratoris aut murus ignis etiam causa esse potest.",
+  "This is a prerelease (beta), not a final release.": "Haec versio praevia (beta) est, non finalis.",
+  "Copy link": "Nexum exscribe",
+  "Embed metadata into file": "Embed metadata into file",
+  "Metadata embedded into the file": "Metadata embedded into the file"
 }
