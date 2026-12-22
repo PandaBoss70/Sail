@@ -2081,7 +2081,6 @@
   "All the tools Sail needs were found.": "All the tools Sail needs were found.",
   "Check tools again": "Check tools again",
   "Copy file name": "Copy file name",
-  "Copy link": "Copy link",
   "Copy link address": "Copy link address",
   "Copy text": "Copy text",
   "Copy title": "Copy title",
@@ -2482,5 +2481,9 @@
   "Not listening on the port yet.": "Not listening on the port yet.",
   "Checked locally from incoming peer connections, not by an outside test.": "Checked locally from incoming peer connections, not by an outside test.",
   "Listening, no incoming connection yet": "Listening, no incoming connection yet",
-  "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.": "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason."
+  "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.": "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.",
+  "This is a prerelease (beta), not a final release.": "This is a prerelease (beta), not a final release.",
+  "Copy link": "Copy link",
+  "Embed metadata into file": "Embed metadata into file",
+  "Metadata embedded into the file": "Metadata embedded into the file"
 }
