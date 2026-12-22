@@ -178,13 +178,17 @@ type Job struct {
 	RetryAt               int64
 	BatchHeld             bool
 	BatchReleaseScheduled bool
-	BatchRequestHash      string
-	BatchRequestID        string
-	Description           string
-	Referrer              string
-	SpeedLimitOverride    *int64           `json:",omitempty"`
-	BrowserMetadata       *BrowserMetadata `json:",omitempty"`
-	AutoBrowserFallback   bool             `json:",omitempty"`
+	// OverwriteDestination records that the user chose Overwrite for a regular file that already
+	// existed at this job's destination when the download was reviewed. The existing file is kept
+	// until the finished download is published; only then is it replaced. Cleared on publish.
+	OverwriteDestination bool `json:",omitempty"`
+	BatchRequestHash     string
+	BatchRequestID       string
+	Description          string
+	Referrer             string
+	SpeedLimitOverride   *int64           `json:",omitempty"`
+	BrowserMetadata      *BrowserMetadata `json:",omitempty"`
+	AutoBrowserFallback  bool             `json:",omitempty"`
 
 	QueueID string
 
@@ -803,6 +807,8 @@ func (a *App) download(ctx context.Context, j *Job) {
 	referrer := j.Referrer
 	userAgent := j.UserAgent
 	proxy := j.Proxy
+	overwriteDest := j.OverwriteDestination
+	knownTotal := j.Total
 	a.mu.Unlock()
 	if j.PortablePublicOnly {
 		if validateDynamicPlainPath(folder) != nil || validateDynamicPlainPath(filepath.Dir(part)) != nil {
@@ -825,7 +831,7 @@ func (a *App) download(ctx context.Context, j *Job) {
 	if err = os.MkdirAll(folder, 0700); err != nil {
 		return
 	}
-	if _, e := os.Stat(final); e == nil {
+	if _, e := os.Stat(final); e == nil && !overwriteDest {
 		err = errors.New("destination already exists; rename or move it before retrying")
 		return
 	}
@@ -923,7 +929,7 @@ func (a *App) download(ctx context.Context, j *Job) {
 		err = proxyRefusalError(err)
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { resp.Body.Close() }() // resp is replaced by the 416 restart below
 	var syncObserver *sailSyncGETEvidence
 	if syncPlan != nil {
 		syncObserver, _ = syncPlan.accept(resp)
@@ -934,7 +940,45 @@ func (a *App) download(ctx context.Context, j *Job) {
 		responseBody = syncObserver.observeBody(guardedBody)
 	}
 	defer client.CloseIdleConnections()
-	if resp.StatusCode != 200 && resp.StatusCode != 206 {
+	// A resume that asks past the end because the part already holds every byte (Sail stopped
+	// after the last byte, before publishing) is answered 416. That is a finished download, not
+	// an error: publish the part. A part longer than the file cannot be trusted, so it restarts
+	// from zero with a plain request.
+	partComplete := false
+	responseTotal := int64(-1)
+	if resp.StatusCode == 416 && offset > 0 {
+		total416, ok := parseUnsatisfiableRange(resp.Header.Get("Content-Range"))
+		if !ok && knownTotal > 0 {
+			total416, ok = knownTotal, true
+		}
+		switch {
+		case ok && offset == total416:
+			partComplete = true
+			responseTotal = total416
+		case ok && offset > total416:
+			resp.Body.Close()
+			offset, etag, modified = 0, "", ""
+			req2, e2 := http.NewRequestWithContext(ctx, "GET", j.URL, nil)
+			if e2 != nil {
+				err = e2
+				return
+			}
+			setDownloadReferrer(req2, referrer)
+			setDownloadUserAgent(req2, userAgent)
+			req2.Header.Set("Accept-Encoding", "identity")
+			resp, e = client.Do(req2)
+			if e != nil {
+				err = proxyRefusalError(transferErrorFor(j, e))
+				return
+			}
+			syncObserver = nil
+			responseBody = newStallBody(resp.Body)
+		default:
+			err = errors.New("server sent an invalid resume range")
+			return
+		}
+	}
+	if !partComplete && resp.StatusCode != 200 && resp.StatusCode != 206 {
 		if resp.StatusCode == 429 || resp.StatusCode == 502 || resp.StatusCode == 503 || resp.StatusCode == 504 {
 			err = transientHTTPError{Code: resp.StatusCode, RetryAfter: resp.Header.Get("Retry-After")}
 		} else {
@@ -949,26 +993,48 @@ func (a *App) download(ctx context.Context, j *Job) {
 		}
 		return
 	}
-	if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") && !strings.HasSuffix(strings.ToLower(j.Name), ".html") && !strings.HasSuffix(strings.ToLower(j.Name), ".htm") {
-		err = errors.New("The server returned a web page, not the requested file. This link may need sign-in or a fresh direct download URL. Browser fallback remains available.")
-		return
-	}
-	responseTotal := int64(-1)
-	if resp.StatusCode == 206 {
-		var start, end, total int64
-		_, e := fmt.Sscanf(resp.Header.Get("Content-Range"), "bytes %d-%d/%d", &start, &end, &total)
-		if e != nil || start != offset || end < start || end != total-1 || (resp.ContentLength >= 0 && resp.ContentLength != end-start+1) {
-			err = errors.New("server sent an invalid resume range")
+	rangeChunk := false // the body is one range of the file; more ranges may follow (see the continuation loop)
+	curETag, curModified := etag, modified
+	if !partComplete {
+		if nonIdentityContentEncoding(resp) {
+			err = errContentEncoding
 			return
 		}
-		responseTotal = total
-		if offset > 0 && ((etag != "" && resp.Header.Get("ETag") != etag) || (etag == "" && modified != "" && resp.Header.Get("Last-Modified") != modified)) {
-			err = errors.New("remote file changed; restart with a new download")
+		if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") && !strings.HasSuffix(strings.ToLower(j.Name), ".html") && !strings.HasSuffix(strings.ToLower(j.Name), ".htm") {
+			err = errors.New("The server returned a web page, not the requested file. This link may need sign-in or a fresh direct download URL. Browser fallback remains available.")
 			return
 		}
-	}
-	if resp.StatusCode == 200 {
-		offset = 0
+		if resp.StatusCode == 206 {
+			// A capped range (end before the last byte, or an unknown total "/*") is
+			// accepted: this chunk is written and the rest is asked for in further
+			// range requests, instead of the resume failing forever.
+			start, end, total, ok := parseContentRange(resp.Header.Get("Content-Range"))
+			if !ok || start != offset || (resp.ContentLength >= 0 && resp.ContentLength != end-start+1) {
+				err = errors.New("server sent an invalid resume range")
+				return
+			}
+			if syncObserver != nil && (total < 0 || end < total-1) {
+				err = errors.New("server sent an invalid resume range")
+				return
+			}
+			responseTotal = total
+			rangeChunk = true
+			if offset > 0 && ((etag != "" && resp.Header.Get("ETag") != etag) || (etag == "" && modified != "" && resp.Header.Get("Last-Modified") != modified)) {
+				err = errors.New("remote file changed; restart with a new download")
+				return
+			}
+		}
+		if resp.StatusCode == 200 {
+			offset = 0
+		}
+		if v := resp.Header.Get("ETag"); v != "" && !strings.HasPrefix(v, "W/") {
+			curETag = v
+		} else if resp.StatusCode == 200 {
+			curETag = ""
+		}
+		if v := resp.Header.Get("Last-Modified"); v != "" {
+			curModified = v
+		}
 	}
 	partBind := ""
 	if ordinaryHandlePublish && resp.Request != nil && resp.Request.URL != nil {
@@ -1058,7 +1124,9 @@ func (a *App) download(ctx context.Context, j *Job) {
 	total := int64(-1)
 	if responseTotal >= 0 {
 		total = responseTotal
-	} else if resp.ContentLength >= 0 {
+	} else if resp.StatusCode == 200 && resp.ContentLength >= 0 {
+		// A 206 with an unknown total ("/*") keeps total unknown: its Content-Length is
+		// only this chunk, and treating it as the whole file would publish a truncated file.
 		total = offset + resp.ContentLength
 	}
 	if e := checkDownloadSpace(filepath.Dir(f.Name()), total-offset); e != nil {
@@ -1069,7 +1137,7 @@ func (a *App) download(ctx context.Context, j *Job) {
 	j.Done = offset
 	j.SegmentCount = 1
 	j.ResumeEvidence = "restart"
-	if resp.StatusCode == 206 {
+	if resp.StatusCode == 206 || partComplete {
 		j.ResumeEvidence = "validated"
 	} else if strings.EqualFold(resp.Header.Get("Accept-Ranges"), "bytes") {
 		j.ResumeEvidence = "unknown"
@@ -1077,88 +1145,207 @@ func (a *App) download(ctx context.Context, j *Job) {
 	j.Connections = 1
 	j.Segments = []ConnectionInfo{{Index: 1, Start: offset, End: total - 1, Done: offset, Total: total, Status: "downloading"}}
 	j.Total = total
-	j.ETag = resp.Header.Get("ETag")
-	if strings.HasPrefix(j.ETag, "W/") {
-		j.ETag = ""
+	if !partComplete { // a 416 carries no new validator; keep the one the part was resumed with
+		j.ETag = resp.Header.Get("ETag")
+		if strings.HasPrefix(j.ETag, "W/") {
+			j.ETag = ""
+		}
+		j.Modified = resp.Header.Get("Last-Modified")
+		captureJobServerDate(j, resp.Header.Get("Last-Modified"))
 	}
-	j.Modified = resp.Header.Get("Last-Modified")
-	captureJobServerDate(j, resp.Header.Get("Last-Modified"))
 	a.save()
 	a.mu.Unlock()
 	buf := make([]byte, 32768)
 	last := time.Now()
 	lastBytes := offset
 	saveAt := time.Now()
-	for {
-		started := time.Now()
-		n, re := responseBody.Read(buf)
-		if n > 0 {
-			wn, we := f.Write(buf[:n])
-			if gatedPart && wn > 0 {
-				partSum.Write(buf[:wn])
-				partLen += int64(wn)
-			}
-			if we != nil {
-				err = we
-				return
-			}
-			if wn != n {
-				err = io.ErrShortWrite
-				return
-			}
-			a.mu.Lock()
-			j.Done += int64(n)
-			if len(j.Segments) == 1 {
-				j.Segments[0].Done = j.Done
-			}
-			limit := a.jobSpeedLimit(j)
-			if time.Since(last) >= 500*time.Millisecond {
-				j.Speed = int64(float64(j.Done-lastBytes) / time.Since(last).Seconds())
-				if len(j.Segments) == 1 {
-					j.Segments[0].Speed = j.Speed
+	// readChunk writes one response body to the part file. A capped range answer is
+	// followed by further range requests below, each read through here.
+	readChunk := func(body io.Reader) error {
+		for {
+			started := time.Now()
+			n, re := body.Read(buf)
+			if n > 0 {
+				wn, we := f.Write(buf[:n])
+				if gatedPart && wn > 0 {
+					partSum.Write(buf[:wn])
+					partLen += int64(wn)
 				}
-				last = time.Now()
-				lastBytes = j.Done
-			}
-			checkpointDue := gatedPart && time.Since(saveAt) > 2*time.Second
-			if !checkpointDue && time.Since(saveAt) > 2*time.Second {
-				a.save()
-				saveAt = time.Now()
-			}
-			a.mu.Unlock()
-			if checkpointDue { // fsync and record outside the global lock, then save
-				if f.Sync() == nil {
-					a.recordPart(j, part, partSum, partLen, partBind)
+				if we != nil {
+					return we
+				}
+				if wn != n {
+					return io.ErrShortWrite
 				}
 				a.mu.Lock()
-				a.saveCheckpoint(j)
+				j.Done += int64(n)
+				if len(j.Segments) == 1 {
+					j.Segments[0].Done = j.Done
+				}
+				limit := a.jobSpeedLimit(j)
+				if time.Since(last) >= 500*time.Millisecond {
+					j.Speed = int64(float64(j.Done-lastBytes) / time.Since(last).Seconds())
+					if len(j.Segments) == 1 {
+						j.Segments[0].Speed = j.Speed
+					}
+					last = time.Now()
+					lastBytes = j.Done
+				}
+				checkpointDue := gatedPart && time.Since(saveAt) > 2*time.Second
+				if !checkpointDue && time.Since(saveAt) > 2*time.Second {
+					a.save()
+					saveAt = time.Now()
+				}
 				a.mu.Unlock()
-				saveAt = time.Now()
-			}
-			if limit > 0 {
-				wait := time.Duration(float64(n)/float64(limit)*float64(time.Second)) - time.Since(started)
-				if wait > 0 {
-					select {
-					case <-ctx.Done():
-						err = ctx.Err()
-						return
-					case <-time.After(wait):
+				if checkpointDue { // fsync and record outside the global lock, then save
+					if f.Sync() == nil {
+						a.recordPart(j, part, partSum, partLen, partBind)
+					}
+					a.mu.Lock()
+					a.saveCheckpoint(j)
+					a.mu.Unlock()
+					saveAt = time.Now()
+				}
+				if limit > 0 {
+					wait := time.Duration(float64(n)/float64(limit)*float64(time.Second)) - time.Since(started)
+					if wait > 0 {
+						select {
+						case <-ctx.Done():
+							return ctx.Err()
+						case <-time.After(wait):
+						}
 					}
 				}
 			}
+			if re == io.EOF {
+				return nil
+			}
+			if re != nil {
+				return re
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+			}
 		}
-		if re == io.EOF {
+	}
+	if !partComplete {
+		if err = readChunk(responseBody); err != nil {
+			return
+		}
+	}
+	// The server capped its range answer (or does not know the total): keep asking for the
+	// next range from the byte after the last one written, until the file is complete. A 416
+	// naming exactly the bytes already held is the end of an unknown-total file.
+	for rangeChunk {
+		a.mu.Lock()
+		doneNow := j.Done
+		a.mu.Unlock()
+		if total >= 0 && doneNow >= total {
 			break
 		}
-		if re != nil {
-			err = re
+		req2, e2 := http.NewRequestWithContext(ctx, "GET", j.URL, nil)
+		if e2 != nil {
+			err = e2
 			return
 		}
-		select {
-		case <-ctx.Done():
-			err = ctx.Err()
+		setDownloadReferrer(req2, referrer)
+		setDownloadUserAgent(req2, userAgent)
+		req2.Header.Set("Accept-Encoding", "identity")
+		req2.Header.Set("Range", fmt.Sprintf("bytes=%d-", doneNow))
+		if curETag != "" {
+			req2.Header.Set("If-Range", curETag)
+		} else if curModified != "" {
+			req2.Header.Set("If-Range", curModified)
+		}
+		resp2, e2 := client.Do(req2)
+		if e2 != nil {
+			err = proxyRefusalError(transferErrorFor(j, e2))
 			return
-		default:
+		}
+		if resp2.StatusCode == 416 {
+			total416, ok := parseUnsatisfiableRange(resp2.Header.Get("Content-Range"))
+			resp2.Body.Close()
+			if ok && doneNow == total416 {
+				total = doneNow
+				a.mu.Lock()
+				j.Total = total
+				if len(j.Segments) == 1 {
+					j.Segments[0].End = total - 1
+					j.Segments[0].Total = total
+				}
+				a.mu.Unlock()
+				break
+			}
+			err = errors.New("server sent an invalid resume range")
+			return
+		}
+		if resp2.StatusCode != 206 {
+			code, retryAfter := resp2.StatusCode, resp2.Header.Get("Retry-After")
+			resp2.Body.Close()
+			switch {
+			case code == 429 || code == 502 || code == 503 || code == 504:
+				err = transientHTTPError{Code: code, RetryAfter: retryAfter}
+			case code == 200:
+				err = errors.New("remote file changed; restart with a new download")
+			case code == 407:
+				err = errProxyLoginRefused
+			case code == 401 || code == 403:
+				err = errors.New(authRefusedMessage)
+			default:
+				err = fmt.Errorf("server returned HTTP %d; retry with a fresh direct link", code)
+			}
+			return
+		}
+		if nonIdentityContentEncoding(resp2) {
+			resp2.Body.Close()
+			err = errContentEncoding
+			return
+		}
+		start, end, chunkTotal, ok := parseContentRange(resp2.Header.Get("Content-Range"))
+		if !ok || start != doneNow || (resp2.ContentLength >= 0 && resp2.ContentLength != end-start+1) || (total >= 0 && chunkTotal >= 0 && chunkTotal != total) {
+			resp2.Body.Close()
+			err = errors.New("server sent an invalid resume range")
+			return
+		}
+		if (curETag != "" && resp2.Header.Get("ETag") != curETag) || (curETag == "" && curModified != "" && resp2.Header.Get("Last-Modified") != curModified) {
+			resp2.Body.Close()
+			err = errors.New("remote file changed; restart with a new download")
+			return
+		}
+		if ordinaryHandlePublish && resp2.Request != nil && resp2.Request.URL != nil && partBind != "" && a.requestBind(j, resp2.Request.URL) != partBind {
+			resp2.Body.Close()
+			err = errors.New("remote file changed; restart with a new download")
+			return
+		}
+		if chunkTotal >= 0 && total < 0 {
+			total = chunkTotal
+			if e := checkDownloadSpace(filepath.Dir(f.Name()), total-doneNow); e != nil {
+				resp2.Body.Close()
+				err = e
+				return
+			}
+			a.mu.Lock()
+			j.Total = total
+			if len(j.Segments) == 1 {
+				j.Segments[0].End = total - 1
+				j.Segments[0].Total = total
+			}
+			a.mu.Unlock()
+		}
+		e2 = readChunk(newStallBody(resp2.Body))
+		resp2.Body.Close()
+		if e2 != nil {
+			err = e2
+			return
+		}
+		a.mu.Lock()
+		progressed := j.Done > doneNow
+		a.mu.Unlock()
+		if !progressed {
+			err = errors.New("server sent an invalid resume range")
+			return
 		}
 	}
 	a.mu.Lock()
@@ -1228,7 +1415,12 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix := "/" + a.token + "/"
 	if !strings.HasPrefix(r.URL.Path, prefix) {
-		if extensionOrigin {
+		// The extension's background worker and its page scripts do not always send an extension
+		// Origin, so a refused request was not recorded as a stale link and the Browser connection
+		// tab kept saying the extension was simply not connected. A request that carries the Sail
+		// header and a token-shaped first path segment is the extension holding an old link; a web
+		// page cannot set that header without a preflight this handler does not approve.
+		if extensionOrigin || (r.Header.Get("X-Sail") == "1" && wrongTokenPath(r.URL.Path)) {
 			extActivity.stale()
 		}
 		http.NotFound(w, r)
@@ -1551,7 +1743,15 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 	}
 	notePageRequest()
 	if route == "app-log" && r.Method == "GET" {
-		jsonOut(w, map[string]string{"Text": readAppLog(a.dir), "Path": filepath.Join(a.dir, appLogName)})
+		dir := appLogDirFor(a.dir)
+		// The view asks for the newest lines only; Copy log asks for the whole log.
+		if r.URL.Query().Get("tail") == "1" {
+			text, truncated := readAppLogTail(dir)
+			jsonOut(w, map[string]interface{}{"Text": text, "Path": filepath.Join(dir, appLogName), "Truncated": truncated, "Lines": strings.Count(text, "\n")})
+			return
+		}
+		text := readAppLog(dir)
+		jsonOut(w, map[string]interface{}{"Text": text, "Path": filepath.Join(dir, appLogName), "Truncated": false, "Lines": strings.Count(text, "\n")})
 		return
 	}
 	if route == "sail-update" && r.Method == "POST" {
@@ -2056,7 +2256,10 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if route == "state" && r.Method == "GET" {
-		jsonOut(w, map[string]interface{}{"virusAvailable": a.vtServiceEnabled(), "powerAvailable": powerSupported, "resumeExistingAvailable": resumeExistingEnabled, "proxyLoginAvailable": proxyLoginEnabled && a.proxyLoginStoreHeld().available(), "proxyLoginSel": proxyLoginSelection(a.state.DownloadProxy, extensionOrigin), "clipboardAvailable": a.clipAvailable(), "clipboardFailed": a.clipFailed, "whenDoneSecs": a.doneSecsLeft(), "whenDoneAvailable": a.whenDoneAvailable(), "startup": a.startupView(), "torrentAssoc": a.assocView(), "torrentPort": a.torrentPort(), "torrentConnect": a.torrentConnect(), "torrentCapture": !a.state.NoTorrentCapture, "manifestReviewMode": manifestReviewMode(a.state.DownloadProxy), "settingsTokens": a.settingsTokens(), "state": a.syncSafeState(), "version": fullVersion(), "platform": runtime.GOOS + "/" + runtime.GOARCH, "desktop": a.desktop, "streamAvailable": streamBoundaryEnforced, "pendingVideoURL": a.pendingVideoURL, "pendingVideoTitle": a.pendingVideoTitle, "extension": extActivity.view()})
+		a.videoPendingMu.Lock()
+		pendingVideoURL, pendingVideoTitle, pendingVideoView := a.pendingVideoURL, a.pendingVideoTitle, a.pendingVideoView
+		a.videoPendingMu.Unlock()
+		jsonOut(w, map[string]interface{}{"virusAvailable": a.vtServiceEnabled(), "powerAvailable": powerSupported, "resumeExistingAvailable": resumeExistingEnabled, "proxyLoginAvailable": proxyLoginEnabled && a.proxyLoginStoreHeld().available(), "proxyLoginSel": proxyLoginSelection(a.state.DownloadProxy, extensionOrigin), "clipboardAvailable": a.clipAvailable(), "clipboardFailed": a.clipFailed, "whenDoneSecs": a.doneSecsLeft(), "whenDoneAvailable": a.whenDoneAvailable(), "startup": a.startupView(), "torrentAssoc": a.assocView(), "torrentPort": a.torrentPort(), "torrentConnect": a.torrentConnect(), "torrentCapture": !a.state.NoTorrentCapture, "manifestReviewMode": manifestReviewMode(a.state.DownloadProxy), "settingsTokens": a.settingsTokens(), "state": a.syncSafeState(), "version": fullVersion(), "platform": runtime.GOOS + "/" + runtime.GOARCH, "desktop": a.desktop, "streamAvailable": streamBoundaryEnforced, "pendingVideoURL": pendingVideoURL, "pendingVideoTitle": pendingVideoTitle, "pendingVideoView": pendingVideoView, "extension": extActivity.view()})
 		return
 	}
 	if r.Method != "POST" {
@@ -2882,8 +3085,7 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 		} else if q.Action == "clear" {
 			a.videoPendingMu.Lock()
 			if a.pendingVideoURL == q.URL {
-				a.pendingVideoURL = ""
-				a.pendingVideoTitle = ""
+				a.pendingVideoURL, a.pendingVideoTitle, a.pendingVideoView = "", "", ""
 			}
 			a.videoPendingMu.Unlock()
 		} else {
@@ -2905,6 +3107,10 @@ func (a *App) handler(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if a.pendingVideoURL != "" {
+				// Refusing silently looked like "choosing a format opens nothing" when the waiting
+				// quality window was behind the browser. Bring that window forward so the user can
+				// see (and close) the candidate that is blocking this one, then refuse as before.
+				_ = a.openAuxWindow("quality", a.pendingVideoView)
 				fail(errors.New("A video candidate is already waiting in Sail. Review it before sending another."))
 				return
 			}

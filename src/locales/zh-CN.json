@@ -2081,7 +2081,6 @@
   "All the tools Sail needs were found.": "已找到 Sail 所需的全部工具。",
   "Check tools again": "重新检查工具",
   "Copy file name": "复制文件名",
-  "Copy link": "复制链接",
   "Copy link address": "复制链接地址",
   "Copy text": "复制文本",
   "Copy title": "复制标题",
@@ -2482,5 +2481,9 @@
   "Not listening on the port yet.": "端口尚未监听。",
   "Checked locally from incoming peer connections, not by an outside test.": "通过入站节点连接在本地判断，并非外部测试。",
   "Listening, no incoming connection yet": "正在监听，尚无入站连接",
-  "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.": "端口正在监听，但还没有节点连接进来。没有下载任务时这是正常的；也可能是路由器的端口转发或防火墙造成的。"
+  "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.": "端口正在监听，但还没有节点连接进来。没有下载任务时这是正常的；也可能是路由器的端口转发或防火墙造成的。",
+  "This is a prerelease (beta), not a final release.": "这是预发布版（测试版），不是正式版。",
+  "Copy link": "复制链接",
+  "Embed metadata into file": "Embed metadata into file",
+  "Metadata embedded into the file": "Metadata embedded into the file"
 }

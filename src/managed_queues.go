@@ -222,12 +222,14 @@ func (a *App) startReadyJobs() {
 			if j.QueueID != q.ID || j.Running || j.BatchHeld {
 				continue
 			}
-			due := j.Status == "scheduled" && j.ScheduledAt <= now
+			// A held, stopped or paused queue starts nothing, not even a job whose own
+			// schedule is due: the due job waits, still scheduled, until the queue runs
+			// again. (A queue start time or recurring window sets Running, so scheduled
+			// jobs in a queue that is meant to run are unaffected.)
+			queueRuns := q.Running && !(q.ID == "main" && a.state.QueuePaused)
+			due := j.Status == "scheduled" && j.ScheduledAt <= now && queueRuns
 			retryDue := j.Status == "error" && j.RetryAt > 0 && j.RetryAt <= now
-			ready := (j.Status == "queued" || retryDue) && q.Running
-			if q.ID == "main" && a.state.QueuePaused {
-				ready = false
-			}
+			ready := (j.Status == "queued" || retryDue) && queueRuns
 			if !due && !ready {
 				continue
 			}

@@ -2081,7 +2081,6 @@
   "All the tools Sail needs were found.": "Все нужные Sail инструменты найдены.",
   "Check tools again": "Проверить инструменты снова",
   "Copy file name": "Копировать имя файла",
-  "Copy link": "Копировать ссылку",
   "Copy link address": "Копировать адрес ссылки",
   "Copy text": "Копировать текст",
   "Copy title": "Копировать название",
@@ -2482,5 +2481,9 @@
   "Not listening on the port yet.": "Порт ещё не прослушивается.",
   "Checked locally from incoming peer connections, not by an outside test.": "Проверяется локально по входящим подключениям пиров, а не внешней проверкой.",
   "Listening, no incoming connection yet": "Слушает, входящих подключений пока нет",
-  "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.": "Порт прослушивается, но ни один пир ещё не подключился. Это нормально, когда ничего не скачивается; причиной может быть и проброс порта в роутере или брандмауэр."
+  "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.": "Порт прослушивается, но ни один пир ещё не подключился. Это нормально, когда ничего не скачивается; причиной может быть и проброс порта в роутере или брандмауэр.",
+  "This is a prerelease (beta), not a final release.": "Это предварительная версия (бета), а не финальная.",
+  "Copy link": "Копировать ссылку",
+  "Embed metadata into file": "Embed metadata into file",
+  "Metadata embedded into the file": "Metadata embedded into the file"
 }

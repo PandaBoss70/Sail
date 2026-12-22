@@ -34,7 +34,17 @@ func (a *App) publishRetryStage(ctx context.Context, j *Job, f *os.File, final s
 	if j.Status == "paused" || j.Status == "canceled" {
 		return false, context.Canceled
 	}
+	// Only a file the user chose to overwrite at review is moved aside, and only now,
+	// at publish; it is removed after the commit and put back if the link fails.
+	backup := ""
+	if a.overwriteApplies(j, final) {
+		var e error
+		if backup, e = moveAsideForOverwrite(final); e != nil {
+			return false, e
+		}
+	}
 	if e := linkStageNoReplace(f, final); e != nil {
+		restoreMovedAside(backup, final)
 		if errors.Is(e, os.ErrExist) {
 			return false, fmt.Errorf("Destination already exists. The finished download was kept at %s", f.Name())
 		}
@@ -44,5 +54,11 @@ func (a *App) publishRetryStage(ctx context.Context, j *Job, f *os.File, final s
 		return false, fmt.Errorf("Could not publish without overwriting. The finished download was kept at %s and existing files were not changed: %w", f.Name(), e)
 	}
 	p := &FilePublishReceipt{Source: final, Staged: final, Final: final, SHA256: fmt.Sprintf("%x", h.Sum(nil)), Size: n}
-	return true, a.commitPublished(ctx, j, p)
+	if e := a.commitPublished(ctx, j, p); e != nil {
+		return true, e // published, but not committed: the moved-aside old file stays for recovery
+	}
+	if backup != "" {
+		os.Remove(backup)
+	}
+	return true, nil
 }
