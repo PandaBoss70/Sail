@@ -2081,7 +2081,6 @@
   "All the tools Sail needs were found.": "Alle Tools, die Sail braucht, wurden gefunden.",
   "Check tools again": "Tools erneut prüfen",
   "Copy file name": "Dateinamen kopieren",
-  "Copy link": "Link kopieren",
   "Copy link address": "Linkadresse kopieren",
   "Copy text": "Text kopieren",
   "Copy title": "Titel kopieren",
@@ -2482,5 +2481,9 @@
   "Not listening on the port yet.": "Der Port ist noch nicht geöffnet.",
   "Checked locally from incoming peer connections, not by an outside test.": "Lokal an eingehenden Peer-Verbindungen geprüft, nicht durch einen Test von außen.",
   "Listening, no incoming connection yet": "Lauscht, noch keine eingehende Verbindung",
-  "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.": "Der Port wird abgehört, aber es hat sich noch kein Peer verbunden. Das ist normal, wenn nichts heruntergeladen wird; eine Portweiterleitung im Router oder eine Firewall kann ebenfalls die Ursache sein."
+  "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.": "Der Port wird abgehört, aber es hat sich noch kein Peer verbunden. Das ist normal, wenn nichts heruntergeladen wird; eine Portweiterleitung im Router oder eine Firewall kann ebenfalls die Ursache sein.",
+  "This is a prerelease (beta), not a final release.": "Dies ist eine Vorabversion (Beta), keine finale Version.",
+  "Copy link": "Link kopieren",
+  "Embed metadata into file": "Embed metadata into file",
+  "Metadata embedded into the file": "Metadata embedded into the file"
 }

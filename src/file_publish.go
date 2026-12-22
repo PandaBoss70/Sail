@@ -57,6 +57,53 @@ func (r *contextFileReader) Read(b []byte) (int, error) {
 	}
 	return r.r.Read(b)
 }
+
+// overwriteApplies reports whether the user's Overwrite choice covers publishing to final: the
+// choice was made for the regular file at this job's own destination, so it never authorizes
+// replacing some other path a later step happens to publish to.
+func (a *App) overwriteApplies(j *Job, final string) bool {
+	return j.OverwriteDestination && filepath.Clean(final) == filepath.Clean(filepath.Join(a.jobFolder(j), j.Name))
+}
+
+// moveAsideForOverwrite renames the existing regular file at final to a unique sibling name, at
+// publish time only, and returns that name. Nothing is deleted: the caller removes the moved-aside
+// file only after the new file is published and committed, and renames it back if publishing
+// fails. An absent final is not an error and returns "".
+func moveAsideForOverwrite(final string) (string, error) {
+	info, e := os.Lstat(final)
+	if os.IsNotExist(e) {
+		return "", nil
+	}
+	if e != nil {
+		return "", e
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("Destination already exists. Existing files and temporary data were kept")
+	}
+	backup := final + ".sail-replaced-" + randomHex(6)
+	if _, e := os.Lstat(backup); e == nil {
+		return "", errors.New("Destination already exists. Existing files and temporary data were kept")
+	} else if !os.IsNotExist(e) {
+		return "", e
+	}
+	if e := os.Rename(final, backup); e != nil {
+		return "", e
+	}
+	return backup, nil
+}
+
+// restoreMovedAside puts a moved-aside file back when publishing failed and nothing took its
+// place. Best effort: if the destination is occupied again, the moved-aside file stays where it
+// is rather than replacing anything.
+func restoreMovedAside(backup, final string) {
+	if backup == "" {
+		return
+	}
+	if _, e := os.Lstat(final); os.IsNotExist(e) {
+		os.Rename(backup, final)
+	}
+}
+
 func verifyPublished(ctx context.Context, path string, p *FilePublishReceipt) error {
 	sum, n, e := fileDigest(ctx, path)
 	if e != nil {
@@ -77,6 +124,7 @@ func (a *App) commitPublished(ctx context.Context, j *Job, p *FilePublishReceipt
 	}
 	old := *j
 	j.Status = "complete"
+	j.OverwriteDestination = false                              // the Overwrite choice was consumed by this publish
 	j.ResumeWarning, j.PartState, j.SegmentState = "", nil, nil // a finished download has nothing left to resume
 	j.Done = p.Size
 	j.Total = p.Size
@@ -96,7 +144,11 @@ func (a *App) recoverPublished(ctx context.Context, j *Job) (bool, error) {
 	if p == nil {
 		return false, nil
 	}
-	if _, e := os.Lstat(p.Final); os.IsNotExist(e) {
+	if _, e := os.Lstat(p.Final); os.IsNotExist(e) || (e == nil && p.Staged != p.Final && a.overwriteApplies(j, p.Final) && verifyPublished(ctx, p.Final, p) != nil) {
+		// Either nothing reached the destination yet, or the file still there is the old
+		// one the user chose to overwrite and the publish was interrupted before replacing
+		// it. The verified stage is installed now; the old file is moved aside only at
+		// that moment and removed only after the commit.
 		if e = verifyPublished(ctx, p.Staged, p); e != nil {
 			return false, e
 		}
@@ -107,14 +159,22 @@ func (a *App) recoverPublished(ctx context.Context, j *Job) (bool, error) {
 		if dateHandle != nil {
 			defer dateHandle.Close()
 		}
+		backup := ""
 		a.mu.Lock()
 		if e = ctx.Err(); e == nil && (j.Status == "paused" || j.Status == "canceled") {
 			e = context.Canceled
+		}
+		if e == nil && a.overwriteApplies(j, p.Final) {
+			backup, e = moveAsideForOverwrite(p.Final)
 		}
 		if e == nil {
 			if e = ctx.Err(); e == nil {
 				e = installDateStage(dateHandle, p.Staged, p.Final)
 			}
+		}
+		if e != nil {
+			restoreMovedAside(backup, p.Final)
+			backup = ""
 		}
 		if e == nil {
 			e = a.commitPublished(ctx, j, p)
@@ -122,6 +182,9 @@ func (a *App) recoverPublished(ctx context.Context, j *Job) (bool, error) {
 		a.mu.Unlock()
 		if e != nil {
 			return false, e
+		}
+		if backup != "" {
+			os.Remove(backup)
 		}
 		if dateHandle != nil {
 			dateHandle.Close()
@@ -168,8 +231,13 @@ func (a *App) publishFile(ctx context.Context, j *Job, source, final string, aft
 	if e := os.MkdirAll(filepath.Dir(final), 0700); e != nil {
 		return e
 	}
-	if _, e := os.Lstat(final); e == nil {
-		return errors.New("Destination already exists. Existing files and temporary data were kept")
+	overwrite := a.overwriteApplies(j, final)
+	if info, e := os.Lstat(final); e == nil {
+		if !overwrite || !info.Mode().IsRegular() {
+			return errors.New("Destination already exists. Existing files and temporary data were kept")
+		}
+		// The user chose Overwrite for this file. It stays in place until the install
+		// below; only then is it moved aside and, after the commit, removed.
 	} else if !os.IsNotExist(e) {
 		return e
 	}
@@ -260,14 +328,27 @@ func (a *App) publishFile(ctx context.Context, j *Job, source, final string, aft
 		a.mu.Unlock()
 		return e
 	}
+	backup := ""
+	if overwrite {
+		if backup, e = moveAsideForOverwrite(final); e != nil {
+			a.mu.Unlock()
+			return e
+		}
+	}
 	if e = installDateStage(dateHandle, staged, final); e != nil {
+		restoreMovedAside(backup, final)
 		a.mu.Unlock()
 		return fmt.Errorf("Could not publish without overwriting. Existing files and temporary data were kept: %w", e)
 	}
 	e = a.commitPublished(ctx, j, p)
 	a.mu.Unlock()
 	if e != nil {
+		// The new file is installed but the completed state could not be saved; the
+		// moved-aside old file stays next to it for recovery instead of being deleted.
 		return e
+	}
+	if backup != "" {
+		os.Remove(backup)
 	}
 	if dateHandle != nil {
 		dateHandle.Close()

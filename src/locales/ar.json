@@ -2081,7 +2081,6 @@
   "All the tools Sail needs were found.": "تم العثور على جميع الأدوات التي يحتاج إليها Sail.",
   "Check tools again": "إعادة فحص الأدوات",
   "Copy file name": "نسخ اسم الملف",
-  "Copy link": "نسخ الرابط",
   "Copy link address": "نسخ عنوان الرابط",
   "Copy text": "نسخ النص",
   "Copy title": "نسخ العنوان",
@@ -2482,5 +2481,9 @@
   "Not listening on the port yet.": "لا يستمع على المنفذ بعد.",
   "Checked locally from incoming peer connections, not by an outside test.": "يُفحص محليًا من الاتصالات الواردة، وليس باختبار من الخارج.",
   "Listening, no incoming connection yet": "يستمع، لا يوجد اتصال وارد بعد",
-  "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.": "يستمع على المنفذ، لكن لم يتصل أي جهاز بالداخل بعد. هذا طبيعي عندما لا يوجد تحميل جارٍ؛ وقد يكون تحويل الراوتر أو الجدار الناري سببًا أيضًا."
+  "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.": "يستمع على المنفذ، لكن لم يتصل أي جهاز بالداخل بعد. هذا طبيعي عندما لا يوجد تحميل جارٍ؛ وقد يكون تحويل الراوتر أو الجدار الناري سببًا أيضًا.",
+  "This is a prerelease (beta), not a final release.": "هذا إصدار تجريبي (بيتا)، وليس إصدارًا نهائيًا.",
+  "Copy link": "نسخ الرابط",
+  "Embed metadata into file": "دمج الميداتا في الفايل",
+  "Metadata embedded into the file": "تم دمج الميداتا في الفايل"
 }
