@@ -2081,7 +2081,6 @@
   "All the tools Sail needs were found.": "Sail को जिन सभी टूल की ज़रूरत है, वे मिल गए।",
   "Check tools again": "टूल फिर से जाँचें",
   "Copy file name": "फ़ाइल का नाम कॉपी करें",
-  "Copy link": "लिंक कॉपी करें",
   "Copy link address": "लिंक का पता कॉपी करें",
   "Copy text": "टेक्स्ट कॉपी करें",
   "Copy title": "शीर्षक कॉपी करें",
@@ -2482,5 +2481,9 @@
   "Not listening on the port yet.": "पोर्ट पर अभी सुनाई नहीं दे रहा।",
   "Checked locally from incoming peer connections, not by an outside test.": "आने वाले पीयर कनेक्शन से स्थानीय रूप से जाँचा जाता है, बाहर से टेस्ट करके नहीं।",
   "Listening, no incoming connection yet": "सुन रहा है, अभी कोई आने वाला कनेक्शन नहीं",
-  "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.": "पोर्ट पर सुनाई दे रहा है, लेकिन अभी कोई पीयर कनेक्ट नहीं हुआ। जब कुछ डाउनलोड न हो तो यह सामान्य है; राउटर का फ़ॉरवर्ड या फ़ायरवॉल भी कारण हो सकता है।"
+  "Listening on the port, but no peer has connected in yet. That is normal when nothing is downloading; a router forward or firewall may also be the reason.": "पोर्ट पर सुनाई दे रहा है, लेकिन अभी कोई पीयर कनेक्ट नहीं हुआ। जब कुछ डाउनलोड न हो तो यह सामान्य है; राउटर का फ़ॉरवर्ड या फ़ायरवॉल भी कारण हो सकता है।",
+  "This is a prerelease (beta), not a final release.": "यह एक प्री-रिलीज़ (बीटा) है, अंतिम संस्करण नहीं।",
+  "Copy link": "लिंक कॉपी करें",
+  "Embed metadata into file": "Embed metadata into file",
+  "Metadata embedded into the file": "Metadata embedded into the file"
 }
